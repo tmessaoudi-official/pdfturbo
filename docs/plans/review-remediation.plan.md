@@ -6,6 +6,77 @@ P0 1, P1 13, P2 39, P3 49). The lens reports were transient (`var/claude/review-
 finding this plan acts on is restated in its Status row so the plan stands on its own. The architecture migration
 has its own plan: `docs/plans/architecture.plan.md`.
 
+## Resume here (2026-11-30)
+
+Copied from the 2026-11-30 handoff, whose full note is gitignored (`var/claude/handoff/`), so a cloud session — which
+gets only the repo — sees the same state. Each live plan carries its own block; THIS one also holds the cross-plan
+state (standing rulings, what needs the developer, the recommended order, the PC environment). Every figure is dated:
+re-measure before acting on it.
+
+**This plan.** Milestones 1 and 2 closed; backlog rows 11–28 and 31–35 are all `todo`, each taken on its own ruling.
+Ask-first rows: 14, 21, 34. Re-measured 2026-11-30: row 15 still 9 `lookupMaybe(` calls; row 17 still 6 of 13 sites,
+at `pdfSigner.ts:159`, `textEditHandler.ts:269`, `exportService.ts:880/1067/1128/1222`; row 16 still valid
+(`filelist/node_modules/minimatch` 5.1.9 wants `brace-expansion ^2.0.1`, the override forces 5.0.12); row 18: no
+locale key-parity test exists; row 19: no `zz*` probe is on disk; row 20: still nine 120 s timeouts; row 21: 438
+`*.test.ts` files under `tests/` (`find tests -name '*.test.ts'`, 2026-11-30; the handoff counted 435 another way).
+
+**Where things stand (2026-11-30).** Every commit is on `origin/master` (pushed 2026-11-30); the last CI run checked
+before this block was green on `342ad85` (run 43932673251). Version 1.1.0 released 2026-11-16. `CHANGELOG.md`
+`[Unreleased]` already holds two features that are LIVE on Pages (the signature swatch row, full screen in the
+signature dialog): cutting 1.1.1 / 1.2.0 is the developer's decision — ask, do not bump. `npm run audit:gate` online:
+ok, 0 exempted.
+
+**Standing rulings that lived only in session transcripts** — recorded here 2026-11-30 from the handoff, with their
+original dates (not re-asked, not fresh `AGREED` lines):
+- 2026-11-15: "use only advisor for validation/certification from now on". In spec mode the tier question still
+  fires at each gate, with `advisor()` first as the recommended option (chosen at every gate 2026-11-16 and 2026-11-30).
+- 2026-11-15: the dependency-upgrade P0 is disclosed in the CHANGELOG only.
+- 2026-11-15: i18next 27.1.2 and zxing-wasm 3.1.7 "wait a few days". On 2026-11-30 i18next 27.1.1 → 27.2.10 and
+  zxing-wasm 3.1.6 → 3.1.8 were available: ask before upgrading.
+- 2026-11-16: moving `pages: write` / `id-token: write` to the `deploy` job is "not now".
+- 2026-11-30: the full handoff note stays transient; each plan carries its own resume block; the phone-pad plan
+  stays live (logged in that plan's Decisions Log).
+- Uncertified and disclosed: the phone-pad panel round 5 correctness lens and the dependency-upgrade correctness
+  lens never ran to the end.
+
+**Needs the developer (only the developer can do these).**
+1. Walk W32 — `phone-signature-pad.plan.md` § "Resume here (2026-11-30)".
+2. Cloud onboarding + one proof session — `cloud-readiness.plan.md` § "Resume here (2026-11-30)".
+3. Mobile editor layout step 1: a screenshot of the broken editor from the developer's Android phone.
+4. Limits row 29 (Acrobat/Reader checklist: C2, C10, D15, D18); row 31 and W16 (a native Arabic reader).
+5. Optional: W31 (iPhone / iPad Safari full screen).
+
+**Recommended order** (the handoff author's recommendation, not a ruling — ask the developer):
+1. Remaining docs drift: `CLAUDE.md` § "Claude config in this repo" still says `defaultMode: auto`, but
+   `.claude/settings.json` sets no `defaultMode` since `342ad85` (the developer's own edit, reason unknown — state the
+   fact only); the § Gotchas line counts are stale (`toolchain.md` 682 not 664, `ui.md` 609 not 608, measured
+   2026-11-30 — re-measure with `wc -l .claude/rules/*.md`).
+2. Small backlog rows that need no ruling and remove real risk: 18 (locale key-parity test), 15 (sanitizer
+   `lookupMaybe`), 17 (`updateMetadata: false` at every load), 13 (the Download page carries typed form values).
+3. Mobile editor layout, once the screenshot exists.
+4. Limits row 53 (ruled, ready to build); then the deferred dependency upgrades, after asking.
+5. The security backlog (rows 31, 33, 35, then 11): larger, each with its own plan.
+
+**Environment — ON THE DEVELOPER'S PC ONLY.** A cloud session follows `CLAUDE.md` § "A cloud session" instead: it
+pushes only its harness branch, never `master`.
+- Node: `export PATH=/stack/tools/nvm/versions/node/v26.13.1/bin:$PATH` — the default PATH is a v28 nightly and
+  `npm` is not on it.
+- `node_modules` and `public/tessdata` were ABSENT on 2026-11-30 (cause unknown): check `[ -d node_modules ]` first;
+  restore with `npm ci` + `npm run ocr:assets`. The pre-push hook needs them.
+- Push: 600 s timeout, `GIT_SSH_COMMAND="ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=40" git -c
+  push.reason=<stop|milestone|user> push origin master` (the push guard wants a reason); verify the `To …` line and
+  `git rev-list --left-right --count origin/master...master` = `0 0`. The hook re-runs ~145 s of jsdom.
+- The browser suite is load-sensitive: a red file under load is re-run alone, then the full suite cold. Never raise
+  a timeout.
+- Commits by pathspec, author `Takieddine MESSAOUDI`, no `Co-Authored-By`, no `Claude-Session` trailer.
+
+**How to work here.** Read the area's `.claude/rules/<area>.md` before touching it (the decision register). Test
+first, see it red for the stated reason, then a sabotage that lands and reddens; before AND after screenshots for
+anything a user looks at; every figure in a plan carries its date. Leads (speculative, the handoff author's): row 12
+— a hash manifest of export bytes at defaults instead of ~15 hand-written goldens; row 35 — a differential oracle that
+varies the RESOURCES, not only the content; cloud — make the gate read the setup done-marker instead of relying on
+prose in `CLAUDE.md`.
+
 ## Decisions Log
 - [2026-10-08 01:33] AGREED: SEC-1 (P0): qualify the three SECURITY.md rows now (docs only), then fix test-first under the milestone panel; then TEST-1, TEST-2, TEST-3 and QUAL-1 the same way (developer, review session 2026-10-08).
 - [2026-10-08 01:33] AGREED: Push cadence: drop the per-green-change push override; adopt global Rule 10's batch-of-10 (milestone ends and stops are push points) (developer, review session 2026-10-08).
@@ -123,6 +194,7 @@ has its own plan: `docs/plans/architecture.plan.md`.
 - [2026-10-17 22:29] ASSUMED (review): Row 10 round 5, bound (6): a soft-mask group written without /Subtype /Form loses the shared entries it draws (a drawing lost, never a leak) and is disclosed, rather than registering /SMask /G streams as owners. Basis: PDF 32000 requires /Subtype /Form on a transparency group; fidelity-only; the 21:56 cap ruling against further fix iterations. Alternative: read any /SMask /G stream as a form. Also logged: a DA-less appearance is registered as drawn (dictated by the pdf.js oracle), and a gitignored reviewer probe lost one unused import so the pre-push type-check could run (dictated by the hook).
 - [2026-10-17 22:42] AGREED: Deploy by dispatch: deploy.yml's Pages upload and deploy job now run for push OR workflow_dispatch, on refs/heads/master only. Supersedes the 2026-10-08 19:03 entry's 'one gh workflow run deploys everything', refuted by run 39067128465 (build success, deploy skipped: both were push-only).
 - [2026-10-17 22:42] AGREED: Actions minutes are back (run 39067128465 executed): the 2026-10-08 19:03 [skip ci] ruling is retired. Pushes no longer carry [skip ci]; they run CI and deploy, in global Rule 10's batches.
+- [2026-11-30 12:22] AGREED: Handoff carry-over 2026-11-30 (so a cloud session sees it): each live plan gets a dated Resume here block; the cross-plan state (standing rulings, needs-the-developer, recommended order, PC-only environment) lives once in this plan's block and the five others point to it; certification advisor() only (developer, 2026-11-30).
 
 ## Formal Plan
 

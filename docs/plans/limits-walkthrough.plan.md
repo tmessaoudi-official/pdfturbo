@@ -4,6 +4,12 @@ Every open issue and known limitation in `KNOWN_ISSUES.md` / `SECURITY.md` / `CL
 with the developer on 2026-09-25 (47 items: A = open defects, B = small gaps and doc drift, C = deliberate
 bounds, D = structural ceilings and deferred features). Each ruling is below; the Status block holds the work.
 
+## Resume here (2026-11-30)
+
+Row 53 is `todo` but RULED (option A, 2026-10-06: logical column order everywhere, `bidiVisual` on DOCX tables) —
+ready to build. Row 29 (the Acrobat/Reader checklist: C2, C10, D15, D18) and row 31 with W16 (a native Arabic reader)
+wait for the developer. Cross-plan state: `review-remediation.plan.md` § "Resume here (2026-11-30)".
+
 ## Decisions Log
 
 - [2026-09-25 21:06] AGREED: A1 — measure and fix redaction over VERTICAL text to 100% confidence: a hand-built Identity-V fixture from the bundled font AND a real vertical Japanese PDF, real pdf.js, every rotation, both the leak and the wrongly-dropped direction, sabotage-verified.

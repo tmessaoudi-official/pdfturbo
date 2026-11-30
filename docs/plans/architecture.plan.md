@@ -6,6 +6,13 @@ ports/adapters 4, value objects 1, composition root 2. The runtime import graph 
 are core→ui (18 value imports) and core→handlers (8); only 64 of 184 `src/` files are free of DOM / pdf.js /
 pdf-lib coupling.
 
+## Resume here (2026-11-30)
+
+Steps 0–3 done; steps 4–12 planned, NOT approved to start (scope ruling 2026-10-08). Step 4 (the redaction context)
+needs its own plan and a ruling. Unasked: a real parser (`oxc-parser`) for the ratchet. `src/` holds 205 `.ts` files
+(`find src -name '*.ts'`, 2026-11-30; the handoff counted 201 another way) — re-measure the plan's counts before step
+4. Cross-plan state: `review-remediation.plan.md` § "Resume here (2026-11-30)".
+
 ## Decisions Log
 - [2026-10-08 01:33] AGREED: Target architecture: DDD + Hexagonal as a modular monolith by bounded context; Clean Architecture's dependency rule only, enforced in CI by a fitness test; CQS via the existing Command + historyManager; no CQRS (developer, review session 2026-10-07).
 - [2026-10-08 01:33] AGREED: Scope: record the ruling and the 13-step strangler roadmap here, run steps 0-3 now; steps 4-12 stay planned (developer, review session 2026-10-08).

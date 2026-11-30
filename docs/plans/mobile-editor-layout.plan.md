@@ -1,5 +1,14 @@
 # Mobile editor layout
 
+## Resume here (2026-11-30)
+
+Unblocked since 1.1.0 shipped (2026-11-16): this is the milestone the developer scheduled next (ruling 2026-11-11).
+Step 1 needs the developer's screenshot of the broken editor from their Android phone. Known: Android Chrome, about
+384 CSS px wide, dpr 2.8125; the QA sweep's 375 px overflow check passes today, so it does not see the defect. Lead
+(speculative, the handoff author's): reproduce with Playwright device emulation at the phone's exact size and read
+`visualViewport`, then consider container queries over more breakpoints. Cross-plan state:
+`review-remediation.plan.md` § "Resume here (2026-11-30)".
+
 ## Decisions Log
 - [2026-11-11 22:47] AGREED: Opened from phone-signature-pad F3: the editor's mobile layout is a separate milestone after 1.1.0.
 

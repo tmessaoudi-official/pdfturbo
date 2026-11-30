@@ -4,6 +4,40 @@ Brief: `/stack/projects/claude-code-setup/var/claude/prompts/pdfturbo-row33.md` 
 Check report: `var/claude/row33/cloud-ready-check.md` (`/cloud-ready --check`, 2026-11-16). Size: Large (a CLAUDE.md
 ruling, CI, a setup hook, the browser choice, tests). Tier: `advisor()` at 3C and 6C (asked 2026-11-16).
 
+## Resume here (2026-11-30)
+
+Done on the PC side: `1c79b2b`, `c532f0a`, `8989801`, `78cfbfc`, `9e67b6d`, all on `origin/master` (checked
+2026-11-30). Open: the cloud proof session, and the permissions move (ruled "not now" 2026-11-16). The plan stays live
+until the proof session closes it (ruled 2026-11-16). **Nothing below is proven in a real cloud session yet.**
+Cross-plan state: `review-remediation.plan.md` § "Resume here (2026-11-30)".
+
+**Onboarding — the developer's steps**, as the kit's `docs/ONBOARDING.md` lists them (copied 2026-11-16 into the
+gitignored report, copied here 2026-11-30):
+- select `claude-code-setup` as a second repository of pdfturbo's cloud environment;
+- give the environment its setup script (the setup stub or the whole `cloud/setup.sh`, per the kit's `README.md`
+  § Cloud environment);
+- the `master-signed` ruleset already exists;
+- run one proof session modelled on the kit's `cloud/FIRST-SESSION.md`.
+
+**NOT certified by execution — only a cloud session can** (row-33 report, 2026-11-16; the proof session's checklist):
+- The hook's real time inside the kit's shared 120 s budget, and the real cloud image (is `node` already v26? are
+  `curl`, `flock`, `setsid`, `sha256sum` present?).
+- Whether the environment cache snapshot keeps a chain that was still running, or a half-written `node_modules`. The
+  marker plus the lock hash make a re-run safe; whether one is needed is unknown.
+- The proxy CA (`$CCS_EXTRA_CA_FILE`) for any in-session download; the `playwright install --with-deps` apt step as
+  root in the image.
+- `{channel:'chromium'}` launching the installed chromium-1255 in the cloud — the PC only proved the path it looks for.
+- CI on a real `claude/**` branch push: that it runs the checks and stops before the deploy (proven only by the text
+  pins and the environment policy).
+- The `master-signed` ruleset refusing an unsigned landing (read via `gh api`, not exercised).
+- The detached chain outlives the setup script, so its downloads (`npm ci`, tessdata, Playwright) may run after the
+  agent proxy and its CA come up, without `NODE_EXTRA_CA_CERTS`; whether the proxy is already in the path during setup
+  is unknown.
+- `PLAYWRIGHT_BROWSERS_PATH` may differ between the setup (root, before Claude starts) and the session, so the install
+  and launch locations could differ.
+- The marker check is prose in `CLAUDE.md` § "A cloud session" ("Before the first gate…"): no gate script reads
+  `/tmp/pdfturbo-cloud-setup.done`, although the `/cloud-ready` skill says the project's gate checks the marker.
+
 ## Status
 
 - State: done 2026-11-16 — steps 1, 2, 4, 6 done test-first (step 3 report-only, step 5 doc-only), certified by
@@ -22,7 +56,7 @@ ruling, CI, a setup hook, the browser choice, tests). Tier: `advisor()` at 3C an
   cold full re-run `var/claude/row33/br-cold.log`.
 - Follow-ups (not done, named): the `pages: write` / `id-token: write` move to the `deploy` job (ruled not now);
   the cloud proof session (the kit's `cloud/FIRST-SESSION.md`).
-- Before it: row 11's PC half committed `22af3c5` (gate `var/claude/pp-row11pc/gate2.log` 10/10), unpushed (push batch).
+- Before it: row 11's PC half committed `22af3c5` (gate `var/claude/pp-row11pc/gate2.log` 10/10), pushed (on `origin/master`, checked 2026-11-30).
 
 ## Steps (the skill's order: CR1, CR2, CR5, CR6, CR4, CR3)
 
