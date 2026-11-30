@@ -348,7 +348,7 @@ locales/                    # en.json / fr.json / ar.json — MUST stay key-iden
 - **audit-gate** — the deploy-blocking `npm audit` gate, its expiring-exemption list and the seven occurrences (1) → `.claude/rules/audit-gate.md` (loads when you read `scripts/audit-gate*`, `package.json` …).
 - **conventions** — repo-wide conventions: base path, jsdom tests, the one PDF write library, private methods, the architecture ratchet, rect frame brands, cloud sessions push a harness branch (7) → `.claude/rules/conventions.md` (loads at session start).
 
-**Intake rule:** a new entry goes into the matching `.claude/rules/<area>.md`, not here; a path-scoped rules file past ~300 lines is split again or pruned (~150 for an unscoped one). Cite by section heading plus a quoted phrase, never a line number. 8 files exceed that cap (measured 2026-11-15: `redaction.md` 1508, `flow-export.md` 905, `export.md` 812, `toolchain.md` 664, `ui.md` 608, `docx-edit.md` 449, `signing.md` 568, `arabic-rtl.md` 374 lines) — six at birth, where single entries ran 200–400 lines and a verbatim move could not cut them, and `arabic-rtl.md` and `signing.md` crossed it since. They are the first candidates for a prune with the developer (`/rules-split`).
+**Intake rule:** a new entry goes into the matching `.claude/rules/<area>.md`, not here; a path-scoped rules file past ~300 lines is split again or pruned (~150 for an unscoped one). Cite by section heading plus a quoted phrase, never a line number. 8 files exceed that cap (measured 2026-11-30: `redaction.md` 1508, `flow-export.md` 905, `export.md` 812, `toolchain.md` 682, `ui.md` 609, `docx-edit.md` 449, `signing.md` 568, `arabic-rtl.md` 374 lines) — six at birth, where single entries ran 200–400 lines and a verbatim move could not cut them, and `arabic-rtl.md` and `signing.md` crossed it since. They are the first candidates for a prune with the developer (`/rules-split`).
 
 Where each entry went (a `CLAUDE.md § "<heading>"` citation elsewhere resolves through this list; one that names a bold paragraph or paraphrases a heading resolves by grepping the phrase in `.claude/rules/`). The list maps entries MOVED out of CLAUDE.md only; an entry written straight into a rules file after the split is found by grepping its heading:
 
@@ -488,8 +488,8 @@ Where each entry went (a `CLAUDE.md § "<heading>"` citation elsewhere resolves 
   **Be honest about what that list is: it is not "read-only".** It includes `rm`, `mv`, `cp`, `chmod`,
   `kill`/`pkill`, `curl`, `pip`, and — decisively — `bash:*`, `sh:*`, `env:*`, `xargs:*`, `timeout:*`,
   `command:*` and `nohup:*`. `bash -c '<anything>'` being pre-approved means the granular enumeration
-  provides **no containment whatsoever**; it only removes prompts. With `deny: []` and
-  `defaultMode: auto` the real controls are the global firewall and permission engine (on the
+  provides **no containment whatsoever**; it only removes prompts. With `deny: []` (and no
+  `defaultMode` key in the file since 2026-11-16, the developer's own edit) the real controls are the global firewall and permission engine (on the
   developer's machine; hook asks fire whatever this list allows), the discipline in this file and in
   `BLAST-RADIUS.md`, and the harness classifier. In a cloud session the kit installs the same global firewall and
   gate hooks (spec mode) and a push guard, but no permission engine (§ "A cloud session"). That

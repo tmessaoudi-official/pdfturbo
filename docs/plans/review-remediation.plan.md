@@ -47,10 +47,8 @@ original dates (not re-asked, not fresh `AGREED` lines):
 5. Optional: W31 (iPhone / iPad Safari full screen).
 
 **Recommended order** (the handoff author's recommendation, not a ruling — ask the developer):
-1. Remaining docs drift: `CLAUDE.md` § "Claude config in this repo" still says `defaultMode: auto`, but
-   `.claude/settings.json` sets no `defaultMode` since `342ad85` (the developer's own edit, reason unknown — state the
-   fact only); the § Gotchas line counts are stale (`toolchain.md` 682 not 664, `ui.md` 609 not 608, measured
-   2026-11-30 — re-measure with `wc -l .claude/rules/*.md`).
+1. DONE 2026-11-30: the `CLAUDE.md` drift (§ "Claude config in this repo" no longer claims `defaultMode: auto`; the
+   § Gotchas rules-file line counts re-measured).
 2. Small backlog rows that need no ruling and remove real risk: 18 (locale key-parity test), 15 (sanitizer
    `lookupMaybe`), 17 (`updateMetadata: false` at every load), 13 (the Download page carries typed form values).
 3. Mobile editor layout, once the screenshot exists.
