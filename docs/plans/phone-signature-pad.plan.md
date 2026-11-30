@@ -137,6 +137,8 @@ signature image (PNG/JPEG/WebP) for PCs without a webcam. Hosting stays GitHub P
 - [2026-11-16 11:08] AGREED: Row 11 PC half: Save in full screen leaves full screen first, then saves at the normal size (output identical to today); Save on an empty pad leaves full screen, then shows the existing draw-first warning
 - [2026-11-16 11:08] AGREED: Row 11 PC half: the ✍ dialog's ⛶ shows at every width, with a landscape lock where supported
 - [2026-11-16 11:08] AGREED: Row 11 PC half plan approved as written (§ Row 11, PC half), re-sized Large: shared utils/fullscreenSession.ts from the phone half, a width scale hook, the image record, Esc and onClosed leave full, the focus trap skips inert controls; tests first, screenshots, full gate, advisor()
+- [2026-11-30 09:59] AGREED: Handoff 2026-11-30: this plan stays live in docs/plans/ with a new dated resume block at its top (every row is done; walk W32 and the optional W16, W31 stay open here); the 2026-11-12 RESUME HERE block is kept as history, not deleted.
+- [2026-11-30 09:59] AGREED: Handoff 2026-11-30: every live plan carries its own dated resume block (tracked); the full cross-plan handoff note is transient and lives in var/claude/handoff/ (gitignored), with the 25-line global note pointing at it - no tracked roadmap file.
 
 ## Formal Plan
 
