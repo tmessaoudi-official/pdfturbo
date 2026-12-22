@@ -54,7 +54,7 @@ a picture and words shows and exports only its first picture.
 - [2026-12-22 00:27] ASSUMED (review): Row privacy-6 fails closed with a message - basis: the safe default; detail when the fix lands. Alternatives: warn and continue.
 - [2026-12-22 00:27] ASSUMED (review): The push hook takes the installed Node 26 when the shell's node is older, or refuses - basis: engines says >=26 and the suite hangs on 22. Alternatives: none that runs the gate.
 - [2026-12-22 02:39] ASSUMED (review): the watermark keeps its two stacking orders (under pictures in the editor, over them in the PDF) — because the editor order was chosen in 2026-06 and no rule or test decides it; advisor() agreed to leave both. Alternatives: draw it over everything in the editor, or under what you add in the export
-- [2026-12-22 02:53] ASSUMED (review): panel round 1 runs on ac69d90 with four opus reviewers (the correctness lens split in two, exports and editing) — because the diff is 8,000 source lines, too much for one reader, and the last Word fixes touch only src/docx and join round 2; source: the project's certification schedule and the reviewer default. Alternatives: one reviewer per lens, or waiting for the Word fixes
+- [2026-12-22 02:53] ASSUMED (review): panel round 1 runs on 016228a with four opus reviewers (the correctness lens split in two, exports and editing) — because the diff is 8,000 source lines, too much for one reader, and the last Word fixes touch only src/docx and join round 2; source: the project's certification schedule and the reviewer default. Alternatives: one reviewer per lens, or waiting for the Word fixes
 - [2026-12-22 02:56] ASSUMED (review): quotations and code pasted into the Word editor are saved as plain paragraphs (flowdocx-14) — because their text was silently lost on save, and this is the smallest form that keeps it; easy to change later. Alternatives: write real Quote and Code styles, or refuse them on paste
 - [2026-12-22 03:35] ASSUMED (review): A click, an undo and every export wait for a text edit still being written (finishEdit) - because the panel reproduced a lost second edit and my test a saved file without the edit; advisor() agreed the design. Alternatives: rebase the second edit on the new bytes; only warn.
 - [2026-12-22 04:34] ASSUMED (review): Panel round 3 (4 reviewers on opus) reviews the round-2 fixes on a frozen commit - because the certification schedule asks for a clean round after a finding. Alternatives: stop at round 2.
@@ -119,7 +119,7 @@ a picture and words shows and exports only its first picture.
 | flowdocx-7 | P1 | Saving a .docx with lists rewrites numbering: letter and roman lists become bullets, separate lists merge, sub-levels flatten, numbered headings lose their style | `src/docx/docModel.ts` | 5/5 | fixed |
 | flowdocx-8 | P1 | Heading 4 to 6 (and any style id containing 'heading') loses its style on save when the document uses a Heading 1-3, a list or a link | `src/docx/docModel.ts` | 5/5 | fixed |
 | flowdocx-9 | P1 | Delete an image, save, undo, save again: the second .docx has a broken picture | `src/docx/docxProseMirror.ts` | 5/5 | fixed |
-| privacy-1 | P1 | Pages never render (blank page area) in any browser without Map.prototype.getOrInsertComputed: pdf.js 6.5 modern build is shipped with only Math.sumPrecise polyfilled | `src/utils/polyfills.ts` | 5/5 | fixed 22cd3f8 |
+| privacy-1 | P1 | Pages never render (blank page area) in any browser without Map.prototype.getOrInsertComputed: pdf.js 6.5 modern build is shipped with only Math.sumPrecise polyfilled | `src/utils/polyfills.ts` | 5/5 | fixed 6669932 |
 | privacy-2 | P1 | A password-protected or permission-restricted PDF opens and can be edited, but every export then fails and the work cannot be recovered | `src/ui/documentLoader.ts` | 5/5 | fixed |
 | privacy-3 | P1 | Sanitize reports metadata removed but keeps a photo's EXIF (GPS position, owner name) in the output | `src/ui/documentLoader.ts` | 5/5 | fixed |
 | redaction-2 | P1 | Word and Markdown exports keep the URL of a link that a redaction covers | `src/export/exportService.ts` | 5/5 | fixed |
@@ -169,12 +169,12 @@ a picture and words shows and exports only its first picture.
 | flowdocx-16 | P2 | Saving a .docx removes hyperlinks that are not http, https or mailto, even untouched ones | `src/docx/docxProseMirror.ts` | 1/1 | fixed |
 | flowdocx-17 | P2 | DOCX to PDF cuts off a table row taller than one page | `src/docx/docxToPdf.ts` | 1/1 | fixed |
 | flowdocx-18 | P2 | CSV formula guard turns every negative number into text with a visible apostrophe | `src/utils/tableExtract.ts` | 1/1 | fixed |
-| privacy-10 | P2 | Both PWA manifest icons point at a file the build does not contain, so the app has no usable install icon | `vite.config.ts` | 1/1 | fixed 22cd3f8 |
+| privacy-10 | P2 | Both PWA manifest icons point at a file the build does not contain, so the app has no usable install icon | `vite.config.ts` | 1/1 | fixed 6669932 |
 | privacy-4 | P2 | Sanitize leaves JavaScript, Launch actions, remote-media URLs and embedded file bytes in positions its promises cover | `src/utils/pdfSanitizer.ts` | 1/1 | fixed |
 | privacy-5 | P2 | A Lock PDF password stays armed after the document is closed and silently encrypts the next document | `src/ui/binders/modalBinder.ts` | 1/1 | fixed |
 | privacy-6 | P2 | Signing ignores an active Lock PDF password and downloads the signed file unprotected, with no warning | `src/handlers/signingHandler.ts` | 1/1 | fixed |
 | privacy-7 | P2 | DOCX export writes an unreadable file when the PDF's text contains U+FFFF or U+FFFE | `src/utils/flowDocWriters.ts` | 1/1 | fixed by the docx 9.19.0 upgrade; now pinned by a test |
-| privacy-9 | P2 | The deploy-blocking audit gate is red at this commit: 1 critical and 3 high advisories | `package-lock.json` | 1/1 | fixed 2e333d0 / 00d209a |
+| privacy-9 | P2 | The deploy-blocking audit gate is red at this commit: 1 critical and 3 high advisories | `package-lock.json` | 1/1 | fixed 22fc7ae / 413dd35 |
 | redaction-3 | P2 | An Ink, PolyLine, Polygon or Line annotation whose /Rect does not match its geometry is painted over the burn | `src/export/exportPipeline.ts` | 1/1 | fixed |
 | signing-10 | P2 | The Sign button stays active while the document is assembled, so a second click signs twice | `src/handlers/signingHandler.ts` | 1/1 | fixed |
 | signing-11 | P2 | A .p12 with a long certificate chain cannot sign, and the message says to try again | `src/signing/pdfSigner.ts` | 1/1 | fixed |
