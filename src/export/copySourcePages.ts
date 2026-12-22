@@ -1086,7 +1086,7 @@ function mergeResources(lib: Lib, src: PDFDocument, local: PDFDict, page: PDFDic
  * bytes — its tag bytes are whitespace to the tokenizer, `/Fm1 Do` became `/F m1 D o`, and what the page draws was
  * pruned with no refusal (round 7, R7-C-1). It is unreadable instead, and the prune refuses where it must read it.
  */
-function contentOf(lib: Lib, src: PDFDocument, value: PDFObject | undefined): string | null {
+export function contentOf(lib: Lib, src: PDFDocument, value: PDFObject | undefined): string | null {
   const { PDFRawStream, PDFStream, PDFArray, PDFDict, PDFNumber, PDFName } = lib;
   const predicted = (parms: PDFObject | undefined): boolean => {
     const p = src.context.lookup(parms);

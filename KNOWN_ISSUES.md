@@ -154,6 +154,15 @@ under storage pressure; no claim is made here about any other browser's rule.
   delete: the delete can be undone, and releasing it then needs to know that no undo step still holds it. Detail:
   `.claude/rules/ui.md` § "Closing a document never released its pdf.js documents — QUAL-1".
 
+### Pages whose own content is broken
+
+- An overlay (highlight, text, watermark, typed value, flattened note) added to a page that leaves a state open, or
+  whose content is cut short, is exported in its place: what the page leaves open is closed first [Verified:
+  `tests/browser/redaction-malformed-content.browser.test.ts`]. Two shapes are not handled, on a page with NO
+  redaction: a page holding more than ten malformed path operators in a row, where pdf.js stops reading and shows
+  nothing added after them (a test expects that failure), and a string left open after an inline image, whose end is
+  a guess. A page with a redaction does not depend on any of this: it is drawn from separate pages.
+
 ### From TEST-3 — a form field pdf-lib cannot place is dropped by a flatten (2026-10-08)
 
 - A widget pdf-lib can give an appearance to but cannot place — no `/Rect` with its `/AP` kept, or listed on no page —

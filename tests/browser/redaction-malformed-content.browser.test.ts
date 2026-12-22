@@ -203,3 +203,24 @@ describe('the other overlays of a redacted page land where they were drawn too',
     expect(n.blue / n.perPoint).toBeGreaterThan((110 * 40 + MARK.w * MARK.h) * 0.95);
   });
 });
+
+// The same streams displaced every overlay of a page that has NO redaction, and that page is exported as a page, not
+// as an image: the highlight came out small, clipped, hidden or not at all.
+describe('an overlay on a page with no redaction lands where it was drawn', () => {
+  const highlight = (): PDFElement =>
+    Object.assign(new HighlightElement(150, 60, 110, 40, 'p1'), { color: '#0000ff', opacity: 1 }) as unknown as PDFElement;
+  for (const [name, content] of Object.entries(SHAPES)) {
+    // pdf.js drops the rest of the page there, ours included; nothing written after it can be read.
+    const run = name === 'twelve malformed path operators' ? it.fails : it;
+    run(name, async () => {
+      for (const go of [(s: ExportService) => s.downloadPDF(), (s: ExportService) => s.downloadPage(0)]) {
+        const { svc, errors } = await service(content, [highlight()]);
+        const n = await countPdf(await saved(errors, () => go(svc)));
+        expect(errors).toEqual([]);
+        expect(n.red / n.perPoint, 'the page keeps its own content').toBeGreaterThan(SECRET.w * SECRET.h * 0.95);
+        expect(n.blue / n.perPoint).toBeGreaterThan((110 * 40 + MARK.w * MARK.h) * 0.95);
+        expect(n.blue / n.perPoint).toBeLessThan((110 * 40 + MARK.w * MARK.h) * 1.05);
+      }
+    });
+  }
+});

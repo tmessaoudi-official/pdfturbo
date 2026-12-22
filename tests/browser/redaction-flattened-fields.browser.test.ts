@@ -185,6 +185,21 @@ describe('a value typed in a covered form field is not in any export', () => {
   }
 });
 
+describe('a page with no redaction shows what was drawn into it in its place', () => {
+  for (const [shape, content] of Object.entries(CONTENT)) {
+    for (const [name, run, kind] of [['a typed field', PATHS['Export page'], 'field'], ['a flattened annotation', flatten, 'stamp']] as const) {
+      it(`${name} — ${shape}`, async () => {
+        const d = await exported(await build({ content, kind }), [], kind === 'field' ? TYPED : {}, run);
+        for (const [colour, r] of [['red', SECRET], ['blue', CLEAR]] as const) {
+          const shown = count(d, colour, r);
+          expect(shown).toBeGreaterThan(200);
+          expect(count(d, colour), 'and nowhere else').toBe(shown);
+        }
+      });
+    }
+  }
+});
+
 describe('Flatten keeps a covered field or annotation under the burn', () => {
   for (const [shape, content] of Object.entries(CONTENT)) {
     it(`a field nobody typed in — ${shape}`, async () => {

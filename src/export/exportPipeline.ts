@@ -24,6 +24,7 @@ import { carryUndrawn } from './undrawn';
 import { batesStampText, batesPosition, type BatesSettings } from './batesStamp';
 import { isEnabled } from '../config/features';
 import { carryLayers, copySourcePages } from './copySourcePages';
+import { closePageContent } from './closeContent';
 import { pointViewport, pageUserUnit } from '../utils/pointViewport';
 import { withPdfjsAssets } from '../utils/pdfjsParams';
 
@@ -452,6 +453,10 @@ export async function buildPageOverlays(ctx: BuildPageCtx): Promise<void> {
   const cropEnabled = isEnabled('crop');
   const effBox = (docPage.crop && cropEnabled) ? contentCropToPdfCropBox(docPage.crop, cropBox) : cropBox;
 
+  const stamp = isEnabled('bates') && ctx.bates?.enabled && ctx.pageNumber !== undefined && ctx.pageCount !== undefined
+    ? { bates: ctx.bates, number: ctx.pageNumber, count: ctx.pageCount } : undefined;
+  if (elements.length > 0 || watermark.enabled || stamp || inkLayer.getStrokes(docPage.id).length > 0) closePageContent(page);
+
   const exportErrors: string[] = [];
   const exportErrorTypes = new Set<string>();
   for (const element of elements) {
@@ -492,8 +497,8 @@ export async function buildPageOverlays(ctx: BuildPageCtx): Promise<void> {
 
   // #61 Bates / page number — drawn last so it sits above content; uses the
   // page's full-document position so single-page / range exports stay correct.
-  if (isEnabled('bates') && ctx.bates?.enabled && ctx.pageNumber !== undefined && ctx.pageCount !== undefined) {
-    await drawBatesOnPage(page, effBox.width, effBox.height, effBox.x, effBox.y, ctx.bates, ctx.pageNumber, ctx.pageCount, { rgb, degrees, pdfDoc, StandardFonts }, totalRot);
+  if (stamp) {
+    await drawBatesOnPage(page, effBox.width, effBox.height, effBox.x, effBox.y, stamp.bates, stamp.number, stamp.count, { rgb, degrees, pdfDoc, StandardFonts }, totalRot);
   }
 
   // #G23 crop: clip the page to the user crop. Applied LAST — after overlays draw in

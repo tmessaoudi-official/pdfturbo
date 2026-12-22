@@ -17,6 +17,7 @@ import { FormHiddenTextFinder, type FormTextItem } from './formHiddenText';
 import { encryptPdf } from './encryption';
 import { isPdfLoadRefusal, loadPdfDocument } from '../utils/pdfLoadGuard';
 import { viewerVerdict } from '../utils/viewerVerdict';
+import { closePageContent } from './closeContent';
 import { carryLayers, copySourcePages, ExportLayersConflictError, listedAnnots, resolveStandIns } from './copySourcePages';
 import { pickSaveTarget, writeToHandle, type SaveTarget, type SaveFileType } from '../utils/fileSystemAccess';
 import { buildTableGrid, gridToCsv, type TableGrid, type TableTextItem } from '../utils/tableExtract';
@@ -923,6 +924,12 @@ export class ExportService {
       // neither /Rect nor an appearance). Swallowing that shipped "flattened" copies with live fields, and typed
       // values never baked. The export fails instead — srcDocs are loaded fresh above, so a source half-flattened
       // before the throw never reaches the model.
+      // A page of its own content leaves nothing open for them to inherit. A page with a redaction does not need it.
+      for (const p of docPages) {
+        const srcDoc = srcDocs.get(p.sourcePdfId);
+        const fills = opts?.flattenAllForms || Object.keys(formValues[p.sourcePdfId] ?? {}).length > 0;
+        if (srcDoc && fills && !pageIsRasterised(p, elements)) closePageContent(srcDoc.getPage(p.sourcePageNum - 1));
+      }
       // What this and the annotation flatten below draw into a page is told apart from the page's own content: a
       // page with a redaction renders the two separately (`layerRedactedPage`).
       const watched = [...srcDocs].map(([id, srcDoc]) => [id, watchFlattening(srcDoc)] as const);
@@ -1172,6 +1179,7 @@ export class ExportService {
           return;
         }
         const srcDoc = await loadPdfDocument(srcEntry.bytes, { viewerCheck: 'source' });
+        if (!pageIsRasterised(docPage, elements)) closePageContent(srcDoc.getPage(docPage.sourcePageNum - 1));
         const added = watchFlattening(srcDoc);
         await this._bakeFormValues(new Map([[docPage.sourcePdfId, srcDoc]]), formValues, pdfDoc, [docPage]);
         flattened = added()[docPage.sourcePageNum - 1];
