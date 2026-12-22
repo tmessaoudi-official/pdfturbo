@@ -175,7 +175,7 @@ function paragraphText(p: FlowParagraph): string {
  */
 function gridToPipeTable(grid: FlowTable['grid']): string {
   if (!grid.rows || !grid.cols) return '';
-  const esc = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ').trim();
+  const esc = (s: string) => mdEscapeInline(s).replace(/\|/g, '\\|').replace(/\n/g, ' ').trim();
   const row = (cells: string[]) => `| ${cells.map(esc).join(' | ')} |`;
   const lines: string[] = [];
   lines.push(row(grid.cells[0]));
@@ -304,9 +304,22 @@ export function flowDocToText(doc: FlowDoc): string {
   return blocks.filter(t => t.trim().length > 0).join('\n\n');
 }
 
+/**
+ * PDF text as literal Markdown text: page content is untrusted, so a tag or a `[x](javascript:…)` in it must not turn
+ * live and go round the scheme filter link annotations pass. `<` becomes an entity, not `\<`, because not every
+ * renderer knows that escape; only where it can open a tag, or at the end of a run (the next run may continue it).
+ * An underscore between two letters is never emphasis and stays, so names and URLs read as they were.
+ */
 function mdEscapeInline(text: string): string {
-  // Escape only the markers we emit, so literal * / # in the PDF text survive.
-  return text.replace(/([*\\])/g, '\\$1');
+  return text
+    .replace(/&(?=#?\w+;)/g, '&amp;')
+    .replace(/<(?=[A-Za-z/!?]|$)/g, '&lt;')
+    .replace(/[*\\`[\]]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, '\\$&');
+}
+
+/** Escape what only means something at the start of a block: a heading, a quote, a list dash or plus, a rule, a fence. */
+function mdEscapeBlockStart(body: string): string {
+  return body.replace(/^(\s*)(?=#{1,6}(?:\s|$)|>|[+-](?:\s|$)|---|~~~)/gm, '$1\\');
 }
 
 /**
@@ -352,7 +365,8 @@ export function flowDocToMarkdown(doc: FlowDoc): string {
         .join('');
       // Limits row 22: the target of an internal link. An HTML anchor is the one Markdown form every common renderer
       // keeps; placed after any heading/list marker so the block still parses as what it is.
-      const bodyText = p.bookmark ? `<a id="${p.bookmark}"></a>${body.replace(/^\s+/, '')}` : body;
+      const literal = mdEscapeBlockStart(body);
+      const bodyText = p.bookmark ? `<a id="${p.bookmark}"></a>${literal.replace(/^\s+/, '')}` : literal;
       const indent = '  '.repeat(p.listDepth ?? 0); // 2 spaces / nesting level
       if (p.listType === 'bullet') { blocks.push(`${indent}- ${bodyText.trim()}`); continue; }
       if (p.listType === 'ordered') { blocks.push(`${indent}${orderedMarker(p, ordinals.get(p) ?? 1)} ${bodyText.trim()}`); continue; }

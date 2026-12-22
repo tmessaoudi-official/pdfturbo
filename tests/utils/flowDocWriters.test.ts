@@ -313,6 +313,45 @@ describe('flowDocToDocxBase64 — hyperlinks (Gap 2)', () => {
   });
 });
 
+describe('flowDocToMarkdown — PDF text is text, never Markdown or HTML', () => {
+  const md = (text: string, extra: Partial<FlowParagraph> = {}) =>
+    flowDocToMarkdown({ pages: [{ width: 612, height: 792, paragraphs: [para([run(text)], extra)] }] });
+
+  it.each([
+    ['raw HTML', 'a <img src=x onerror=alert(1)> tag', 'a &lt;img src=x onerror=alert(1)> tag'],
+    ['a closing tag and a comment', '</script><!-- x', '&lt;/script>&lt;!-- x'],
+    ['a link with a script scheme', '[x](javascript:alert(1))', '\\[x\\](javascript:alert(1))'],
+    ['a code span', 'run `rm`', 'run \\`rm\\`'],
+    ['underscore emphasis', '_really_ __now__', '\\_really\\_ \\_\\_now\\_\\_'],
+    ['an HTML entity spelled out', 'write &lt; or &#60;', 'write &amp;lt; or &amp;#60;'],
+    ['a line that looks like a heading', '# not heading', '\\# not heading'],
+    ['a quote mark', '> quoted', '\\> quoted'],
+    ['a plus or dash item', '+ plus', '\\+ plus'],
+    ['a rule of dashes', '---', '\\---'],
+    ['a code fence', '~~~', '\\~~~'],
+  ])('escapes %s', (_what, text, want) => expect(md(text)).toBe(want));
+
+  it.each(['a < b > c', 'x < 3', 'snake_case_name', 'AT&T & co', '#1 choice', '-5.00', '3 + 4 - 5', 'https://a.example/x_y#z'])(
+    'leaves %j as it is', text => expect(md(text)).toBe(text));
+
+  it('a tag split over two runs is still text', () => {
+    const doc: FlowDoc = { pages: [{ width: 612, height: 792, paragraphs: [para([run('<'), run('img src=x>', { color: 'FF0000' })])] }] };
+    expect(flowDocToMarkdown(doc)).toBe('&lt;img src=x>');
+  });
+
+  it('inside a heading, a list item, a link and a table cell too', () => {
+    expect(md('# <b>', { heading: 1 })).toBe('# \\# &lt;b>');
+    expect(md('- <b>', { listType: 'bullet' })).toBe('- \\- &lt;b>');
+    const doc: FlowDoc = {
+      pages: [{
+        width: 612, height: 792, paragraphs: [para([run('a]b', { linkUrl: 'https://x.io' })])],
+        tables: [{ grid: { rows: 2, cols: 2, cells: [['<img src=x>', 'a|b'], ['[y](z)', '\\|']] }, y: 1 }],
+      }],
+    };
+    expect(flowDocToMarkdown(doc)).toBe('[a\\]b](https://x.io)\n\n| &lt;img src=x> | a\\|b |\n| --- | --- |\n| \\[y\\](z) | \\\\\\| |');
+  });
+});
+
 describe('flowDocToMarkdown — hyperlinks (Gap 2)', () => {
   it('renders a linked run as a markdown link', () => {
     const doc: FlowDoc = {
