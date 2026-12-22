@@ -121,11 +121,14 @@ export class InteractionHandler {
     // immune (its click survives the swap), which is exactly why this reached users as
     // "editing text works on mobile but not on desktop". Guarded by
     // tests/browser/element-click-select.browser.test.ts.
-    const divRect = div.getBoundingClientRect();
+    // The grab point is measured from the element's own x/y on the page, not from the node's rect: a turned element's rect
+    // is its TURNED box, whose corner is elsewhere, and `drag` writes x/y.
+    const canvasRect = this.app.renderer.canvas.getBoundingClientRect();
+    const scale = this.app.zoomScale;
     this._pendingDrag = {
       element, div,
-      offsetX: e.clientX - divRect.left,
-      offsetY: e.clientY - divRect.top,
+      offsetX: e.clientX - canvasRect.left - element.x * scale,
+      offsetY: e.clientY - canvasRect.top - element.y * scale,
       startClientX: e.clientX,
       startClientY: e.clientY,
       pointerId: e.pointerId
@@ -192,11 +195,16 @@ export class InteractionHandler {
     const scale = this.app.zoomScale;
     const newX = (e.clientX - canvasRect.left - this.offsetX) / scale;
     const newY = (e.clientY - canvasRect.top - this.offsetY) / scale;
+    // Keep the box the user SEES on the page. Turning is about the centre, so the turned box sits (turned size - own size)/2
+    // outside the element's own box on each side; that margin is 0 for an upright element.
+    const rad = (el.rotation || 0) * Math.PI / 180, cos = Math.abs(Math.cos(rad)), sin = Math.abs(Math.sin(rad));
+    const outX = (el.width * cos + el.height * sin - el.width) / 2;
+    const outY = (el.width * sin + el.height * cos - el.height) / 2;
     const page = cssSize(canvas);
-    const maxX = (page.width / scale) - el.width;
-    const maxY = (page.height / scale) - el.height;
-    const clampedX = Math.max(0, Math.min(maxX, newX));
-    const clampedY = Math.max(0, Math.min(maxY, newY));
+    const maxX = (page.width / scale) - el.width - outX;
+    const maxY = (page.height / scale) - el.height - outY;
+    const clampedX = Math.max(outX, Math.min(maxX, newX));
+    const clampedY = Math.max(outY, Math.min(maxY, newY));
     this._translate(el, clampedX - el.x, clampedY - el.y);
     this._applyLiveUpdate();
   }

@@ -2,7 +2,6 @@ import type { PDFElement } from '../elements/annotationElement';
 import type { DocumentModel } from '../core/documentModel';
 import type { PDFRenderer } from '../infra/pdfRenderer';
 import type { AppDOMRefs } from '../contracts/appDomRefs';
-import { transformPoint } from '../utils/geometry';
 import { cssSize, matchPageCanvas } from '../utils/pageCanvas';
 
 export interface IExportPreviewContext {
@@ -44,17 +43,12 @@ export class ExportPreviewPanel {
       ghost.appendChild(wmCanvas);
     }
 
-    const W = page.width / this._ctx.zoomScale;
-    const H = page.height / this._ctx.zoomScale;
-    const angle = docPage.rotation ?? 0;
-
     const pageElements = this._ctx.elements.filter(el => el.pageId === docPage.id);
     for (const el of pageElements) {
-      const pdfPt = transformPoint(el.x, el.y, W, H, angle);
-      const screenX = pdfPt.x * this._ctx.zoomScale;
-      const screenY = (H - pdfPt.y) * this._ctx.zoomScale;
+      // The ghost lies over the page canvas, which is already turned, and x/y are measured on that turned page: the same
+      // placement as the element layer, not the exported file's.
       const div = document.createElement('div');
-      div.style.cssText = `position:absolute;left:${screenX}px;top:${screenY}px;width:${el.width * this._ctx.zoomScale}px;height:${el.height * this._ctx.zoomScale}px;border:3px dashed #e63946;background:rgba(230,57,70,0.15);box-sizing:border-box;`;
+      div.style.cssText = `position:absolute;left:${el.x * this._ctx.zoomScale}px;top:${el.y * this._ctx.zoomScale}px;width:${el.width * this._ctx.zoomScale}px;height:${el.height * this._ctx.zoomScale}px;border:3px dashed #e63946;background:rgba(230,57,70,0.15);box-sizing:border-box;transform:rotate(${el.rotation || 0}deg);`;
       ghost.appendChild(div);
     }
 
