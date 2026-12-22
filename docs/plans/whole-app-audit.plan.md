@@ -22,6 +22,7 @@ three-lens panel on a frozen commit (cap 5 rounds), and the developer's answers 
 - [2026-12-22 02:53] ASSUMED (review): panel round 1 runs on ac69d90 with four opus reviewers (the correctness lens split in two, exports and editing) — because the diff is 8,000 source lines, too much for one reader, and the last Word fixes touch only src/docx and join round 2; source: the project's certification schedule and the reviewer default. Alternatives: one reviewer per lens, or waiting for the Word fixes
 - [2026-12-22 02:56] ASSUMED (review): quotations and code pasted into the Word editor are saved as plain paragraphs (flowdocx-14) — because their text was silently lost on save, and this is the smallest form that keeps it; easy to change later. Alternatives: write real Quote and Code styles, or refuse them on paste
 - [2026-12-22 03:35] ASSUMED (review): A click, an undo and every export wait for a text edit still being written (finishEdit) - because the panel reproduced a lost second edit and my test a saved file without the edit; advisor() agreed the design. Alternatives: rebase the second edit on the new bytes; only warn.
+- [2026-12-22 04:34] ASSUMED (review): Panel round 3 (4 reviewers on opus) reviews the round-2 fixes on a frozen commit - because the certification schedule asks for a clean round after a finding. Alternatives: stop at round 2.
 
 ## Formal Plan
 
