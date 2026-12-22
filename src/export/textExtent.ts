@@ -22,7 +22,7 @@ import { rotatedElementFootprint } from '../utils/geometry';
 import { visualRuns } from '../utils/bidi';
 import { hasAdvancedText } from './styledText';
 import { getStandardFont, _rotateInElementSpace } from './pdfElementRenderer';
-import { layoutTextLines } from './textLayout';
+import { alignedStart, arabicAlign, layoutTextLines } from './textLayout';
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
@@ -111,8 +111,8 @@ export async function textDrawnFootprint(te: TextLike, measureArabic: ArabicMeas
     if (laid.arabic) {
       let w: number;
       try { w = await measureArabic(laid.line, fs, te.charSpacing, te.horizontalScale); } catch { w = Infinity; }
-      // drawArabicLine: right-aligned to the box edge, never left of the box.
-      const startX = Math.max(te.x, te.x + (te.width || 0) - w);
+      // The start drawArabicLine draws from: aligned as the bake aligns it, never left of the box.
+      const startX = alignedStart(te.x, te.x + (te.width || 0), w, arabicAlign(te));
       left = startX - ARABIC.left * fs - stroke;
       right = startX + w + mixedLatinKernExcess(laid.line, fs) + ARABIC.right * fs + stroke;
       top = laid.baseY - ARABIC.top * fs - stroke;

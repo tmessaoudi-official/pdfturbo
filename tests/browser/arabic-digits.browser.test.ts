@@ -26,8 +26,8 @@ async function draw(text: string) {
   const pdf = await pdfjsLib.getDocument({ data: await doc.save() }).promise;
   const page = await pdf.getPage(1);
   const items = ((await page.getTextContent()).items as Array<{ str?: string; transform?: number[] }>)
-    .filter(it => it.str && it.transform)
-    .map(it => ({ str: it.str as string, x: (it.transform as number[])[4] }))
+    .filter(item => item.str && item.transform)
+    .map(item => ({ str: item.str as string, x: (item.transform as number[])[4] }))
     .sort((a, b) => a.x - b.x);
   const vp = page.getViewport({ scale: SCALE });
   const canvas = document.createElement('canvas');
@@ -130,7 +130,8 @@ describe('numbers in an exported Arabic line', () => {
 
   it('drops an invisible direction mark instead of printing a question mark', async () => {
     const d = await draw('\u202bالمبلغ ١٢٥\u202c');
-    expect(joined(d.items)).not.toMatch(/[?\u0000]/);
+    expect(joined(d.items)).not.toContain('?');
+    expect(joined(d.items)).not.toContain('\u0000');
     expect(d.undrawn).toEqual([]);
   });
 

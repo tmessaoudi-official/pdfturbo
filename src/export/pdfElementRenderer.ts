@@ -10,7 +10,7 @@ import { dataUrlToUint8Array } from '../utils/binaryUtils';
 import { transformPoint, hexToRgbValues, cosSinDeg } from '../utils/geometry';
 import { drawArabicLine } from './arabicOverlay';
 import { drawStyledTextLine, hasAdvancedText } from './styledText';
-import { layoutTextLines } from './textLayout';
+import { arabicAlign, layoutTextLines } from './textLayout';
 import { sanitizeLinkUrl } from '../utils/linkUrl';
 import { PDFName, PDFArray, PDFNumber, PDFString } from '@cantoo/pdf-lib';
 
@@ -175,23 +175,23 @@ async function renderText(element: PDFElement, ctx: PdfRenderCtx, hlp: RenderHel
   if (!te.text) return;
   const { pdfDoc, page, libs } = ctx;
   const { rgb, StandardFonts } = libs;
-  const { tp, swapDims, elemRot, anchorForCenter, rectAnchor, place, orient, orientDeg } = hlp;
+  const { tp, swapDims, elemRot, pdfRotVal, anchorForCenter, rectAnchor, place, orient, orientDeg } = hlp;
   const col = hexToRgbValues(te.color);
   const alpha = te.opacity ?? 1;
   const fontName = getStandardFont(te.fontFamily, te.bold, te.italic);
   const font = await pdfDoc.embedFont(StandardFonts[fontName as keyof typeof StandardFonts]);
 
-  // Background fill behind the whole text box (skip when rotated — documented ceiling,
-  // same guard as underline/strikethrough). Anchor matches renderHighlight / renderRedaction:
+  // Background fill behind the whole text box. Anchor matches renderHighlight / renderRedaction:
   // tp(x, y+height) gives the bottom-left corner in PDF (y-up) space; width/height are the
-  // effective dims after the page-rotation swap (same as the highlight renderer).
-  if (te.backgroundColor && !elemRot) {
+  // effective dims after the page-rotation swap, and a rotated box turns about its centre
+  // (same as the highlight renderer).
+  if (te.backgroundColor) {
     const bg = hexToRgbValues(te.backgroundColor);
     const ew = swapDims ? (te.height || 0) : (te.width || 0);
     const eh = swapDims ? (te.width || 0) : (te.height || 0);
     const corner = rectAnchor(te.x, te.y, te.width, te.height || 0);
     const a = anchorForCenter(corner.x, corner.y, ew, eh);
-    page.drawRectangle({ x: a.x, y: a.y, width: ew, height: eh, color: rgb(bg.r, bg.g, bg.b), opacity: alpha, borderWidth: 0 });
+    page.drawRectangle({ x: a.x, y: a.y, width: ew, height: eh, color: rgb(bg.r, bg.g, bg.b), opacity: alpha, borderWidth: 0, ...(elemRot ? { rotate: pdfRotVal } : {}) });
   }
 
   // Tier-2 attrs (stroke/charSpacing/horizontalScale/baselineShift/justify) require raw
@@ -212,25 +212,38 @@ async function renderText(element: PDFElement, ctx: PdfRenderCtx, hlp: RenderHel
   const drawSize = subSup ? te.fontSize * 0.65 : te.fontSize;
   const rise = subSup === 'super' ? te.fontSize * 0.33 : subSup === 'sub' ? -(te.fontSize * 0.15) : 0;
 
+  // Underline / strikethrough as drawn lines, `off` and `length` measured along the text line. Both ends go
+  // through `place`, so the rule turns with the box; unrotated, `place` is `tp`.
+  const drawRules = (off: number, length: number, baseY: number) => {
+    const thick = Math.max(0.5, te.fontSize * 0.06);
+    const rule = (y: number) => page.drawLine({
+      start: place(te.x + off, y), end: place(te.x + off + length, y),
+      thickness: thick, color: rgb(col.r, col.g, col.b), opacity: alpha,
+    });
+    if (te.underline) rule(baseY + te.fontSize * 0.12);
+    if (te.strikethrough) rule(baseY - te.fontSize * 0.3);
+  };
+
   // List markers, line positions, alignment and justify come from the ONE layout the redaction
   // drop also uses (`textLayout.ts`), so what is tested is what is drawn.
   for (const laid of layoutTextLines(te, font, advanced)) {
     const { line, baseY } = laid;
     if (laid.arabic) {
       // Arabic: render shaped, right-to-left via the embedded Noto Naskh font
-      // (drawText can't place shaped glyphs RTL). Right-align to the box edge.
+      // (drawText can't place shaped glyphs RTL), aligned in the box as the editor shows it.
       const a = place(te.x, baseY);
       // Rotated: the box's left end of the baseline plus its width measured ALONG the line.
       const right = upright ? Math.max(a.x, tp(te.x + (te.width || 0), baseY).x) : a.x + (te.width || 0);
-      await drawArabicLine(pdfDoc, page, {
-        text: line, x: a.x, y: a.y, right,
-        size: te.fontSize, color: col,
+      const drawn = await drawArabicLine(pdfDoc, page, {
+        text: line, x: a.x, y: a.y, right, align: arabicAlign(te),
+        size: te.fontSize, color: col, opacity: alpha,
         // Slice-2 advanced attrs now honoured on the Arabic overlay (Feature 4).
         charSpacing: te.charSpacing, horizontalScale: te.horizontalScale, strokeWidth: te.strokeWidth,
         ...(upright ? {} : { rotate: orientDeg }),
       });
+      if (drawn.width > 0) drawRules(drawn.off, drawn.width, baseY);
     } else {
-      const { off, lineW, wordSpacing } = laid;
+      const { off, lineW, wordSpacing, boxW } = laid;
       // The line's own start, turned with the box about its CENTRE (it used to turn about itself).
       const a = place(te.x + off, baseY);
       if (advanced) {
@@ -248,19 +261,7 @@ async function renderText(element: PDFElement, ctx: PdfRenderCtx, hlp: RenderHel
       } else {
         page.drawText(line, { x: a.x, y: a.y, size: te.fontSize, font, color: rgb(col.r, col.g, col.b), opacity: alpha, ...(orient ? { rotate: orient } : {}) });
       }
-      // Underline / strikethrough as drawn lines. Rotated text is a documented ceiling
-      // (the rule geometry would need the full rotation transform). `elemRot` (not
-      // pdfRotVal — which is degrees(-0), truthy even unrotated) is the unrotated signal.
-      if (!elemRot && (te.underline || te.strikethrough)) {
-        const thick = Math.max(0.5, te.fontSize * 0.06);
-        const lineColor = rgb(col.r, col.g, col.b);
-        if (te.underline) {
-          page.drawLine({ start: tp(te.x + off, baseY + te.fontSize * 0.12), end: tp(te.x + off + lineW, baseY + te.fontSize * 0.12), thickness: thick, color: lineColor, opacity: alpha });
-        }
-        if (te.strikethrough) {
-          page.drawLine({ start: tp(te.x + off, baseY - te.fontSize * 0.3), end: tp(te.x + off + lineW, baseY - te.fontSize * 0.3), thickness: thick, color: lineColor, opacity: alpha });
-        }
-      }
+      drawRules(off, wordSpacing > 0 ? boxW : lineW, baseY); // a justified line is stretched to the box
     }
   }
 
