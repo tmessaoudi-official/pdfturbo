@@ -8,6 +8,7 @@ import { userEvent } from 'vitest/browser';
 import { PDFDict, PDFName } from '@cantoo/pdf-lib';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import pdfjsWorkerShimUrl from '../../src/utils/pdf-worker-shim?worker&url';
+import { TextSearchHandler } from '../../src/handlers/textSearchHandler';
 import { openTextEdit } from '../handlers/_textEditHarness';
 import { makeContentPdf, shownText, pageStream, type ContentPdfOptions } from '../utils/_contentPdfFixture';
 
@@ -87,6 +88,33 @@ describe('the fallback box covers the ink it replaces (trueedit-7)', () => {
       expect(box.right).toBeGreaterThanOrEqual(ink.right - 5);
       expect(box.bottom).toBeGreaterThanOrEqual(ink.bottom - 5);
       expect((box.right - box.left) * (box.bottom - box.top)).toBeLessThan(2 * (ink.right - ink.left) * (ink.bottom - ink.top));
+    }
+  });
+});
+
+describe('a Find match sits on the letters it found (trueedit-16)', () => {
+  // The words before the match are drawn in white: the only ink is the match.
+  const LEVEL = 'BT /F1 24 Tf 1 g 150 600 Td (Hello ) Tj 0 g (MATCH) Tj ET';
+  const UPWARDS = 'BT /F1 24 Tf 1 g 0 1 -1 0 300 300 Tm (Hello ) Tj 0 g (MATCH) Tj ET';
+  it.each<[string, string, number]>([
+    ['a level page', LEVEL, 0], ['a page turned 90', LEVEL, 90], ['a page turned 180', LEVEL, 180], ['a page turned 270', LEVEL, 270],
+    ['text that runs up the page', UPWARDS, 0], ['text that runs up a page turned 90', UPWARDS, 90],
+  ])('on %s', async (_n, content, rotation) => {
+    const p = await open(content, {}, rotation);
+    const ink = inkBox(p.ui.canvas);
+    const task = pdfjs.getDocument({ data: await makeContentPdf(content) });
+    try {
+      const pdfPage = await (await task.promise).getPage(1);
+      const handler = new TextSearchHandler();
+      await handler.buildIndex(pdfPage, 'p1');
+      const [m] = handler.search('MATCH', 'p1', pdfPage.getViewport({ scale: 1, rotation }), 1);
+      // Letter widths are averaged over the item, so an end may be a letter off; the sides may not.
+      const slack = 14;
+      expect(Math.abs((m.x + m.width / 2) - (ink.left + ink.right) / 2)).toBeLessThan(slack);
+      expect(Math.abs((m.y + m.height / 2) - (ink.top + ink.bottom) / 2)).toBeLessThan(slack);
+      expect(m.width > m.height).toBe(ink.right - ink.left > ink.bottom - ink.top);
+    } finally {
+      await task.destroy();
     }
   });
 });

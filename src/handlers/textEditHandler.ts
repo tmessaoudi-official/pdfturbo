@@ -73,7 +73,7 @@ interface PdfTextItem {
 type Point = { x: number; y: number };
 
 /** The directions of an item's baseline and of its up side, as unit vectors in PDF space. Level and upright by default. */
-function itemAxes(transform: number[]): { along: Point; up: Point } {
+export function itemAxes(transform: number[]): { along: Point; up: Point } {
   const unit = (x: number, y: number, fallback: Point): Point => {
     const n = Math.hypot(x, y);
     return n > 0 ? { x: x / n, y: y / n } : fallback;
@@ -122,8 +122,8 @@ function displayBox(
   origin: Point, transform: number[], w: number, h: number,
 ): DisplayBox {
   const { along, up } = itemAxes(transform);
-  const show = (s: number, t: number): number[] =>
-    viewport.convertToViewportPoint(origin.x + along.x * s + up.x * t, origin.y + along.y * s + up.y * t);
+  const show = (right: number, above: number): number[] =>
+    viewport.convertToViewportPoint(origin.x + along.x * right + up.x * above, origin.y + along.y * right + up.y * above);
   const [x0, y0] = show(0, h / 2);
   const [x1, y1] = show(w, h / 2);
   const rotation = Math.round(Math.atan2(y1 - y0, x1 - x0) * (180 / Math.PI) * 100) / 100;

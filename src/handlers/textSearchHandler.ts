@@ -1,5 +1,6 @@
 import { isArabicText, mirrorShapeBrackets, reverseRtlText, rowIsRtl } from '../utils/flowDoc';
 import { logicalItemOrder } from '../utils/bidi';
+import { itemAxes } from './textEditHandler';
 
 export interface MatchResult {
   pageId: string;
@@ -25,6 +26,21 @@ interface RawTextItem {
 // Inline 2×3 affine transform — avoids relying on pdfjsLib.Util TS types
 function applyTransform(p: [number, number], m: number[]): [number, number] {
   return [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]];
+}
+
+interface Box { left: number; top: number; right: number; bottom: number }
+
+/**
+ * The box, on the displayed page, of the part of an item from `from` to `to` along its own baseline: the part's four
+ * corners go through the viewport, so neither the page rotation nor turned text can put the box off the letters.
+ */
+function displayedBox(item: RawTextItem, from: number, to: number, vt: number[]): Box {
+  const { along, up } = itemAxes(item.transform);
+  const [x, y] = [item.transform[4], item.transform[5]];
+  const corners = [from, to].flatMap(s => [-0.1 * item.height, 0.9 * item.height].map(t =>
+    applyTransform([x + along.x * s + up.x * t, y + along.y * s + up.y * t], vt)));
+  const xs = corners.map(c => c[0]), ys = corners.map(c => c[1]);
+  return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
 }
 
 interface LogicalLineToken { itemIndex: number; start: number; end: number; }
@@ -169,30 +185,26 @@ export class TextSearchHandler {
 
     const results: MatchResult[] = [];
     const vt = viewport.transform as number[];
+    const addMatch = (box: Box): void => {
+      results.push({
+        pageId,
+        x:      box.left / currentScale,
+        y:      box.top  / currentScale,
+        width:  (box.right - box.left) / currentScale,
+        height: (box.bottom - box.top) / currentScale,
+      });
+    };
 
     for (const item of items) {
       if (results.length >= TextSearchHandler.MAX_RESULTS) break;
-      const canvasPt  = applyTransform([item.transform[4], item.transform[5]], vt);
-      const scaleInVp = Math.hypot(vt[0], vt[1]) || currentScale;
-      const totalW    = item.width * scaleInVp;
-      const charW     = totalW / (item.str.length || 1);
-      const h         = item.height * scaleInVp;
-      const y         = canvasPt[1] - h * 0.9;
+      const charW = item.width / (item.str.length || 1);
 
       pattern.lastIndex = 0;
       let m: RegExpExecArray | null;
       let rawMatched = false;
       while ((m = pattern.exec(item.str)) !== null) {
         rawMatched = true;
-        const matchX = canvasPt[0] + m.index * charW;
-        const matchW = Math.max(charW, m[0].length * charW);
-        results.push({
-          pageId,
-          x:      matchX / currentScale,
-          y:      y      / currentScale,
-          width:  matchW / currentScale,
-          height: h      / currentScale,
-        });
+        addMatch(displayedBox(item, m.index * charW, (m.index + Math.max(1, m[0].length)) * charW, vt));
         if (m[0].length === 0) { pattern.lastIndex++; } // guard against zero-length match infinite loop
         if (results.length >= TextSearchHandler.MAX_RESULTS) break;
       }
@@ -208,15 +220,7 @@ export class TextSearchHandler {
         const hit =
           (reordered !== item.str && normPattern.test(reordered)) ||
           (nfkc !== item.str && nfkc !== reordered && normPattern.test(nfkc));
-        if (hit) {
-          results.push({
-            pageId,
-            x:      canvasPt[0] / currentScale,
-            y:      y           / currentScale,
-            width:  totalW      / currentScale,
-            height: h           / currentScale,
-          });
-        }
+        if (hit) addMatch(displayedBox(item, 0, item.width, vt));
       }
     }
 
@@ -233,7 +237,6 @@ export class TextSearchHandler {
           ? new RegExp(normQuery, gflags)
           : new RegExp(normQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), gflags);
       } catch { lineRe = null as unknown as RegExp; }
-      const scaleInVp = Math.hypot(vt[0], vt[1]) || currentScale;
       if (lineRe) {
         for (const line of buildLogicalLines(items)) {
           if (results.length >= TextSearchHandler.MAX_RESULTS) break;
@@ -244,27 +247,15 @@ export class TextSearchHandler {
             if (results.length >= TextSearchHandler.MAX_RESULTS) break;
             const s = lm.index, e = lm.index + lm[0].length;
             if (lm[0].length === 0) { lineRe.lastIndex++; continue; }
-            let minX = Infinity, minY = Infinity, maxR = -Infinity, maxB = -Infinity, found = false;
+            const box: Box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
             for (const tok of line.tokens) {
               if (tok.start >= e || tok.end <= s) continue; // no overlap with [s,e)
               const it = items[tok.itemIndex];
-              const cp = applyTransform([it.transform[4], it.transform[5]], vt);
-              const w = it.width * scaleInVp;
-              const hh = it.height * scaleInVp;
-              const yy = cp[1] - hh * 0.9;
-              minX = Math.min(minX, cp[0]); minY = Math.min(minY, yy);
-              maxR = Math.max(maxR, cp[0] + w); maxB = Math.max(maxB, yy + hh);
-              found = true;
+              const part = displayedBox(it, 0, it.width, vt);
+              box.left = Math.min(box.left, part.left); box.top = Math.min(box.top, part.top);
+              box.right = Math.max(box.right, part.right); box.bottom = Math.max(box.bottom, part.bottom);
             }
-            if (found) {
-              results.push({
-                pageId,
-                x:      minX / currentScale,
-                y:      minY / currentScale,
-                width:  (maxR - minX) / currentScale,
-                height: (maxB - minY) / currentScale,
-              });
-            }
+            if (box.right >= box.left) addMatch(box);
           }
         }
       }
@@ -274,9 +265,5 @@ export class TextSearchHandler {
 
   clearCache(): void {
     this._cache.clear();
-  }
-
-  invalidatePage(pageId: string): void {
-    this._cache.delete(pageId);
   }
 }

@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { PDFPageProxy, PageViewport } from 'pdfjs-dist';
 import { TextSearchHandler, buildLogicalLines } from '../../src/handlers/textSearchHandler';
+import { makeContentPdf } from '../utils/_contentPdfFixture';
 
 function makePage(text: string) {
   return {
@@ -276,5 +278,55 @@ describe('buildLogicalLines — word space keyed to the font size (limits row 54
     for (const tk of line.tokens) {
       expect(line.text.slice(tk.start, tk.end)).toBe(items[tk.itemIndex].str.normalize('NFKC'));
     }
+  });
+});
+
+describe('a match is boxed where the page shows it (trueedit-16)', () => {
+  /** The boxes of a query on a real page, as the app asks for them. */
+  async function find(content: string, query: string, rotation: number, scale = 1) {
+    const task = pdfjs.getDocument({ data: await makeContentPdf(content), verbosity: 0 });
+    try {
+      const page = await (await task.promise).getPage(1);
+      const handler = new TextSearchHandler();
+      await handler.buildIndex(page, 'p1');
+      return handler.search(query, 'p1', page.getViewport({ scale, rotation }), scale);
+    } finally {
+      await task.destroy();
+    }
+  }
+  // "Hello Alice Smith" from (72, 700), 12 pt: "Smith" covers about x 133..163, y 699..711 of the page.
+  const LEVEL = 'BT /F1 12 Tf 72 700 Td (Hello Alice Smith) Tj ET';
+
+  it.each<[number, { x: number; y: number; width: number; height: number }]>([
+    [0, { x: 133, y: 81, width: 29, height: 12 }],
+    [90, { x: 699, y: 133, width: 12, height: 29 }],
+    [180, { x: 450, y: 699, width: 29, height: 12 }],
+    [270, { x: 81, y: 450, width: 12, height: 29 }],
+  ])('on a page turned %i', async (rotation, want) => {
+    for (const scale of [1, 2]) {
+      const [box, ...more] = await find(LEVEL, 'Smith', rotation, scale);
+      expect(more).toEqual([]);
+      for (const k of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(box[k] - want[k]), `${k} ${box[k]}`).toBeLessThan(4);
+    }
+  });
+
+  it('when the text itself runs up the page', async () => {
+    const [box] = await find('BT /F1 12 Tf 0 1 -1 0 300 400 Tm (Hello Alice Smith) Tj ET', 'Smith', 0);
+    // Reads upwards from y = 400: "Smith" is 61..91 pt further, its letters to the left of x = 300.
+    for (const [k, want] of [['x', 289], ['y', 792 - 490], ['width', 12], ['height', 29]] as const) {
+      expect(Math.abs(box[k] - want), `${k} ${box[k]}`).toBeLessThan(4);
+    }
+  });
+
+  it('for an Arabic match made of several items', async () => {
+    const handler = new TextSearchHandler();
+    // Visual order, one glyph per item: "سلام" drawn left to right as م ا ل س.
+    await handler.buildIndex(makeGlyphPage([{ str: 'م', x: 100 }, { str: 'ا', x: 107 }, { str: 'ل', x: 114 }, { str: 'س', x: 121 }]), 'p1');
+    const turned = { transform: [0, 1, 1, 0, 0, 0] } as unknown as PageViewport; // pdf.js at 90 degrees
+    const [box] = handler.search('سلام', 'p1', turned, 1);
+    expect(box.x).toBeCloseTo(500 - 1.4, 5);
+    expect(box.y).toBeCloseTo(100, 5);
+    expect(box.width).toBeCloseTo(14, 5);
+    expect(box.height).toBeCloseTo(28, 5);
   });
 });

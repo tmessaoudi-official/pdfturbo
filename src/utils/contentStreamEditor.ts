@@ -1556,7 +1556,7 @@ function rewriteShown(items: CsToken[], newText: string, codec: TextCodec, gaps:
     }
     return out;
   };
-  let written: ShownPiece[] = [];
+  const written: ShownPiece[] = [];
   const gap = old.find(isGap);
   if (gap && (middle.some(isGap) || text.includes(' '))) {
     for (const [i, word] of text.split(' ').entries()) {
