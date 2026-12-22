@@ -8,17 +8,49 @@ import type { ShapeElement } from '../elements/shapeElement';
 import type { CommentElement } from '../elements/commentElement';
 import { dataUrlToUint8Array } from '../utils/binaryUtils';
 import { transformPoint, hexToRgbValues, cosSinDeg } from '../utils/geometry';
-import { drawArabicLine } from './arabicOverlay';
+import { drawArabicLine, drawOverlayLine, overlayMeasurer } from './arabicOverlay';
+import { dropInvisible, noteUndrawn } from './undrawn';
+import { isArabicText } from '../shared-kernel/text/script';
 import { drawStyledTextLine, hasAdvancedText } from './styledText';
 import { arabicAlign, layoutTextLines } from './textLayout';
 import { sanitizeLinkUrl } from '../utils/linkUrl';
-import { PDFName, PDFArray, PDFNumber, PDFString } from '@cantoo/pdf-lib';
+import { PDFName, PDFArray, PDFNumber, PDFString, breakTextIntoLines } from '@cantoo/pdf-lib';
 
 /** Hard cap on baked comment text (#QA-2026-06-23 P3 #11) — raised from 200; when the text
  *  exceeds the cap it is truncated WITH a trailing ellipsis so the loss is visible, not silent. */
 export const COMMENT_TEXT_CAP = 2000;
 export function clampCommentText(text: string, cap = COMMENT_TEXT_CAP): string {
   return text.length > cap ? text.slice(0, cap - 1) + '…' : text;
+}
+
+// A note's text: 10pt lines 14pt apart, the first baseline 14pt under the box top (4 of padding, ~10 of ascent —
+// the canvas textarea's layout); 2.2 is Helvetica's descent at that size.
+const NOTE = { pad: 4, size: 10, firstBaseline: 14, lineHeight: 14, descent: 2.2 };
+
+/**
+ * The lines of a note that fit its box. `lines` is the text wrapped at spaces; a line still wider than `width` holds
+ * one long word (an address) and is broken inside it, as the editor's textarea does, and what is below the box, which
+ * the textarea scrolls, is cut with an ellipsis. Returns `lines` itself when nothing has to change.
+ */
+function fitNoteLines(lines: string[], width: number, height: number, widthOf: (s: string) => number): string[] {
+  let out = lines;
+  if (lines.some(l => widthOf(l.trimEnd()) > width)) {
+    out = lines.flatMap((line) => {
+      if (widthOf(line.trimEnd()) <= width) return [line];
+      const parts = [''];
+      for (const ch of line) {
+        const last = parts.length - 1;
+        if (parts[last] && widthOf(parts[last] + ch) > width) parts.push(ch);
+        else parts[last] += ch;
+      }
+      return parts;
+    });
+  }
+  const room = Math.max(1, Math.floor((height - NOTE.firstBaseline - NOTE.descent) / NOTE.lineHeight) + 1);
+  if (out.length <= room) return out;
+  const last = [...out[room - 1].trimEnd()];
+  while (last.length && widthOf(`${last.join('')}…`) > width) last.pop();
+  return [...out.slice(0, room - 1), `${last.join('')}…`];
 }
 
 /**
@@ -244,6 +276,7 @@ async function renderText(element: PDFElement, ctx: PdfRenderCtx, hlp: RenderHel
       if (drawn.width > 0) drawRules(drawn.off, drawn.width, baseY);
     } else {
       const { off, lineW, wordSpacing, boxW } = laid;
+      noteUndrawn(pdfDoc, line);
       // The line's own start, turned with the box about its CENTRE (it used to turn about itself).
       const a = place(te.x + off, baseY);
       if (advanced) {
@@ -307,9 +340,12 @@ async function renderSignature(element: PDFElement, ctx: PdfRenderCtx, hlp: Rend
     if (!line) continue;
     const baseY = element.y + imgDispH + size * 0.9 + i * lineHeight;
     const at = place(element.x + pad, baseY);
-    page.drawText(line, {
-      x: at.x, y: at.y, size, font, color: rgb(0.07, 0.07, 0.07),
-      maxWidth: element.width - pad * 2, ...(orient ? { rotate: orient } : {}),
+    const maxWidth = element.width - pad * 2;
+    // drawText wraps a line without Arabic at the band; an Arabic one, drawn whole, shrinks to it instead.
+    const lineW = isArabicText(line) ? (await overlayMeasurer(pdfDoc, font, line))(line, size) : 0;
+    await drawOverlayLine(pdfDoc, page, line, {
+      x: at.x, y: at.y, size: lineW > maxWidth ? size * maxWidth / lineW : size, font, color: rgb(0.07, 0.07, 0.07),
+      maxWidth, ...(orient ? { rotate: orient } : {}),
     });
   }
 }
@@ -419,13 +455,25 @@ async function renderComment(element: PDFElement, ctx: PdfRenderCtx, hlp: Render
   const corner = rectAnchor(ce.x, ce.y, ce.width, ce.height);
   const a = anchorForCenter(corner.x, corner.y, ew, eh);
   page.drawRectangle({ x: a.x, y: a.y, width: ew, height: eh, color: rgb(col.r, col.g, col.b), opacity: 0.85, borderColor: rgb(0.5, 0.5, 0.5), borderWidth: 1, ...(pdfRotVal ? { rotate: pdfRotVal } : {}) });
-  if (ce.text) {
-    const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
-    // Text starts at top of box with 4px padding + ~10pt ascent (matches canvas textarea layout)
-    // Upright in the editor's frame, so it wraps at the DISPLAY width and turns with the box.
-    const anchor2 = place(ce.x + 4, ce.y + 4 + 10);
-    page.drawText(clampCommentText(ce.text), { x: anchor2.x, y: anchor2.y, size: 10, font, color: rgb(0, 0, 0), maxWidth: ce.width - 8, lineHeight: 14, opacity: 0.9, ...(orient ? { rotate: orient } : {}) });
+  const typed = clampCommentText(ce.text ?? '');
+  const arabic = isArabicText(typed);
+  const text = arabic ? typed : dropInvisible(typed); // Arabic needs its joiners until it is shaped
+  if (!text) return;
+  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  // Upright in the editor's frame, so it wraps at the DISPLAY width and turns with the box.
+  const width = ce.width - NOTE.pad * 2;
+  const at = (i: number) => place(ce.x + NOTE.pad, ce.y + NOTE.firstBaseline + i * NOTE.lineHeight);
+  const opts = { size: NOTE.size, font, color: rgb(0, 0, 0), maxWidth: width, lineHeight: NOTE.lineHeight, opacity: 0.9, ...(orient ? { rotate: orient } : {}) };
+  const measure = await overlayMeasurer(pdfDoc, font, text);
+  const widthOf = (s: string) => measure(s, NOTE.size);
+  const wrapped = breakTextIntoLines(text, [' '], width, widthOf);
+  const lines = fitNoteLines(wrapped, width, ce.height, widthOf);
+  if (lines === wrapped && !arabic) {
+    // It fits: drawText does the same wrapping itself, in one text object.
+    await drawOverlayLine(pdfDoc, page, text, { ...at(0), ...opts });
+    return;
   }
+  for (let i = 0; i < lines.length; i++) await drawOverlayLine(pdfDoc, page, lines[i], { ...at(i), ...opts });
 }
 
 function renderRedaction(element: PDFElement, ctx: PdfRenderCtx, hlp: RenderHelpers): Promise<void> {

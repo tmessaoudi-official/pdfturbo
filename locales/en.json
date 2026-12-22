@@ -597,6 +597,7 @@
     "extractDone": "Extracted {{count}} page(s)",
     "extractNoPages": "No valid pages in that range",
     "formValueDropped": "{{count}} form value(s) didn't match the field's options and were skipped",
+    "charsNotDrawn": "No bundled font can draw these characters, so they are printed as “?”: {{chars}}",
     "tableExtracted": "Table extracted — {{rows}} rows × {{cols}} columns",
     "flattenDone": "Flattened — form fields and annotations baked into a static copy",
     "flattenAnnotationsSkipped": "{{count}} annotation(s) have no appearance to draw and were left as annotations",

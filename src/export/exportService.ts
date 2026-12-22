@@ -31,6 +31,8 @@ import type { PDFElement } from '../elements/annotationElement';
 import type { TextElement } from '../elements/textElement';
 import { textDrawnFootprint, type ArabicMeasurer } from './textExtent';
 import { measureArabicLine } from './arabicOverlay';
+import { prepareFieldAppearances } from './formAppearance';
+import { undrawnChars } from './undrawn';
 import type { DocumentModel, DocumentPage, SourcePdf } from '../core/documentModel';
 import type { InkLayer } from '../infra/inkLayer';
 import type { IErrorReporter } from '../contracts/errorReporter';
@@ -912,6 +914,7 @@ export class ExportService {
             if (!applyFormFieldValue(form, fieldName, value)) droppedFields.push(fieldName);
           }
         }
+        await prepareFieldAppearances(srcDoc, form, pdfDoc);
         form.flatten();
       }
       // B1: surface silently-dropped form values once, rather than losing them
@@ -1045,8 +1048,16 @@ export class ExportService {
       // SEC-1: every stand-in now names its image page, or — its page never rasterised — is cut.
       await resolveStandIns(pdfDoc, new Map([...pendingStandIns].map(([key, ref]) => [ref, imagePageOf.get(key)])));
 
+      this._warnUndrawn(pdfDoc);
       return pdfDoc;
     }
+  }
+
+  /** Say which characters came out as `?`, once per export. */
+  private _warnUndrawn(pdfDoc: import('@cantoo/pdf-lib').PDFDocument): void {
+    const chars = undrawnChars(pdfDoc);
+    if (!chars.length) return;
+    this._ctx.reportError.warn('toast.charsNotDrawn', { chars: chars.slice(0, 12).join(' ') + (chars.length > 12 ? ' …' : '') });
   }
 
   async downloadPage(pageIdx: number): Promise<void> {
@@ -1077,6 +1088,7 @@ export class ExportService {
         if (ocProperties) await carryLayers(pdfDoc, ocProperties);
         await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, { rgb, degrees, StandardFonts }, pageIdx + 1, pages.length);
       }
+      this._warnUndrawn(pdfDoc);
 
       const bytes = await this._saveForExport(pdfDoc);
       await this._saveOrDownload(target, bytes, filename, 'application/pdf');
@@ -1133,6 +1145,7 @@ export class ExportService {
 
       const pageElements = elements.filter(el => el.pageId === docPage.id);
       await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, { rgb, degrees, StandardFonts }, idx + 1, pages.length);
+      this._warnUndrawn(pdfDoc);
 
       const pdfBytes   = await pdfDoc.save({ useObjectStreams: false });
       const renderDoc  = await pdfjsLib.getDocument(withPdfjsAssets({ data: pdfBytes })).promise;

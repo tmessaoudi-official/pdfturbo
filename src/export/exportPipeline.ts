@@ -18,6 +18,8 @@ import type { DocumentPage, WatermarkSettings } from '../core/documentModel';
 import type { InkLayer } from '../infra/inkLayer';
 import type { IErrorReporter } from '../contracts/errorReporter';
 import type { PdfLibOps, PdfLibDrawOps } from '../utils/pdfLibTypes';
+import { drawOverlayLine, overlayMeasurer } from './arabicOverlay';
+import { carryUndrawn } from './undrawn';
 import { batesStampText, batesPosition, type BatesSettings } from './batesStamp';
 import { isEnabled } from '../config/features';
 import { carryLayers, copySourcePages } from './copySourcePages';
@@ -335,13 +337,13 @@ export async function drawWatermarkOnPage(
   const { rgb, degrees, pdfDoc, StandardFonts } = libs;
   const col = hexToRgbValues(watermark.color);
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const textWidth = font.widthOfTextAtSize(watermark.text, watermark.fontSize);
+  const textWidth = (await overlayMeasurer(pdfDoc, font, watermark.text))(watermark.text, watermark.fontSize);
   const spacingFactor = densitySpacingFactor(watermark.density ?? 3);
   const stepX = Math.max(textWidth + watermark.fontSize * 0.8, W_orig / 5) * spacingFactor;
   const stepY = Math.max(watermark.fontSize * 2, H_orig / 4) * spacingFactor;
   for (let y = cropOriginY - (stepY / 2); y < cropOriginY + H_orig + stepY; y += stepY) {
     for (let x = cropOriginX - (stepX / 2); x < cropOriginX + W_orig + stepX; x += stepX) {
-      page.drawText(watermark.text, {
+      await drawOverlayLine(pdfDoc, page, watermark.text, {
         x: x - textWidth / 2,
         y,
         size: watermark.fontSize,
@@ -386,18 +388,19 @@ export async function drawBatesOnPage(
   // A stamp wider than the visible page between its side margins is drawn smaller so it stays on the page
   // (limits row 28); a stamp that fits keeps the chosen size, so its draw is unchanged.
   let fontSize = bates.fontSize;
-  let textWidth = font.widthOfTextAtSize(text, fontSize);
+  const widthAt = await overlayMeasurer(pdfDoc, font, text);
+  let textWidth = widthAt(text, fontSize);
   const room = visW - 2 * MARGIN;
   if (room > 0 && textWidth > room) {
     fontSize = fontSize * room / textWidth;
-    textWidth = font.widthOfTextAtSize(text, fontSize);
+    textWidth = widthAt(text, fontSize);
   }
   const { x: vx, y: vyUp } = batesPosition(bates.position, visW, visH, textWidth, fontSize, MARGIN);
   // batesPosition returns a y-UP baseline anchor in the visual box; convert to
   // display (y-down) for transformPoint, which maps display→content (y-up).
   const content = transformPoint(vx, visH - vyUp, W_orig, H_orig, rot);
   const col = hexToRgbValues(bates.color);
-  page.drawText(text, {
+  await drawOverlayLine(pdfDoc, page, text, {
     x: cropOriginX + content.x,
     y: cropOriginY + content.y,
     size: fontSize,
@@ -643,6 +646,8 @@ export async function rasterizePageWithRedactions(
     // overlay/burn coords stay in full-page space (#QA-2026-06-23 leak fix).
     skipCropBox: true,
   });
+
+  carryUndrawn(tempDoc, targetPdfDoc);
 
   const totalRot = ((srcRot + userRot) % 360 + 360) % 360;
   const cropBoxR = getPageCropBox(tempPage);

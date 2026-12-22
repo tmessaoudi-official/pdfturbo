@@ -60,17 +60,21 @@ import {
   setTextRenderingMode,
   setTextRise,
   showText,
+  toDegrees,
   type PDFContext,
   type PDFDocument,
   type PDFFont,
   type PDFName,
   type PDFPage,
+  type RGB,
+  type Rotation,
 } from '@cantoo/pdf-lib';
 // Vite resolves ?url to the bundled asset URL. MUST be a TTF/OTF (see header note):
 // the WOFF of this font is mis-embedded by fontkit/pdf-lib (glyphs render blank).
 import notoNaskhUrl from '../assets/fonts/NotoNaskhArabic-Regular.ttf?url';
 import { mirrorForDisplay, visualRuns } from '../utils/bidi';
 import { cosSinDeg } from '../utils/geometry';
+import { isArabicText } from '../shared-kernel/text/script';
 import { alignedStart, type LineAlign } from './textLayout';
 import { dropInvisible, isWinAnsi, noteUndrawn } from './undrawn';
 
@@ -125,7 +129,7 @@ export function getArabicFont(pdfDoc: PDFDocument): Promise<PDFFont> {
 const _latinFontCache = new WeakMap<PDFDocument, Promise<PDFFont>>();
 
 /** Embed (once per document) Helvetica for the Latin/digit runs of a mixed line. */
-function getLatinFont(pdfDoc: PDFDocument): Promise<PDFFont> {
+export function getLatinFont(pdfDoc: PDFDocument): Promise<PDFFont> {
   const existing = _latinFontCache.get(pdfDoc);
   if (existing) return existing;
   const p = pdfDoc.embedFont(StandardFonts.Helvetica);
@@ -372,7 +376,7 @@ function latinSeg(latFont: PDFFont, text: string, size: number): Seg {
   return { text, useLatin: true, hex: '', width: latFont.widthOfTextAtSize(text, size) };
 }
 
-interface Seg { text: string; useLatin: boolean; hex: string; width: number; shaped?: ShapedRun }
+export interface Seg { text: string; useLatin: boolean; hex: string; width: number; shaped?: ShapedRun }
 
 /**
  * Split a line into segments in visual L→R order and measure each one exactly as {@link drawBidiLine}
@@ -415,13 +419,62 @@ export async function measureArabicLine(
   pdfDoc: PDFDocument,
   opts: { text: string; size: number; charSpacing?: number; horizontalScale?: number },
 ): Promise<number> {
+  const segs = await arabicSegmenter(pdfDoc);
+  return segs(opts.text, opts.size, opts.charSpacing, opts.horizontalScale).reduce((s, r) => s + r.width, 0);
+}
+
+/** Loads the two fonts once and returns the split of an Arabic line into the segments it is drawn as, left to right. */
+export async function arabicSegmenter(pdfDoc: PDFDocument): Promise<(text: string, size: number, cs?: number, hs?: number) => Seg[]> {
   const arFont = await getArabicFont(pdfDoc);
-  const cs = opts.charSpacing ?? 0, hs = opts.horizontalScale ?? 100;
-  if (needsSegmentation(arFont, opts.text)) {
-    const latFont = await getLatinFont(pdfDoc);
-    return measureBidiRuns(arFont, latFont, opts.text, opts.size, cs, hs).reduce((s, r) => s + r.width, 0);
+  const latFont = await getLatinFont(pdfDoc);
+  return (text, size, cs = 0, hs = 100) => (needsSegmentation(arFont, text)
+    ? measureBidiRuns(arFont, latFont, text, size, cs, hs)
+    : [notoSeg(arFont, text, size, cs, hs)]);
+}
+
+/**
+ * A synchronous width for the lines of `text` in whatever script each is: `font` for a line without Arabic, the
+ * Arabic bake's own measure for one with. The Arabic font is loaded only when `text` holds some.
+ */
+export async function overlayMeasurer(pdfDoc: PDFDocument, font: PDFFont, text: string): Promise<(line: string, size: number) => number> {
+  const plain = (line: string, size: number) => font.widthOfTextAtSize(dropInvisible(line), size);
+  if (!isArabicText(text)) return plain;
+  const segs = await arabicSegmenter(pdfDoc);
+  return (line, size) => (isArabicText(line) ? segs(line, size).reduce((s, r) => s + r.width, 0) : plain(line, size));
+}
+
+/** What an overlay line that is not a text box needs from `page.drawText`. */
+export interface OverlayLineOpts {
+  x: number; y: number; size: number; font: PDFFont; color: RGB;
+  opacity?: number;
+  rotate?: Rotation;
+  /** drawText wraps a line without Arabic at it; an Arabic line is right-aligned in it (absent: it starts at `x`). */
+  maxWidth?: number;
+}
+
+/**
+ * Draw one line of a note, caption, watermark or page stamp in whatever script it is. Without Arabic this IS
+ * `page.drawText`, so those keep their bytes; with Arabic it is {@link drawArabicLine}. Characters no font here can
+ * draw are recorded for the export's warning.
+ */
+export async function drawOverlayLine(pdfDoc: PDFDocument, page: PDFPage, text: string, opts: OverlayLineOpts): Promise<void> {
+  if (!isArabicText(text)) {
+    noteUndrawn(pdfDoc, text);
+    page.drawText(dropInvisible(text), opts);
+    return;
   }
-  return notoSeg(arFont, opts.text, opts.size, cs, hs).width;
+  const { red: r, green: g, blue: b } = opts.color;
+  await drawArabicLine(pdfDoc, page, {
+    text, x: opts.x, y: opts.y, right: opts.x + (opts.maxWidth ?? 0), align: opts.maxWidth === undefined ? 'left' : 'right',
+    size: opts.size, color: { r, g, b }, opacity: opts.opacity,
+    ...(opts.rotate ? { rotate: toDegrees(opts.rotate) } : {}),
+  });
+}
+
+/** The characters {@link drawArabicLine} can draw in `pdfDoc`: Helvetica's or the Arabic font's. */
+export async function arabicCovers(pdfDoc: PDFDocument): Promise<(ch: string) => boolean> {
+  const covered = coverageOf(await getArabicFont(pdfDoc));
+  return ch => isWinAnsi(ch) || covered.has(ch.codePointAt(0) ?? 0);
 }
 
 /**
@@ -438,8 +491,7 @@ export async function drawArabicLine(
   // Pure Arabic falls through to the fast single-run path below, preserving the
   // verified RTL glyph order (#3).
   const font = await getArabicFont(pdfDoc);
-  const covered = coverageOf(font);
-  noteUndrawn(pdfDoc, opts.text, ch => isWinAnsi(ch) || covered.has(ch.codePointAt(0) ?? 0));
+  noteUndrawn(pdfDoc, opts.text, await arabicCovers(pdfDoc));
   // Lines with a mirrored bracket or a glyph Noto lacks take the segmented path too (row 25, D17).
   if (needsSegmentation(font, opts.text)) {
     return drawBidiLine(pdfDoc, page, opts);

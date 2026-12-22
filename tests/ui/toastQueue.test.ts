@@ -57,6 +57,40 @@ describe('ToastQueue', () => {
     expect(el.classList.contains('toast--error')).toBe(true);
   });
 
+  it('an INFO waits for a showing WARN instead of wiping it (an export warns, then says it is done)', () => {
+    q.enqueue('3 characters were not drawn', 'warn', 4000);
+    q.enqueue('PDF downloaded', 'info', 2500);
+    expect(el.textContent).toBe('3 characters were not drawn');
+    vi.advanceTimersByTime(4000);
+    expect(el.textContent).toBe('PDF downloaded');
+    expect(el.classList.contains('toast--info')).toBe(true);
+  });
+
+  it('a second, different WARN waits too; the same one again only restarts it', () => {
+    q.enqueue('First warning', 'warn', 4000);
+    q.enqueue('Second warning', 'warn', 4000);
+    q.enqueue('First warning', 'warn', 4000);
+    expect(el.textContent).toBe('First warning');
+    vi.advanceTimersByTime(4000);
+    expect(el.textContent).toBe('Second warning');
+    vi.advanceTimersByTime(4000);
+    expect(el.textContent).toBe('');
+  });
+
+  it('a WARN waits for a showing ERROR, and only the latest waiting INFO is kept', () => {
+    q.enqueue('Failed', 'error', 6000);
+    q.enqueue('Careful', 'warn', 4000);
+    q.enqueue('one', 'info', 2500);
+    q.enqueue('two', 'info', 2500);
+    expect(el.textContent).toBe('Failed');
+    vi.advanceTimersByTime(6000);
+    expect(el.textContent).toBe('Careful');
+    vi.advanceTimersByTime(4000);
+    expect(el.textContent).toBe('two');
+    vi.advanceTimersByTime(2500);
+    expect(el.textContent).toBe('');
+  });
+
   it('clear() removes toast and empties queue', () => {
     q.enqueue('First', 'info', 2500);
     q.enqueue('Error', 'error', 6000);
