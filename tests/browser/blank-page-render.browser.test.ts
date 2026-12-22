@@ -87,6 +87,31 @@ describe('a blank page opened while the previous page is still painting (core-14
   }, 60_000);
 });
 
+describe('a blank page still waiting for the canvas when its document is closed (core-14)', () => {
+  it('is not painted on the canvas the close has just cleared', async () => {
+    const bytes = await redPdf(12000);
+    const doc = await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise;
+    const model = new DocumentModel();
+    model.addPagesFrom(model.addSourcePdf(doc, bytes, 'a.pdf').id);
+    model.addBlankPage(300, 400);
+    const canvas = document.createElement('canvas');
+    const renderer = new PDFRenderer(canvas);
+    renderer.setModel(model);
+    let slowDone = false;
+    const slow = renderer.renderPageAtIndex(0).then(() => { slowDone = true; });
+    await until(() => canvas.width === 600, 'the slow page starts painting');
+    const blank = renderer.renderPageAtIndex(1);
+    expect(slowDone).toBe(false); // or the case proves nothing
+    // What closing a document does: switch the model, release its pdf.js documents, clear the canvas.
+    renderer.setModel(new DocumentModel());
+    const released = doc.loadingTask.destroy();
+    (canvas.getContext('2d') as CanvasRenderingContext2D).clearRect(0, 0, canvas.width, canvas.height);
+    await Promise.all([slow, blank, released]); // both settle quietly
+    await new Promise(res => { setTimeout(res, 100); });
+    expect(pixel(canvas, 10, 10)).toEqual([0, 0, 0, 0]);
+  }, 60_000);
+});
+
 describe('a turned blank page (core-24)', () => {
   it('exports and previews turned, with its annotation turned with it', async () => {
     const model = new DocumentModel();

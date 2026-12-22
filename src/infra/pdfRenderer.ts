@@ -216,7 +216,12 @@ export class PDFRenderer {
 
   private _renderBlankPage(widthPt: number, heightPt: number): Promise<void> {
     // pdf.js paints a page in slices: on the canvas of one still painting, the rest of its slices land on this one.
-    if (this.isRendering) return this._queue(() => this._renderBlankPage(widthPt, heightPt));
+    if (this.isRendering) {
+      // Closed while it waited: a PDF page then fails on its released document (`_isStale`); a blank one has none to
+      // fail on, and would paint over the canvas the close has cleared.
+      const model = this._model;
+      return this._queue(() => this._model === model ? this._renderBlankPage(widthPt, heightPt) : Promise.resolve());
+    }
     sizePageCanvas(this.canvas, Math.round(widthPt * this.scale), Math.round(heightPt * this.scale));
     const ctx = this.canvas.getContext('2d');
     if (ctx) {
