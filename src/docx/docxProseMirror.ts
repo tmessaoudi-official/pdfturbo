@@ -307,6 +307,18 @@ function collectLinkUrls(blocks: DocBlock[], out: Set<string>): void {
   }
 }
 
+/** `<source run> <address>` of every linked piece of text in a block tree. */
+function linkedRuns(blocks: DocBlock[], out = new Set<string>()): Set<string> {
+  for (const b of blocks) {
+    if (isDocTable(b)) for (const r of b.rows) for (const c of r.cells) linkedRuns(c.blocks, out);
+    else if (!isDocImageBlock(b)) for (const run of b.runs) {
+      const src = run.atom ? run.fmtSrc : run.src;
+      if (src && run.linkUrl) out.add(`${src} ${run.linkUrl}`);
+    }
+  }
+  return out;
+}
+
 /** Give the image blocks of a tree, those in table cells included, their pictures. */
 function mergeImages(blocks: DocBlock[], images: Map<string | undefined, DocImage>): void {
   for (const b of blocks) {
@@ -341,6 +353,7 @@ export function mountDocxEditor(container: HTMLElement, bytes: Uint8Array): Docx
   // What the editor says about the document before anyone touches it. The save compares with THIS, not
   // with a parse of the file, so what the editor's structure cannot hold is not taken for an edit.
   const baseline = docToDocModel(openedDoc).blocks;
+  const ownLinks = linkedRuns(baseline);
 
   // Forward-declared so the Mod-f/Mod-h keymap (built at state creation, before the
   // view+bar exist) can open the bar once it's wired up.
@@ -392,7 +405,7 @@ export function mountDocxEditor(container: HTMLElement, bytes: Uint8Array): Docx
   const view = new EditorView(container, {
     state,
     nodeViews: { docx_image: (node, v, getPos) => createDocxImageView(node, v, getPos) },
-    transformPastedHTML: (html: string): string => cleanWordHtml(html),
+    transformPastedHTML: (html: string): string => cleanWordHtml(html, { ownLink: (run, href) => ownLinks.has(`${run} ${href}`) }),
     // Reset every pasted docx_image's anchorId → -1 so the save mints fresh media instead of
     // tripping the dup-free anchor guard (which would bail the save to verbatim). Covers both the
     // intra-editor slice path AND the HTML-parse path (transformPasted runs on the final slice).

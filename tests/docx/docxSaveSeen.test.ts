@@ -88,6 +88,41 @@ describe('the colour of pasted text', () => {
   });
 });
 
+describe('the address of a link', () => {
+  const A = (rId: string, inner: string): string => `<w:hyperlink r:id="${rId}">${inner}</w:hyperlink>`;
+  const LINKS = { rId30: 'tel:+3312345', rId31: 'file:///S:/share/x.docx', rId32: 'sms:+331', rId33: 'skype:bob?call' };
+  const hrefs = (h: DocxEditorHandle): (string | null)[] => Array.from(h.view.dom.querySelectorAll('a'), a => a.getAttribute('href'));
+  /** Cut the first paragraph's text and paste it after "Last ". */
+  const moveFirst = (h: DocxEditorHandle): void => {
+    const html = cut(h, 1, h.view.state.doc.child(0).nodeSize - 1);
+    select(h, find(h, 'Last ') + 5);
+    paste(h, html);
+  };
+
+  it.each(Object.keys(LINKS))('of the document stays when the text is cut and pasted inside the editor (%s)', rId => {
+    const inner = R('call ', '<w:b/>') + R('me');
+    const h = edit(makeDocx(P(A(rId, inner)) + P(R('Last ')), LINKS));
+    moveFirst(h);
+    expect(bodyBlocks(h.save())[1]).toBe(P(R('Last ') + A(rId, inner)));
+  });
+  it('is still dropped when it comes from elsewhere, even when it bears the mark of the editor', () => {
+    const h = edit(makeDocx(P(A('rId30', R('call'))) + P(R('Last ')), LINKS));
+    const own = /data-docx-run="([^"]+)"/.exec(copy(h, 1, 5))?.[1] ?? '';
+    expect(own).not.toBe('');
+    select(h, find(h, 'Last ') + 5);
+    for (const [href, id] of [['tel:+3312345', ''], ['file:///S:/share/x.docx', ''], ['tel:+3312345', 'abc-1:5'], ['tel:+999', own], ['file://evil/x', own], ['sms:+331', own]]) {
+      paste(h, `<p><a href="${href}"><span data-docx-run="${id}">x</span></a></p>`);
+    }
+    expect(hrefs(h)).toEqual(['tel:+3312345']);
+  });
+  it.each(['javascript:alert(1)', ' JavaScript:alert(1)', 'java&#9;script:alert(1)', 'data:text/html,x', 'vbscript:x'])('never comes through a paste when it is a script: %s', url => {
+    const h = edit(makeDocx(P(A('rId30', R('run'))) + P(R('Last ')), { rId30: url }));
+    moveFirst(h);
+    expect(hrefs(h)).toEqual([]);
+    expect(bodyBlocks(h.save())[1]).toBe(P(R('Last ') + R('run')));
+  });
+});
+
 describe('a table the user deleted', () => {
   const shade = (fill: string): string => `<w:tcW w:w="2000" w:type="dxa"/><w:shd w:val="clear" w:fill="${fill}"/>`;
   const table = (text: string, fill = '111111'): string => TBL(1, TR(TC(P(R(text)), shade(fill))));

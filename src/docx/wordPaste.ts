@@ -65,7 +65,26 @@ function _imgIsUsable(el: Element): boolean {
   return src.length <= MAX_DATA_IMG_LEN;
 }
 
-export function cleanWordHtml(html: string): string {
+/** What the cleaner has to know about the document the text goes into. */
+export interface PasteTarget {
+  /** Whether the document itself gives the text of source run `run` the address `href`. */
+  ownLink?: (run: string, href: string) => boolean;
+}
+
+/** A `javascript:`, `data:` or `vbscript:` address, however a browser would still read it as one. */
+function _isScriptUrl(href: string): boolean {
+  const bare = Array.from(href).filter(c => c.charCodeAt(0) > 0x1f).join('').trim();
+  return /^(javascript|data|vbscript):/i.test(bare);
+}
+/** A link cut or copied in this very document keeps an address of any other scheme (tel:, file:): its text
+ * names a source run, and that run has this address in the file. A page that forges the mark can only name an
+ * address the document already holds. */
+function _isOwnLink(a: Element, href: string, target: PasteTarget): boolean {
+  return !_isScriptUrl(href) && Array.from(a.querySelectorAll('[data-docx-run]'))
+    .some(el => target.ownLink?.(el.getAttribute('data-docx-run') ?? '', href) === true);
+}
+
+export function cleanWordHtml(html: string, target: PasteTarget = {}): string {
   if (html === '') return '';
   let doc: Document;
   try {
@@ -100,7 +119,7 @@ export function cleanWordHtml(html: string): string {
     // pasted anchor can't smuggle a script URL into the editor (and through the OPC save).
     if (tag === 'a') {
       const href = el.getAttribute('href');
-      if (href !== null && !isAllowedUrlScheme(href)) el.removeAttribute('href');
+      if (href !== null && !isAllowedUrlScheme(href) && !_isOwnLink(el, href, target)) el.removeAttribute('href');
     }
     _cleanStyle(el);
     el.removeAttribute('class');
