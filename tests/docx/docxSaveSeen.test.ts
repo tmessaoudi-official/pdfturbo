@@ -48,6 +48,14 @@ function paste(h: DocxEditorHandle, html: string): void {
   h.view.pasteHTML(html, ev as unknown as ClipboardEvent);
 }
 
+/** From and to of the top-level block `i`. */
+const block = (h: DocxEditorHandle, i: number): [number, number] => {
+  let at = 0;
+  for (let k = 0; k < i; k++) at += h.view.state.doc.child(k).nodeSize;
+  return [at, at + h.view.state.doc.child(i).nodeSize];
+};
+const remove = (h: DocxEditorHandle, i: number): void => { h.view.dispatch(h.view.state.tr.delete(...block(h, i))); };
+
 describe('the colour of pasted text', () => {
   const RED = '<w:color w:val="FF0000"/>';
 
@@ -86,13 +94,6 @@ describe('a table the user deleted', () => {
   const CHAR = (kind: string): string => `<w:r><w:fldChar w:fldCharType="${kind}"/></w:r>`;
   const INSTR = '<w:r><w:instrText xml:space="preserve"> TOC </w:instrText></w:r>';
   /** Position and size of the `i`-th top-level block. */
-  const block = (h: DocxEditorHandle, i: number): [number, number] => {
-    let at = 0;
-    for (let k = 0; k < i; k++) at += h.view.state.doc.child(k).nodeSize;
-    return [at, at + h.view.state.doc.child(i).nodeSize];
-  };
-  const remove = (h: DocxEditorHandle, i: number): void => { h.view.dispatch(h.view.state.tr.delete(...block(h, i))); };
-
   it('is gone from the file, with its picture, and nothing else changes', () => {
     const bytes = makeDocx(P(R('one')) + TBL(1, TR(TC(P(DRAWING) + P(R('secret'))))) + P(R('two')) + table('kept') + P(R('end')));
     const h = edit(bytes);
@@ -195,6 +196,42 @@ describe('a table made in the editor', () => {
   });
 });
 
+describe('two tables next to each other, which Word shows as one', () => {
+  const T = (text: string): string => TBL(1, TR(TC(P(R(text)))));
+  const kinds = (h: DocxEditorHandle): string[] => bodyBlocks(h.save()).map(x => (/^<w:tbl/.test(x) ? (/<w:t [^>]*>([^<]*)/.exec(x)?.[1] ?? '') : x));
+
+  it('get an empty paragraph between them when they were pasted so', () => {
+    const h = edit(makeDocx(P(R('one')) + P(R('end'))));
+    select(h, find(h, 'one') + 3);
+    paste(h, '<table><tr><td>A</td></tr></table><table><tr><td>B</td></tr></table>');
+    expect(kinds(h)).toEqual([P(R('one')), 'A', P(''), 'B', P(R('end')), SECT]);
+  });
+  it('get one when a table was put beside one of the file, in a cell too', () => {
+    const h = edit(makeDocx(T('A') + P(R('mid')) + TBL(1, TR(TC(T('in') + P(R('cell'))))) + P(R('end'))));
+    const node = edit(makeDocx(T('NEW'))).view.state.doc.child(0);
+    h.view.dispatch(h.view.state.tr.insert(find(h, 'cell') - 1, node));
+    h.view.dispatch(h.view.state.tr.insert(block(h, 0)[1], node));
+    const out = bodyBlocks(h.save());
+    expect(out.slice(0, 4).map(x => x.slice(0, 6))).toEqual(['<w:tbl', '<w:p/>', '<w:tbl', '<w:p><']);
+    expect(out[4]).toMatch(/in<\/w:t><\/w:r><\/w:p><\/w:tc><\/w:tr><\/w:tbl><w:p\/><w:tbl>.*NEW/);
+  });
+  it('get one when what stood between them was deleted, past a bookmark', () => {
+    const mark = '<w:bookmarkStart w:id="1" w:name="m"/>';
+    const h = edit(makeDocx(T('A') + mark + P(R('mid')) + T('B') + P(`<w:bookmarkEnd w:id="1"/>${R('end')}`)));
+    remove(h, 1);
+    expect(kinds(h)).toEqual(['A', mark, P(''), 'B', P(`<w:bookmarkEnd w:id="1"/>${R('end')}`), SECT]);
+  });
+  it('get none when they stand so in the file: it is untouched, or edited elsewhere, or loses one of them', () => {
+    const body = T('A') + T('B') + T('C') + P(R('end'));
+    const h = edit(makeDocx(body));
+    expect(part(h.save())).toBe(part(makeDocx(body)));
+    h.view.dispatch(h.view.state.tr.insertText('+', find(h, 'end') + 3));
+    expect(kinds(h)).toEqual(['A', 'B', 'C', P(R('end+')), SECT]);
+    remove(h, 1);
+    expect(kinds(h)).toEqual(['A', 'C', P(R('end+')), SECT]);
+  });
+});
+
 describe('a paragraph with a link inside the document', () => {
   const CHAR = (kind: string): string => `<w:r><w:fldChar w:fldCharType="${kind}"/></w:r>`;
   const INSTR = (code: string): string => `<w:r><w:instrText xml:space="preserve"> ${code} </w:instrText></w:r>`;
@@ -203,11 +240,11 @@ describe('a paragraph with a link inside the document', () => {
   const entry = (text: string, before = '', after = ''): string =>
     P(`${before}${link(`${R(text)}<w:r><w:tab/></w:r>${PAGE}`)}${after}`, '<w:pStyle w:val="TOC1"/>');
   const isLink = (text: string) => (n: PMNode): boolean => n.type.name === 'docx_link' && (n.attrs.text as string).includes(text);
-  const remove = (h: DocxEditorHandle, text: string): void => { const at = find(h, isLink(text)); h.view.dispatch(h.view.state.tr.delete(at, at + 1)); };
+  const removeLink = (h: DocxEditorHandle, text: string): void => { const at = find(h, isLink(text)); h.view.dispatch(h.view.state.tr.delete(at, at + 1)); };
 
   it('is gone from the file when it is deleted, in the body and in a cell', () => {
     const h = edit(makeDocx(P(R('one')) + P(link(R('jump'))) + TBL(1, TR(TC(P(link(R('leap')))))) + P(R('end'))));
-    remove(h, 'jump');
+    removeLink(h, 'jump');
     h.view.dispatch(h.view.state.tr.replaceWith(find(h, isLink('leap')), find(h, isLink('leap')) + 1, h.view.state.schema.nodes.paragraph.create()));
     expect(bodyBlocks(h.save())).toEqual([P(R('one')), TBL(1, TR(TC(P('')))), P(R('end')), SECT]);
   });
@@ -218,21 +255,21 @@ describe('a paragraph with a link inside the document', () => {
   it('leaves the start and the end of the table of contents it was an entry of', () => {
     const start = CHAR('begin') + INSTR('TOC \\o') + CHAR('separate');
     const h = edit(makeDocx(entry('First', start) + entry('Second') + entry('Third', '', CHAR('end')) + P(R('end'))));
-    remove(h, 'First');
-    remove(h, 'Third');
+    removeLink(h, 'First');
+    removeLink(h, 'Third');
     expect(bodyBlocks(h.save())).toEqual([
       P(start, '<w:pStyle w:val="TOC1"/>'), entry('Second'), P(CHAR('end'), '<w:pStyle w:val="TOC1"/>'), P(R('end')), SECT]);
   });
   it('leaves the section break it held', () => {
     const h = edit(makeDocx(P(R('one')) + P(link(R('jump')), SECT) + P(R('end'))));
-    remove(h, 'jump');
+    removeLink(h, 'jump');
     expect(bodyBlocks(h.save())).toEqual([P(R('one'), SECT), P(R('end')), SECT]);
   });
   it('leaves the target another link or field points at, and takes a target nobody uses', () => {
     const mark = (id: number, name: string): string => `<w:bookmarkStart w:id="${id}" w:name="${name}"/>${R(name)}<w:bookmarkEnd w:id="${id}"/>`;
     const rest = P(link(R('back'), 'used')) + P(R('page ') + CHAR('begin') + INSTR('PAGEREF counted \\h') + CHAR('separate') + R('1') + CHAR('end'));
     const h = edit(makeDocx(P(mark(1, 'used') + mark(2, 'counted') + mark(3, 'unused') + link(R('jump'), 'unused')) + rest));
-    remove(h, 'jump');
+    removeLink(h, 'jump');
     const target = (id: number, name: string): string[] => [`<w:bookmarkStart w:id="${id}" w:name="${name}"/>`, `<w:bookmarkEnd w:id="${id}"/>`];
     expect(bodyBlocks(h.save()).join('')).toBe([...target(1, 'used'), ...target(2, 'counted'), rest, SECT].join(''));
   });

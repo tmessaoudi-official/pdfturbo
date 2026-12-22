@@ -486,6 +486,13 @@ function blockBeside(el: Element, side: 'previousElementSibling' | 'nextElementS
   return at;
 }
 
+/** The table right before `tbl`, with nothing but range ends between them: Word shows the two as one. */
+function tableRightBefore(tbl: Element): Element | undefined {
+  let at = tbl.previousElementSibling;
+  while (at && isInlineMarker(at.tagName)) at = at.previousElementSibling;
+  return at?.tagName === 'w:tbl' ? at : undefined;
+}
+
 /** Ensure w:tblGrid has exactly `cols` w:gridCol children (clone the last to add,
  * trim to remove). No-op when the count already matches and for tables whose grid omits gridCol. */
 function syncTableGrid(tbl: Element, cols: number): void {
@@ -575,6 +582,8 @@ class SavePass {
   private readonly owners = new Map<Element, DocBlock>();
   /** Cells a paragraph was moved out of. */
   private readonly robbed = new Set<Element>();
+  /** The tables of the source, each with the first one of its unbroken row of tables. */
+  private readonly tableRows = new Map<Element, Element>();
   /** Properties of a source shared by several paragraphs, as they were before the first was written. */
   private readonly pristinePPr = new Map<string, Element | undefined>();
 
@@ -588,6 +597,10 @@ class SavePass {
     /** The model was not read from this document by the editor. */
     private readonly handBuilt: boolean,
   ) {
+    for (const tbl of Array.from(bodyEl.getElementsByTagName('w:tbl'))) {
+      const before = tableRightBefore(tbl);
+      this.tableRows.set(tbl, before ? this.tableRows.get(before) ?? before : tbl);
+    }
     const baseRuns = new Map<string, DocRun>();
     this.readBaseline(baseline, baseRuns);
     const best = new Map<string, number>();
@@ -725,6 +738,16 @@ class SavePass {
   body(el: Element, blocks: DocBlock[]): void {
     this.container(el, blocks);
     this.robbed.forEach(tc => this.closeCell(tc));
+    this.partTables(el);
+  }
+  /** Keep tables apart that stand next to each other now and did not in the file. */
+  private partTables(el: Element): void {
+    for (const tbl of Array.from(el.getElementsByTagName('w:tbl'))) {
+      const before = tableRightBefore(tbl);
+      if (!before) continue;
+      const row = this.tableRows.get(tbl);
+      if (!row || row !== this.tableRows.get(before)) tbl.before(this.dom.createElementNS(W_NS, 'w:p'));
+    }
   }
 
   private anchorOrTable(b: DocTable | DocImageBlock): Element | undefined {
