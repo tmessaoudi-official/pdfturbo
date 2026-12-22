@@ -39,6 +39,8 @@ async function build(o: Opts = {}): Promise<Uint8Array> {
   if (o.rotate) page.setRotation(degrees(o.rotate));
   const stamp = (rect: number[], fill: string, blend: string) => ctx.register(ctx.obj({
     Type: 'Annot', Subtype: 'Highlight', Rect: rect, F: 4,
+    // pdf.js shows no Highlight without /QuadPoints: until they were added, the parity below compared pages with neither.
+    QuadPoints: [rect[0], rect[3], rect[2], rect[3], rect[0], rect[1], rect[2], rect[1]],
     AP: { N: ctx.register(ctx.stream(`/G gs ${fill} rg 0 0 ${rect[2] - rect[0]} ${rect[3] - rect[1]} re f`, {
       Type: 'XObject', Subtype: 'Form', BBox: [0, 0, rect[2] - rect[0], rect[3] - rect[1]],
       Resources: { ExtGState: { G: { Type: 'ExtGState', BM: blend } } },
@@ -149,6 +151,12 @@ const red = (d: ImageData): number => {
   return n;
 };
 
+const yellow = (d: ImageData): number => {
+  let n = 0;
+  for (let i = 0; i < d.data.length; i += 4) if (d.data[i] > 200 && d.data[i + 1] > 180 && d.data[i + 2] < 60) n++;
+  return n;
+};
+
 describe('an ordinary redacted page keeps its pixels and its stacking order', () => {
   const CASES: Array<[string, Opts, Partial<DocumentPage>, number]> = [
     ['upright', {}, {}, 2],
@@ -173,6 +181,7 @@ describe('an ordinary redacted page keeps its pixels and its stacking order', ()
       const now = await pixels(blob as Blob);
       // The text over the burn is there (red ink on the dark box), so the parity is not of two empty boxes.
       expect(red(now)).toBeGreaterThan(50);
+      expect(yellow(now), 'the source highlight').toBeGreaterThan(300);
       expect(worstDiff(now, await onePage(bytes, ctx, scale))).toBeLessThanOrEqual(3);
     });
   }

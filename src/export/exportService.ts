@@ -7,7 +7,7 @@
 
 import * as pdfjsLib from 'pdfjs-dist';
 import { annotationRectRedacted, buildPageOverlays, layerRedactedPage, pageIsRasterised, rasterizePageWithRedactions, type BuildPageCtx, type LayeredPage } from './exportPipeline';
-import { renderRedactedLayers } from './redactionLayers';
+import { renderRedactedLayers, watchFlattening } from './redactionLayers';
 import { resolveGoToDest, type DestDoc } from './linkDest';
 import { flattenDocumentAnnotations } from './flattenAnnotations';
 import { reconstructPage, bidiCellText, translateItemsToCropOrigin, assignHeadings, flattenOutline, applyRepeatedBands, pickImageMime, decomposeImageCtm, textElementsToFlowParagraphs, ocrTextToFlowDoc, interleaveByReadingOrder, isItemRedacted, resolveLinkAnchors, type FlowDoc, type FlowPage, type LinkTarget, type FlowImage, type FlowLinkRect, type FontInfoMap, type MarkedContentMarker, type OverlayTextLike, type RawTextItem, type RedactionRect, type RuleRect, type StructTreeNodeLike } from '../utils/flowDoc';
@@ -912,6 +912,9 @@ export class ExportService {
       // neither /Rect nor an appearance). Swallowing that shipped "flattened" copies with live fields, and typed
       // values never baked. The export fails instead — srcDocs are loaded fresh above, so a source half-flattened
       // before the throw never reaches the model.
+      // What this and the annotation flatten below draw into a page is told apart from the page's own content: a
+      // page with a redaction renders the two separately (`layerRedactedPage`).
+      const watched = [...srcDocs].map(([id, srcDoc]) => [id, watchFlattening(srcDoc)] as const);
       await this._bakeFormValues(srcDocs, pdfDoc, docPages, opts?.flattenAllForms);
 
       // Limits row 23 (D12): with flattenAllForms every source annotation that has an appearance is drawn into its
@@ -922,6 +925,7 @@ export class ExportService {
         for (const srcDoc of srcDocs.values()) skipped += (await flattenDocumentAnnotations(srcDoc)).skipped;
         if (skipped) this._ctx.reportError.warn('toast.flattenAnnotationsSkipped', { count: skipped });
       }
+      const flattened = new Map(watched.map(([id, added]) => [id, added()]));
 
       // Pre-copy all needed pages from each source (one copySourcePages call per source).
       //
@@ -1019,7 +1023,7 @@ export class ExportService {
           const srcDoc = srcDocs.get(docPage.sourcePdfId);
           if (srcDoc) {
             const before = pdfDoc.getPageCount();
-            await rasterizePageWithRedactions(srcDoc, docPage, pageElements, pdfDoc, { rgb, StandardFonts, degrees }, documentModel.watermark, this._ctx.inkLayer, reportError, documentModel.bates, pageNumber, docTotal);
+            await rasterizePageWithRedactions(srcDoc, docPage, pageElements, pdfDoc, { rgb, StandardFonts, degrees }, documentModel.watermark, this._ctx.inkLayer, reportError, documentModel.bates, pageNumber, docTotal, flattened.get(docPage.sourcePdfId)?.[docPage.sourcePageNum - 1]);
             const key = `${docPage.sourcePdfId}:${docPage.sourcePageNum - 1}`;
             if (pdfDoc.getPageCount() > before && !imagePageOf.has(key)) imagePageOf.set(key, pdfDoc.getPage(before).ref);
           }
@@ -1144,6 +1148,7 @@ export class ExportService {
       const { PDFDocument, rgb, StandardFonts, degrees } = await import('@cantoo/pdf-lib');
       const pdfDoc = await PDFDocument.create();
       let page: BuildPageCtx['page'];
+      let flattened: BuildPageCtx['flattened'];
       if (docPage.sourcePdfId === 'blank') {
         page = addBlankPage(pdfDoc, docPage, rgb);
       } else {
@@ -1154,7 +1159,9 @@ export class ExportService {
           return;
         }
         const srcDoc = await loadPdfDocument(srcEntry.bytes, { viewerCheck: 'source' });
+        const added = watchFlattening(srcDoc);
         await this._bakeFormValues(new Map([[docPage.sourcePdfId, srcDoc]]), pdfDoc, [docPage]);
+        flattened = added()[docPage.sourcePageNum - 1];
         const copied = await copySourcePages(pdfDoc, srcDoc, [docPage.sourcePageNum - 1]);
         page = copied.pages[0];
         pdfDoc.addPage(page);
@@ -1162,7 +1169,7 @@ export class ExportService {
       }
 
       const pageElements = elements.filter(el => el.pageId === docPage.id);
-      const layers = await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, { rgb, degrees, StandardFonts }, idx + 1, pages.length);
+      const layers = await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, { rgb, degrees, StandardFonts }, idx + 1, pages.length, flattened);
       this._warnUndrawn(pdfDoc);
 
       const pdfBytes   = await pdfDoc.save({ useObjectStreams: false });
@@ -1461,6 +1468,7 @@ export class ExportService {
     pdfLib: BuildPageCtx['pdfLib'],
     pageNumber?: number,
     pageCount?: number,
+    flattened?: BuildPageCtx['flattened'],
   ): Promise<LayeredPage | null> {
     const ctx: BuildPageCtx = {
       pdfDoc, page, docPage,
@@ -1471,7 +1479,7 @@ export class ExportService {
       watermark: this._ctx.documentModel.watermark,
       inkLayer: this._ctx.inkLayer,
       reportError: this._ctx.reportError,
-      bates: this._ctx.documentModel.bates, pageNumber, pageCount,
+      bates: this._ctx.documentModel.bates, pageNumber, pageCount, flattened,
     };
     if (pageElements.some(el => el.type === 'redaction')) return layerRedactedPage(ctx);
     await buildPageOverlays(ctx);

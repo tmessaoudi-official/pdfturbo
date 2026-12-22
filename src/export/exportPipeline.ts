@@ -9,7 +9,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import { PDFArray, PDFDict, PDFName, PDFNumber, PDFString, PDFHexString } from '@cantoo/pdf-lib';
 import { renderElementToPdfLib, addUriLinkAnnotation, _rotateInElementSpace, type PdfRenderCtx } from './pdfElementRenderer';
-import { copyPageFrame, renderRedactedLayers, type Quad, type RedactedLayers } from './redactionLayers';
+import { copyPageFrame, detachFlattened, renderRedactedLayers, type Quad, type RedactedLayers } from './redactionLayers';
 import { sanitizeLinkUrl } from '../utils/linkUrl';
 import { transformPoint, hexToRgbValues, cosSinDeg, contentCropToPdfCropBox, redactionRectToPageSpace, rotatedElementFootprint } from '../utils/geometry';
 import { dataUrlToUint8Array } from '../utils/binaryUtils';
@@ -53,6 +53,12 @@ export interface BuildPageCtx {
    * never drift off the secret. All other overlay drawing is unchanged.
    */
   skipCropBox?: boolean;
+  /**
+   * Which entries of the page's /Contents an earlier flatten added (`watchFlattening`). Read by
+   * {@link layerRedactedPage} alone, and REQUIRED there once a form or an annotation was flattened: left in the
+   * source's stream, a covered value moves with whatever that stream leaves open.
+   */
+  flattened?: readonly number[];
 }
 
 // ── Pure geometry helper ─────────────────────────────────────────────────────
@@ -584,10 +590,11 @@ export interface LayeredPage extends RedactedLayers {
 }
 
 /**
- * Split a redaction-bearing page — the only page of `ctx.pdfDoc` — into the three {@link renderRedactedLayers}
- * paints one over the other: the source content alone, every overlay (redactions included) in stacking order,
- * and the source annotations clear of every redaction. Nothing of ours is written into the source's stream, so
- * nothing that stream leaves open, or cuts short, reaches the burn.
+ * Split a redaction-bearing page — the only page of `ctx.pdfDoc` — into the ones {@link renderRedactedLayers}
+ * paints one over the other: the source content alone, what a flatten drew into it (`ctx.flattened`), every
+ * overlay (redactions included) in stacking order, and the source annotations clear of every redaction. Nothing of
+ * ours stays in the source's stream, so nothing that stream leaves open, or cuts short, reaches the burn or moves
+ * a covered value out from under it.
  *
  * Every page that carries a redaction and is about to be rasterised goes through here: the PDF exports by way
  * of {@link rasterizePageWithRedactions}, the page image and the thumbnail by way of `_applyOverlaysToPage`.
@@ -615,6 +622,8 @@ export async function layerRedactedPage(ctx: BuildPageCtx): Promise<LayeredPage>
   await buildPageOverlays({ ...ctx, elements, page: overlayPage });
   copyPageFrame(overlayPage, page);
 
+  const flattenedAt = detachFlattened(pdfDoc, page, ctx.flattened ?? [], view) && pdfDoc.getPageCount();
+
   let annotationPage: LayeredPage['annotationPage'];
   const annotsKey = PDFName.of('Annots');
   const annots = page.node.get(annotsKey);
@@ -636,7 +645,7 @@ export async function layerRedactedPage(ctx: BuildPageCtx): Promise<LayeredPage>
       return [view.x + c.x, view.y + c.y] as const;
     });
   });
-  return { overlayPage, annotationPage, hasAnnotations: !!annotationPage, redactions };
+  return { overlayPage, annotationPage, flattenedAt, annotationsAt: annotationPage && pdfDoc.getPageCount(), redactions };
 }
 
 /**
@@ -664,6 +673,7 @@ export async function rasterizePageWithRedactions(
   bates?: BatesSettings,
   pageNumber?: number,
   pageCount?: number,
+  flattened?: BuildPageCtx['flattened'],
 ): Promise<void> {
   const { PDFDocument, rgb, StandardFonts } = await import('@cantoo/pdf-lib');
   void rgb; void StandardFonts;
@@ -693,6 +703,7 @@ export async function rasterizePageWithRedactions(
     inkLayer,
     reportError,
     bates, pageNumber, pageCount,
+    flattened,
     // Render the FULL (uncropped) page; the crop is applied as a canvas clip below so the
     // overlay/burn coords stay in full-page space (#QA-2026-06-23 leak fix).
     skipCropBox: true,

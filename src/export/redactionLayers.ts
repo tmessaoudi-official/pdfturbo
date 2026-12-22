@@ -1,19 +1,23 @@
 /**
- * Renders a redaction-bearing page from three separate PDF pages — source content, overlays (the burn
- * among them), source annotations — onto one canvas, in that order.
+ * Renders a redaction-bearing page from separate PDF pages — source content, what a flatten drew into it,
+ * overlays (the burn among them), source annotations — onto one canvas, in that order.
  *
- * Why three. The burn used to be operators appended to the source page's own content stream, so its
+ * Why separate. The burn used to be operators appended to the source page's own content stream, so its
  * place and its very existence depended on that stream ending cleanly. An unclosed `q` after a `cm` or a
  * clip moved or clipped it, an extra `Q` undid the wrapper, an unclosed hidden layer hid it, and a stream
  * cut inside a string swallowed it: the covered content was exported in clear. A page of our own cannot
  * inherit any of that. The order is the one pdf.js gives a single page (content, then what was appended
  * to it, then annotations), so an ordinary page keeps its pixels.
  *
+ * What a flatten draws — a typed form value, an annotation's appearance — is appended to the source's stream by
+ * pdf-lib, before the split, and was displaced the same way: out from under the burn, in clear. Hence
+ * {@link watchFlattening}, which finds it, and {@link detachFlattened}, which takes it back out.
+ *
  * Then {@link sealRedactions} makes the result independent of the source: inside a redaction every pixel
  * is the overlay layer's, and an overlay layer that is not opaque there is an error, never a file.
  */
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { PDFName } from '@cantoo/pdf-lib';
+import { PDFArray, PDFContentStream, PDFName, type PDFObject } from '@cantoo/pdf-lib';
 import { pointViewport } from '../utils/pointViewport';
 
 /** A redaction did not cover its area. The export must stop: no file, and a message saying why. */
@@ -29,13 +33,15 @@ export type Quad = ReadonlyArray<readonly [number, number]>;
 
 /** What {@link renderRedactedLayers} needs to know about the document's pages. */
 export interface RedactedLayers {
-  /** Page 1 holds the source content, page 2 the overlays. True when page 3 holds source annotations. */
-  hasAnnotations: boolean;
+  /** Page 1 holds the source content, page 2 the overlays. The page numbers of the others, when there are any: */
+  flattenedAt?: number;
+  annotationsAt?: number;
   /** Each redaction as drawn, in the page's absolute user space. */
   redactions: Quad[];
 }
 
 type LibPage = import('@cantoo/pdf-lib').PDFPage;
+type LibDoc = import('@cantoo/pdf-lib').PDFDocument;
 
 /** Give `to` the same boxes, rotation and /UserUnit as `from`, copied as written so pdf.js reads one frame. */
 export function copyPageFrame(from: LibPage, to: LibPage): void {
@@ -45,6 +51,79 @@ export function copyPageFrame(from: LibPage, to: LibPage): void {
     if (value === undefined) to.node.delete(key);
     else to.node.set(key, value);
   }
+}
+
+function contentEntries(page: LibPage): PDFObject[] {
+  const raw = page.node.get(PDFName.of('Contents'));
+  const contents = page.node.context.lookup(raw);
+  if (contents instanceof PDFArray) return contents.asArray();
+  return raw ? [raw] : [];
+}
+
+/**
+ * Call before a form or annotations are flattened into the pages of `doc`; the function returned tells, for each
+ * page, which entries of its /Contents the flattening added. By identity, not by count: pdf-lib also puts a `q` and
+ * a `Q` stream around the source's, and two pages may share one /Contents array.
+ */
+export function watchFlattening(doc: LibDoc): () => number[][] {
+  const before = doc.getPages().map(page => new Set(contentEntries(page)));
+  return () => {
+    const { context } = doc;
+    const wrapper = new Set<PDFObject>([context.getPushGraphicsStateContentStream(), context.getPopGraphicsStateContentStream()]);
+    return doc.getPages().map((page, i) =>
+      contentEntries(page).flatMap((entry, at) => (before[i].has(entry) || wrapper.has(entry) ? [] : [at])));
+  };
+}
+
+/** Cut a stream a flatten wrote into its items: one `q … Q` each, with its layer's `BDC … EMC` around it if it has one. */
+function flattenedItems(stream: PDFContentStream): string[] {
+  const items: string[] = [];
+  let depth = 0, item = '';
+  for (const op of stream.getContentsString().split('\n')) {
+    if (!op) continue;
+    item += `${op}\n`;
+    if (op === 'q' || op.endsWith(' BDC')) depth++;
+    else if (op === 'Q' || op === 'EMC') depth--;
+    if (depth === 0) { items.push(item); item = ''; }
+  }
+  if (item) throw new Error('a flattened item does not end');
+  return items;
+}
+
+/**
+ * Move the entries `at` of `page`'s /Contents ({@link watchFlattening}) onto a page of their own, added to `doc`
+ * with `page`'s frame. Undefined when there is nothing to move.
+ *
+ * Each item becomes the appearance of an annotation as large as the page (`box`, the page view in user space),
+ * because pdf.js draws each annotation from a clean state: an item's own drawing comes from the file as well, and
+ * one that closes more states than it opened would move the items after it.
+ */
+export function detachFlattened(
+  doc: LibDoc, page: LibPage, at: readonly number[], box: { x: number; y: number; width: number; height: number },
+): LibPage | undefined {
+  if (!at.length) return undefined;
+  const { context } = doc;
+  const contents = contentEntries(page), ours = new Set(at);
+  page.node.set(PDFName.of('Contents'), context.obj(contents.filter((_, i) => !ours.has(i))));
+
+  const rect = [box.x, box.y, box.x + box.width, box.y + box.height];
+  const resources = page.node.getInheritableAttribute(PDFName.of('Resources'));
+  const annots = PDFArray.withContext(context);
+  for (const i of at) {
+    const stream = context.lookup(contents[i]);
+    if (!(stream instanceof PDFContentStream)) throw new Error('flattened content is not a stream of ours');
+    for (const item of flattenedItems(stream)) {
+      const form = context.stream(item, { Type: 'XObject', Subtype: 'Form', BBox: rect });
+      if (resources) form.dict.set(PDFName.of('Resources'), resources);
+      annots.push(context.register(context.obj({
+        Type: 'Annot', Subtype: 'Stamp', Rect: rect, F: 4, AP: { N: context.register(form) },
+      })));
+    }
+  }
+  const flattened = doc.addPage();
+  copyPageFrame(page, flattened);
+  flattened.node.set(PDFName.of('Annots'), annots);
+  return flattened;
 }
 
 function canvas2d(width: number, height: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
@@ -124,15 +203,16 @@ export async function renderRedactedLayers(
   await overlayPage.render({ canvas: overlay.canvas, viewport: pointViewport(overlayPage, { scale }), background: clear }).promise;
 
   const out = canvas2d(width, height);
-  out.ctx.drawImage(content, 0, 0);
-  out.ctx.drawImage(overlay.canvas, 0, 0);
-  content.width = content.height = 0;
-
   // Straight onto the composed page, so an annotation that multiplies (a highlight) still sees the text under it.
-  if (layers.hasAnnotations) {
-    const annotationPage = await renderDoc.getPage(3);
-    await annotationPage.render({ canvas: out.canvas, viewport: pointViewport(annotationPage, { scale }), background: clear }).promise;
-  }
+  const renderOnto = async (pageNumber: number): Promise<void> => {
+    const page = await renderDoc.getPage(pageNumber);
+    await page.render({ canvas: out.canvas, viewport: pointViewport(page, { scale }), background: clear }).promise;
+  };
+  out.ctx.drawImage(content, 0, 0);
+  content.width = content.height = 0;
+  if (layers.flattenedAt) await renderOnto(layers.flattenedAt);
+  out.ctx.drawImage(overlay.canvas, 0, 0);
+  if (layers.annotationsAt) await renderOnto(layers.annotationsAt);
 
   sealRedactions(out.ctx, overlay.ctx, layers.redactions.map(q => q.map(([x, y]) => {
     const p = vp.convertToViewportPoint(x, y);
