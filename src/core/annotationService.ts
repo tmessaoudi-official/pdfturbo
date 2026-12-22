@@ -1,9 +1,8 @@
 import { PDFElement, type ElementJSON } from '../elements/annotationElement';
-import { ShapeElement } from '../elements/shapeElement';
 import { ElementFactory } from '../utils/elementFactory';
 import {
   HistoryManager, AddElementCmd, RemoveElementCmd, ClearAllCmd,
-  MacroCmd, ClearInkCmd,
+  MacroCmd, ClearInkCmd, type ElementTransformSnapshot,
 } from './historyManager';
 import type { InkLayer } from '../infra/inkLayer';
 import type { DocumentModel } from './documentModel';
@@ -76,13 +75,14 @@ export class AnnotationService {
     clone.id = PDFElement._nextId++;
     clone.x += PASTE_OFFSET;
     clone.y += PASTE_OFFSET;
-    if (clone instanceof ShapeElement) {
-      // An arrow and a freehand are drawn from their own points, not from x/y — shift them as a move does. New point
-      // objects: the clipboard's are the copied element's own.
-      clone.x1 += PASTE_OFFSET; clone.y1 += PASTE_OFFSET;
-      clone.x2 += PASTE_OFFSET; clone.y2 += PASTE_OFFSET;
-      clone.points = clone.points.map(p => ({ x: p.x + PASTE_OFFSET, y: p.y + PASTE_OFFSET }));
-    }
+    // An arrow and a freehand are drawn from their own points, not from x/y — shift them as a move does. New point
+    // objects: the clipboard's are the copied element's own.
+    const shape: ElementTransformSnapshot = clone;
+    if (shape.x1 !== undefined) shape.x1 += PASTE_OFFSET;
+    if (shape.y1 !== undefined) shape.y1 += PASTE_OFFSET;
+    if (shape.x2 !== undefined) shape.x2 += PASTE_OFFSET;
+    if (shape.y2 !== undefined) shape.y2 += PASTE_OFFSET;
+    if (shape.points) shape.points = shape.points.map(p => ({ x: p.x + PASTE_OFFSET, y: p.y + PASTE_OFFSET }));
     clone.pageId = ctx.documentModel.currentPage.id;
     ctx.historyManager.execute(new AddElementCmd(ctx.elements, clone));
     ctx.selectElement(clone);
