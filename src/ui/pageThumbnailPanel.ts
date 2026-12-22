@@ -25,6 +25,9 @@ const IMAGE_EXPORT_PRESETS: { labelKey: string; opts?: ImageExportOptions }[] = 
 const TURN_LEFT = -90;
 const TURN_RIGHT = 90;
 
+/** Edits closer together than this redraw a thumbnail once. */
+const REFRESH_DELAY_MS = 250;
+
 export class PageThumbnailPanel {
   private container: HTMLElement;
   private strip: HTMLElement;
@@ -58,6 +61,11 @@ export class PageThumbnailPanel {
   // returns null (page has no overlays/ink) we fall back to the plain source
   // raster so an unedited thumbnail stays identical to the source-only path.
   private _overlayCompositor: ((index: number) => Promise<string | null>) | null = null;
+  /** The elements and ink strokes drawn on a page, for telling whether its thumbnail is still true (`refreshChanged`). */
+  private _overlaySource: ((pageId: string) => readonly object[]) | null = null;
+  /** pageId → what its thumbnail, kept or being drawn, was made from. */
+  private _drawnFrom: Map<string, unknown[]> = new Map();
+  private _refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(opts: {
     container: HTMLElement;
@@ -114,6 +122,44 @@ export class PageThumbnailPanel {
    */
   setOverlayCompositor(fn: (index: number) => Promise<string | null>): void {
     this._overlayCompositor = fn;
+  }
+
+  setOverlaySource(fn: (pageId: string) => readonly object[]): void {
+    this._overlaySource = fn;
+  }
+
+  /**
+   * Every field of everything drawn on the page, one level deep: elements are changed in place, and their nested values
+   * (points) are replaced. Images are strings kept by reference, so comparing them costs nothing.
+   */
+  private _overlayState(pageId: string): unknown[] {
+    return (this._overlaySource?.(pageId) ?? []).flatMap(o => Object.values(o) as unknown[]);
+  }
+
+  /**
+   * Redraw, in place, each thumbnail whose page's elements or ink changed since it was drawn. Called after every edit, undo
+   * and redo, whatever page it touched. A thumbnail kept past a redaction still showed the covered words.
+   */
+  refreshChanged(): void {
+    clearTimeout(this._refreshTimer);
+    this._refreshTimer = setTimeout(() => {
+      if (!this.strip.isConnected) return; // the document was closed meanwhile
+      for (const [pageId, drawn] of [...this._drawnFrom]) {
+        const now = this._overlayState(pageId);
+        if (now.length === drawn.length && now.every((v, i) => v === drawn[i])) continue;
+        this.invalidateThumb(pageId);
+        const item = [...this.strip.querySelectorAll<HTMLElement>('.thumb-item')].find(el => el.dataset.pageId === pageId);
+        const img = item?.querySelector<HTMLImageElement>('img.thumb-img');
+        if (item && img) this._requestThumb(item, img);
+      }
+    }, REFRESH_DELAY_MS);
+  }
+
+  /** Draw the tile's thumbnail when it nears the viewport; at once where there is no observer. */
+  private _requestThumb(item: HTMLElement, img: HTMLImageElement): void {
+    const io = this._ensureObserver();
+    if (io) io.observe(item);
+    else void this._loadThumb(Number(item.dataset.index), item.dataset.pageId ?? '', img);
   }
 
   /**
@@ -280,6 +326,10 @@ export class PageThumbnailPanel {
   private async _loadThumb(index: number, pageId: string, img: HTMLImageElement): Promise<void> {
     const cached = this._thumbCache.get(pageId);
     if (cached) { img.src = cached; return; }
+    const drawnFrom = this._overlayState(pageId);
+    this._drawnFrom.set(pageId, drawnFrom);
+    // The page changed while this image was being drawn: a newer one is on its way, and this one must not replace it.
+    const outdated = (): boolean => this._drawnFrom.get(pageId) !== drawnFrom;
     // G17 — prefer the overlay-aware raster; a null result means "no overlays on
     // this page", so fall through to the plain source thumbnail (unchanged path).
     if (this._overlayCompositor) {
@@ -290,20 +340,33 @@ export class PageThumbnailPanel {
         // A6 — the compositor rejects when a REDACTED page could not be rendered (see
         // ExportService.renderThumbnailWithOverlays). Falling through to the plain source raster
         // would show on screen exactly what the redaction hides, so show a visible placeholder
-        // instead. Not cached: the next render (any edit re-renders the strip) tries again.
-        this._showUnavailable(img, pageId);
+        // instead. Not cached: the next edit of the page, or the next render of the strip, tries again.
+        if (!outdated()) this._showUnavailable(img, pageId);
         return;
       }
-      if (composited) { this._thumbCache.set(pageId, composited); img.src = composited; return; }
+      if (outdated()) return;
+      if (composited) { this._showThumb(img, pageId, composited); return; }
     }
     const url = await this.renderer.generateThumbnail(index);
-    if (url) { this._thumbCache.set(pageId, url); img.src = url; }
+    if (url && !outdated()) this._showThumb(img, pageId, url);
+  }
+
+  private _showThumb(img: HTMLImageElement, pageId: string, url: string): void {
+    this._thumbCache.set(pageId, url);
+    img.src = url;
+    if (!img.classList.contains('thumb-img-unavailable')) return;
+    // The tile said "preview unavailable" (below) for an earlier state of the page.
+    img.classList.remove('thumb-img-unavailable');
+    img.alt = t('thumbnail.pageAlt', { page: this.model.pages.findIndex(p => p.id === pageId) + 1 });
+    img.parentElement?.removeAttribute('aria-describedby');
+    img.parentElement?.querySelector('.thumb-unavailable')?.remove();
   }
 
   /** A6 — the "preview unavailable" tile for a redacted page whose composite failed. */
   private _showUnavailable(img: HTMLImageElement, pageId: string): void {
     const msg = t('thumbnail.previewUnavailable');
     img.src = BLANK_GIF;
+    if (img.classList.contains('thumb-img-unavailable')) return; // already says so
     img.classList.add('thumb-img-unavailable');
     img.alt = msg;
     const note = document.createElement('span');
@@ -477,10 +540,7 @@ export class PageThumbnailPanel {
       this.strip.appendChild(item);
 
       if (needsThumb) {
-        // Observe for lazy rasterization; eagerly generate if there's no observer.
-        const io = this._ensureObserver();
-        if (io) io.observe(item);
-        else void this._loadThumb(i, page.id, img);
+        this._requestThumb(item, img);
       }
     }
 
@@ -521,6 +581,7 @@ export class PageThumbnailPanel {
   /** Invalidate thumbnail cache for a page (call after page content changes) */
   invalidateThumb(pageId: string): void {
     this._thumbCache.delete(pageId);
+    this._drawnFrom.delete(pageId);
   }
 
   /** Invalidate all thumbnails (call after zoom/source changes) */

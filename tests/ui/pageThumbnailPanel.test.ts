@@ -320,6 +320,44 @@ describe('PageThumbnailPanel — overlay compositor (G17)', () => {
     expect(container.querySelector('img.thumb-img')?.getAttribute('src')).toBe('data:image/jpeg;base64,OVERLAY');
     expect(container.querySelector('.thumb-unavailable')).toBeNull();
   });
+
+  // Pixels and the real app: tests/browser/thumbnail-refresh.browser.test.ts.
+  it('an edit redraws only its own page, in place, and clears a "preview unavailable" tile', async () => {
+    vi.useFakeTimers();
+    try {
+      const box = { id: 1, x: 10 };
+      const drawn: Record<string, object[]> = { 'page-0': [box], 'page-1': [] };
+      const panel = new PageThumbnailPanel({
+        container, renderer: makeRenderer(), model: makeModel(2),
+        onNavigate: vi.fn(), onDelete: vi.fn(), onReorder: vi.fn(), onRotate: vi.fn(),
+        onAddPdf: vi.fn(), onDownload: vi.fn(), onDownloadImage: vi.fn(),
+      });
+      const compositor = vi.fn().mockRejectedValueOnce(new Error('redacted render failed')).mockResolvedValue('data:image/jpeg;base64,NEW');
+      panel.setOverlayCompositor(compositor);
+      panel.setOverlaySource(id => drawn[id]);
+      await panel.render();
+      await vi.runAllTimersAsync();
+      const img = container.querySelector('img.thumb-img') as HTMLImageElement;
+      expect(img.classList.contains('thumb-img-unavailable')).toBe(true); // control
+      expect(compositor).toHaveBeenCalledTimes(2);
+
+      panel.refreshChanged(); // nothing changed
+      await vi.runAllTimersAsync();
+      expect(compositor).toHaveBeenCalledTimes(2);
+
+      box.x = 20;
+      panel.refreshChanged();
+      panel.refreshChanged(); // a burst is one redraw
+      await vi.runAllTimersAsync();
+      expect(compositor.mock.calls.slice(2)).toEqual([[0]]);
+      expect(container.querySelector('img.thumb-img')).toBe(img);
+      expect(img.getAttribute('src')).toBe('data:image/jpeg;base64,NEW');
+      expect(img.classList.contains('thumb-img-unavailable')).toBe(false);
+      expect(img.alt).toBe('thumbnail.pageAlt 1');
+      expect(container.querySelector('.thumb-unavailable')).toBeNull();
+      expect(container.querySelector('.thumb-nav')?.hasAttribute('aria-describedby')).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
 });
 
 // F2b — on mobile the five overlaid hover controls are hidden (CSS); a single ⋮

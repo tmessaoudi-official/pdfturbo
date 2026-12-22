@@ -454,6 +454,7 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
     // G17: composite overlay annotations + ink into thumbnails (returns null for
     // pages with no elements/ink → panel falls back to the source-only raster).
     this._thumbnailPanel.setOverlayCompositor((i) => this._exportService.renderThumbnailWithOverlays(i));
+    this._thumbnailPanel.setOverlaySource((id) => [...this.elements.filter(el => el.pageId === id), ...this.inkLayer.getStrokes(id)]);
   }
 
   private _showPrivacyToastOnce(): void {
@@ -636,6 +637,7 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
 
   // ── Autosave (IndexedDB) ──────────────────────────────────────
   autosave() {
+    this._thumbnailPanel?.refreshChanged(); // every edit, undo and redo comes through here
     this._sessionManager.schedule(() => ({
       documentModel: this.documentModel,
       elements: this.elements,
