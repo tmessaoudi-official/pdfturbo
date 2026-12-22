@@ -183,6 +183,54 @@ describe('the ✍ dialog full screen — what survives the stay (row 11 PC half)
   });
 });
 
+// signing-6: only full screen listened to `resize`, so a phone turned with the dialog open kept the portrait buffer in a
+// landscape box: the ink landed 1.5 times too far left, and nothing at all was drawn past the old width.
+describe('the normal ✍ dialog follows a rotation (signing-6)', () => {
+  function shown(width: number, opts: Parameters<typeof setup>[0] = {}) {
+    const s = setup(opts);
+    const css = { w: width };
+    Object.defineProperty(s.canvas, 'offsetWidth', { get: () => css.w, configurable: true });
+    s.canvas.width = width; // openModal
+    s.canvas.height = Math.round(width * 0.4);
+    s.$('signatureModal').classList.add('active');
+    return { ...s, turn: (w: number) => { css.w = w; window.dispatchEvent(new Event('resize')); } };
+  }
+
+  it('the pad takes the new width, sized by its buffer as before, and the drawing is scaled with it', () => {
+    const s = shown(333);
+    s.pad.replay({ gridWidth: 333, gridHeight: 133, color: '#000000', lineWidth: 3, strokes: [[{ x: 0, y: 0 }, { x: 333, y: 133 }]] });
+    s.turn(500);
+    expect([s.canvas.width, s.canvas.height, s.canvas.style.width, s.canvas.style.height]).toEqual([500, 200, '', '']);
+    const [[a, b]] = s.pad.getStrokes();
+    expect([Math.round(a.x), Math.round(b.x)]).toEqual([0, 500]);
+    expect(s.pad.lineWidth).toBeCloseTo((3 * 500) / 333, 6); // a scan's exact width, in proportion
+  });
+
+  it('a hand-drawn signature leaves the ink of the next stroke at the box width', () => {
+    const s = shown(333, { width: '2' });
+    s.turn(500);
+    expect(s.pad.lineWidth).toBe(2);
+  });
+
+  it('a height-only resize (the keyboard, the URL bar) and a closed dialog change nothing', () => {
+    const s = shown(333);
+    const setSize = vi.spyOn(s.pad, 'setSize');
+    s.turn(333);
+    s.$('signatureModal').classList.remove('active');
+    s.turn(500);
+    expect(setSize).not.toHaveBeenCalled();
+  });
+
+  it('turned while full: Exit fits the dialog as it is now, not as it was at entry', () => {
+    const s = shown(333);
+    s.enter();
+    s.turn(500);
+    s.exit();
+    expect([s.canvas.width, s.canvas.height, s.canvas.style.width]).toEqual([500, 200, '']);
+    expect(s.pad.lineWidth).toBeCloseTo(2, 10);
+  });
+});
+
 describe('the ✍ dialog full screen — the browser Fullscreen API (row 11 PC half)', () => {
   it('asks for it where enabled; the browser leaving it (Esc, F11) leaves full mode; Exit gives it back', async () => {
     const s = setup({ fsEnabled: true });

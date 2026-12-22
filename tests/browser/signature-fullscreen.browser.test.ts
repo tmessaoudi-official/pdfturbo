@@ -142,3 +142,28 @@ describe('the ✍ dialog full screen — drawing and the keyboard in real Chrome
     expect(document.activeElement).toBe(d.$('saveSignature')); // wraps inside the dialog, never out of it
   });
 });
+
+describe('the normal ✍ dialog when a phone is turned (signing-6)', () => {
+  it('after 390x844 → 844x390 the ink is under the pointer, to the right edge, and the earlier stroke is kept', async () => {
+    const d = await dialog(390, 844);
+    const before = d.canvas.offsetWidth;
+    d.stroke(); // from 20% to 80% of the width, at mid-height
+    await page.viewport(844, 390);
+    await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); });
+    expect(d.canvas.offsetWidth).toBeGreaterThan(before + 50); // the box did grow
+    expect(d.canvas.width).toBe(d.canvas.offsetWidth);
+    const alpha = (x: number, y: number) => {
+      const { width, height } = d.canvas;
+      const at = (d.canvas.getContext('2d') as CanvasRenderingContext2D).getImageData(Math.round(width * x) - 3, Math.round(height * y) - 3, 7, 7).data;
+      return Math.max(...at.filter((_, i) => i % 4 === 3));
+    };
+    expect([alpha(0.3, 0.5), alpha(0.7, 0.5), alpha(0.9, 0.5)].map((a) => a > 100)).toEqual([true, true, false]);
+    const r = d.canvas.getBoundingClientRect();
+    const fire = (type: string, x: number) => d.canvas.dispatchEvent(new PointerEvent(type, {
+      pointerId: 6, pointerType: 'touch', buttons: 1, clientX: r.left + r.width * x, clientY: r.top + r.height * 0.8, bubbles: true }));
+    fire('pointerdown', 0.75);
+    fire('pointermove', 0.97);
+    fire('pointerup', 0.97);
+    expect([alpha(0.5, 0.8), alpha(0.76, 0.8), alpha(0.96, 0.8)].map((a) => a > 100)).toEqual([false, true, true]);
+  });
+});

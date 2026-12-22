@@ -9,7 +9,7 @@ export interface SignatureFullscreenDeps {
   /** `#sigCanvasBox`: the room the pad may fill, measured while full (the canvas is out of its flow there). */
   box: HTMLElement;
   canvas: HTMLCanvasElement;
-  pad: { lineWidth: number; setLineWidth(w: number): void; setSize(w: number, h: number, dpr?: number): void; resetSize(): void };
+  pad: { lineWidth: number; readonly inkFollows: boolean; setLineWidth(w: number): void; setSize(w: number, h: number, dpr?: number): void; resetSize(): void };
   enterBtn: HTMLButtonElement;
   exitBtn: HTMLButtonElement;
   /** What full mode hides, made `inert` (the focus trap and assistive tech skip it); read at each entry. */
@@ -35,6 +35,7 @@ export interface SignatureFullscreen {
  * Save's natural size read `canvas.width`. While full, the pad draws `k` times the box's width (k = full ÷ normal
  * width, re-derived on every re-fit), so the signature looks the same back at the normal size; leaving restores the
  * normal size captured at entry and hands sizing back to the buffer (`resetSize`). Save leaves first (ruling 11:08).
+ * The normal dialog follows its own width too (a phone turned while it is open): the drawing is scaled into the new box.
  */
 export function bindSignatureFullscreen(d: SignatureFullscreenDeps): SignatureFullscreen {
   const fs = d.fullscreen ?? browserFullscreen;
@@ -53,6 +54,16 @@ export function bindSignatureFullscreen(d: SignatureFullscreenDeps): SignatureFu
     d.pad.setLineWidth(d.pad.lineWidth * (next / k)); // the ratio to the current k: a scan's exact width is kept
     k = next;
     d.pad.setSize(w, Math.round(w * PAD_SHAPE), 1);
+  };
+
+  /** The normal dialog's canvas box changed width: size the buffer to it, as `openModal` does, and keep the drawing. */
+  const refit = () => {
+    if (full || !d.modal.classList.contains('active')) return;
+    const w = d.canvas.offsetWidth;
+    if (w < 1 || w === d.canvas.width) return;
+    if (d.pad.inkFollows) d.pad.setLineWidth(d.pad.lineWidth * (w / d.canvas.width)); // a scan's width is its own, not a box value
+    d.pad.setSize(w, Math.round(w * PAD_SHAPE), 1);
+    d.pad.resetSize();
   };
 
   const enter = () => {
@@ -85,12 +96,14 @@ export function bindSignatureFullscreen(d: SignatureFullscreenDeps): SignatureFu
     k = 1;
     d.pad.setSize(normal.w, normal.h, 1);
     d.pad.resetSize();
+    refit(); // turned while full: the entry size may no longer be the box's
     if (hadFocus) d.enterBtn.focus();
     session.end(); // after the page is back to normal, whatever the browser does
   };
 
   d.enterBtn.addEventListener('click', enter);
   d.exitBtn.addEventListener('click', leave);
+  window.addEventListener('resize', refit);
   document.addEventListener('fullscreenchange', () => { if (!fs.active()) leave(); });
 
   return { isFull: () => full, leave, widthScale: () => k };

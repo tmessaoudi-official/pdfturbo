@@ -8,6 +8,9 @@ export interface SignaturePadOptions {
   dotOnTap?: boolean;
 }
 
+/** A recorded stroke with the ink it is shown in. */
+interface InkedStroke { points: SignaturePoint[]; color: string; width: number }
+
 /**
  * The drawn-signature canvas. Besides painting, it records every stroke as the points it handed to moveTo/lineTo
  * (canvas drawing coordinates), so the phone pad can encode the signature (PTSIG, signatureStrokes.ts) and the PC can
@@ -21,8 +24,8 @@ export class SignaturePad {
   lineWidth: number;
   color: string;
   private readonly _dotOnTap: boolean;
-  private _strokes: SignaturePoint[][] = [];
-  private _current: SignaturePoint[] | null = null;
+  private _strokes: InkedStroke[] = [];
+  private _current: InkedStroke | null = null;
   private _pointerId: number | null = null;
   /** The drawing size in CSS px once `setSize` ran; until then the buffer size (the ✍ modal pad never calls it). */
   private _size: { width: number; height: number } | null = null;
@@ -56,35 +59,45 @@ export class SignaturePad {
     this.canvas.addEventListener('lostpointercapture', (e) => this._stopDrawing(e));
   }
 
+  /**
+   * The pointer in drawing coordinates. The box on screen can differ from the drawing size (the canvas border; a phone
+   * turned before the pad is re-fitted), so the offset is scaled. A canvas with no layout (jsdom) has nothing to scale by.
+   */
+  private _point(e: PointerEvent): SignaturePoint {
+    const rect = this.canvas.getBoundingClientRect();
+    const { clientWidth, clientHeight, clientLeft, clientTop } = this.canvas;
+    const { width, height } = this._logical();
+    return {
+      x: (e.clientX - rect.left - clientLeft) * (clientWidth ? width / clientWidth : 1),
+      y: (e.clientY - rect.top - clientTop) * (clientHeight ? height / clientHeight : 1),
+    };
+  }
+
   private _startDrawing(e: PointerEvent): void {
     if (this.isDrawing) return; // another pointer already owns the stroke
     if (e.pointerType === 'mouse' && e.buttons !== 1) return;
     this.isDrawing = true;
     this._pointerId = e.pointerId;
     this.canvas.setPointerCapture(e.pointerId);
-    const rect = this.canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const { x, y } = this._point(e);
     if (this._dotOnTap) this._dot(x, y, this.lineWidth, this.color);
     this.ctx.beginPath();
     this.ctx.moveTo(x, y);
-    this._current = [{ x, y }];
+    this._current = { points: [{ x, y }], color: this.color, width: this.lineWidth };
     this._strokes.push(this._current);
     e.preventDefault();
   }
 
   private _draw(e: PointerEvent): void {
     if (!this.isDrawing || e.pointerId !== this._pointerId) return;
-    const rect = this.canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const { x, y } = this._point(e);
     this.ctx.lineTo(x, y);
     this.ctx.strokeStyle = this.color;
     this.ctx.lineWidth   = this.lineWidth;
     this.ctx.lineCap     = 'round';
     this.ctx.lineJoin    = 'round';
     this.ctx.stroke();
-    this._current?.push({ x, y });
+    this._current?.points.push({ x, y });
     e.preventDefault();
   }
 
@@ -92,7 +105,7 @@ export class SignaturePad {
     if (e.pointerId !== this._pointerId) return;
     // A tap draws nothing on a pad without dotOnTap (the ✍ modal): keep it out of the record too, or a repaint would
     // turn it into a dot (7b, 3C round 2 #4).
-    if (!this._dotOnTap && this._current?.length === 1) this._strokes = this._strokes.filter((s) => s !== this._current);
+    if (!this._dotOnTap && this._current?.points.length === 1) this._strokes = this._strokes.filter((s) => s !== this._current);
     this.isDrawing = false;
     this._pointerId = null;
     this._current = null;
@@ -111,7 +124,8 @@ export class SignaturePad {
    * Size the pad to `cssWidth` x `cssHeight` CSS px on a `dpr` screen: the buffer gets device pixels (sharp on a
    * phone), the canvas box is fixed in px (recorded points are CSS px relative to it, so it must not stretch), and the
    * context is scaled so drawing stays in CSS px. A stroke in progress ends; strokes already drawn are rescaled into the
-   * new size (contain, centred) and redrawn at the pad's own colour and width. A size under 1 px in either dimension is
+   * new size (contain, centred) and redrawn in their own ink, the width scaled with them — or, where the drawing has one
+   * ink (`_oneInk`), in the pad's current one. A size under 1 px in either dimension is
    * refused (nothing changes): the strokes would be rescaled by 0, a collapse to one point that no later size can undo
    * (phone-signature-pad row 8 — a drawing box that measured 0 while entering full screen).
    */
@@ -131,9 +145,23 @@ export class SignaturePad {
     const s = Math.min(cssWidth / old.width, cssHeight / old.height);
     const ox = (cssWidth - old.width * s) / 2;
     const oy = (cssHeight - old.height * s) / 2;
-    this._strokes = strokes.map((st) => st.map((p) => ({ x: ox + p.x * s, y: oy + p.y * s })));
+    this._strokes = strokes.map((st) => ({
+      points: st.points.map((p) => ({ x: ox + p.x * s, y: oy + p.y * s })), color: st.color, width: st.width * s,
+    }));
+    if (this._oneInk()) this._reink();
     this._paintImage();
-    paintStrokes(this.ctx, this._strokes, this.color, this.lineWidth);
+    this._paintStrokes();
+  }
+
+  /** The phone pad and a followed scan show one ink, the pad's: PTSIG carries one per signature. */
+  private _oneInk(): boolean { return this._dotOnTap || this._inkFollows; }
+
+  private _reink(): void {
+    for (const st of this._strokes) { st.color = this.color; st.width = this.lineWidth; }
+  }
+
+  private _paintStrokes(): void {
+    for (const st of this._strokes) paintStrokes(this.ctx, [st.points], st.color, st.width);
   }
 
   /**
@@ -192,8 +220,9 @@ export class SignaturePad {
    */
   repaint(): void {
     this._wipePixels();
+    this._reink();
     this._paintImage();
-    paintStrokes(this.ctx, this._strokes, this.color, this.lineWidth);
+    this._paintStrokes();
   }
 
   getDataURL():               string  { return this.canvas.toDataURL(); }
@@ -208,7 +237,7 @@ export class SignaturePad {
 
   /** The recorded strokes, copied. */
   getStrokes(): SignaturePoint[][] {
-    return this._strokes.map((s) => s.map((p) => ({ x: p.x, y: p.y })));
+    return this._strokes.map((s) => s.points.map((p) => ({ x: p.x, y: p.y })));
   }
 
   /** The signature for `encodeSignatureFrames`, in the pad's CURRENT colour and width (PTSIG v1 carries one of each). */
@@ -228,11 +257,13 @@ export class SignaturePad {
     const { width: w, height: h } = this._logical();
     const box = fitContain(sig.gridWidth, sig.gridHeight, w, h);
     const s = box.w / sig.gridWidth;
-    this._strokes = sig.strokes.map((stroke) => stroke.map((p) => ({ x: box.x + p.x * s, y: box.y + p.y * s })));
     this.color = sig.color;
     this.lineWidth = sig.lineWidth * s;
+    this._strokes = sig.strokes.map((stroke) => ({
+      points: stroke.map((p) => ({ x: box.x + p.x * s, y: box.y + p.y * s })), color: this.color, width: this.lineWidth,
+    }));
     this._inkFollows = true;
-    paintStrokes(this.ctx, this._strokes, this.color, this.lineWidth);
+    this._paintStrokes();
   }
 
   /**

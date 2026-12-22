@@ -293,6 +293,60 @@ describe('SignaturePad — logical size (setSize, phone-signature-pad step 4)', 
   });
 });
 
+describe('SignaturePad — a canvas shown at another size than its buffer (signing-6)', () => {
+  it('records and draws where the finger is, in buffer px, the canvas border left out', () => {
+    const { pad, canvas, stroke } = makePad();
+    // The 500x200 buffer in a 754 px box with a 2 px border, as after a rotation nothing re-fitted: 1.5 times too wide.
+    for (const [k, v] of [['clientWidth', 750], ['clientHeight', 300], ['clientLeft', 2], ['clientTop', 2]] as const) {
+      Object.defineProperty(canvas, k, { value: v });
+    }
+    stroke([[2, 2], [377, 152], [752, 302]]);
+    expect(pad.getStrokes()).toEqual([[{ x: 0, y: 0 }, { x: 250, y: 100 }, { x: 500, y: 200 }]]);
+  });
+});
+
+describe('SignaturePad — each hand-drawn stroke keeps its own ink (signing-14)', () => {
+  const at = (ctx: CanvasRenderingContext2D, x: number, y: number) => [...ctx.getImageData(x, y, 1, 1).data];
+  const twoInks = (opts: ConstructorParameters<typeof SignaturePad>[1] = {}) => {
+    const p = makePad({ lineWidth: 10, ...opts });
+    p.pad.setColor('#ff0000');
+    p.stroke([[50, 50], [450, 50]]);
+    p.pad.setColor('#0000ff');
+    p.stroke([[50, 150], [450, 150]]);
+    return p;
+  };
+  const RED = [255, 0, 0, 255], BLUE = [0, 0, 255, 255];
+
+  it('a size change and its way back keep both colours', () => {
+    const { pad, ctx } = twoInks();
+    pad.setSize(1000, 400, 1);
+    expect([at(ctx, 500, 100), at(ctx, 500, 300)]).toEqual([RED, BLUE]);
+    pad.setSize(500, 200, 1);
+    expect([at(ctx, 250, 50), at(ctx, 250, 150)]).toEqual([RED, BLUE]);
+  });
+
+  it('and its width, scaled with the drawing', () => {
+    const { pad, ctx, stroke } = makePad({ lineWidth: 20 });
+    stroke([[50, 50], [450, 50]]);
+    pad.setLineWidth(2);
+    stroke([[50, 150], [450, 150]]);
+    pad.setSize(1000, 400, 1);
+    expect(at(ctx, 500, 100 + 18)[3]).toBe(255); // 40 px thick now
+    expect(at(ctx, 500, 300 + 18)[3]).toBe(0); // 4 px thick
+  });
+
+  it('the phone pad and a followed scan stay one ink: PTSIG carries one (control)', () => {
+    const phone = twoInks({ dotOnTap: true });
+    phone.pad.setSize(1000, 400, 1);
+    expect([at(phone.ctx, 500, 100), at(phone.ctx, 500, 300)]).toEqual([BLUE, BLUE]);
+    const { pad, ctx } = makePad();
+    pad.replay({ gridWidth: 500, gridHeight: 200, color: '#ff0000', lineWidth: 10, strokes: [[{ x: 50, y: 50 }, { x: 450, y: 50 }]] });
+    pad.setColor('#0000ff');
+    pad.setSize(1000, 400, 1);
+    expect(at(ctx, 500, 100)).toEqual(BLUE);
+  });
+});
+
 describe('SignaturePad — resetSize (row 11 PC half: the ✍ dialog after full screen)', () => {
   it('drops the logical size and the inline px: the buffer is the size again, as openModal sets it', () => {
     const { pad, canvas, stroke, ctx } = makePad();
