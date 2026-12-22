@@ -3,7 +3,7 @@ import type { PDFRenderer } from '../infra/pdfRenderer';
 import type { PDFElement } from '../elements/annotationElement';
 import type { ShapeElement } from '../elements/shapeElement';
 import {
-  HistoryManager, AddPagesCmd, DeletePageCmd, ReorderPagesCmd, RotatePageCmd, RotateBlankPageCmd,
+  HistoryManager, AddPagesCmd, DeletePageCmd, ReorderPagesCmd, RotatePageCmd, TurnBlankPageCmd,
   SetPageCropCmd, InsertBlankPageCmd, MacroCmd, TransformAnnotationsCmd,
   type Command, type ElementTransformSnapshot,
 } from './historyManager';
@@ -12,7 +12,7 @@ import { DocumentModel, PAGE_SIZES, type DocumentPage, type PageCrop } from './d
 import type { IErrorReporter } from '../contracts/errorReporter';
 import { prewarmViewerVerdict } from '../utils/viewerVerdict';
 import type { IProgressManager } from '../contracts/progressManager';
-import { transformCanvasPoint, redactionRectToContent, clampContentRect, marginsToRect, scaleCropToPageBox } from '../utils/geometry';
+import { transformCanvasPoint, contentRectToDisplay, redactionRectToContent, clampContentRect, marginsToRect, scaleCropToPageBox } from '../utils/geometry';
 import type { ToolMode } from '../types/tools';
 import { pointViewport } from '../utils/pointViewport';
 import { openingScale } from '../utils/compactViewport';
@@ -102,8 +102,12 @@ export class PageService {
       ctx.invalidateThumbnail(pageId);
       void ctx.onPageStructureChange();
     };
+    const swap = toRot % 180 === 90;
     const rotateCmd = blank
-      ? new RotateBlankPageCmd(ctx.documentModel, pageId, W, H, delta, onUpdate)
+      ? new TurnBlankPageCmd(ctx.documentModel, pageId, {
+        width: swap ? H : W, height: swap ? W : H,
+        crop: docPage.crop && contentRectToDisplay(docPage.crop, W, H, toRot),
+      }, onUpdate)
       : new RotatePageCmd(ctx.documentModel, pageId, delta, onUpdate);
 
     const inkBefore = ctx.inkLayer.getStrokes(pageId).map(s => s.points.map(p => ({ ...p })));

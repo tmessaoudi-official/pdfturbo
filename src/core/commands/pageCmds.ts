@@ -1,5 +1,4 @@
 import type { PDFElement } from '../../elements/annotationElement';
-import { contentRectToDisplay } from '../../utils/geometry';
 import type { DocumentModel, DocumentPage, SourcePdf, PageCrop } from '../documentModel';
 import { BulkDeleteCmd } from './elementCmds';
 import type { Command } from './command';
@@ -117,43 +116,36 @@ export class RotatePageCmd implements Command {
   }
 }
 
-// Turn a blank page by swapping its sides. It has no source content to turn, and the editor, the thumbnails and every
-// export read its size alone, so a `rotation` on it would be drawn by none of them. Its crop is stored in the page's
-// own (here: the turned) space, so it turns with it.
-export class RotateBlankPageCmd implements Command {
-  private prev: Pick<DocumentPage, 'blankWidth' | 'blankHeight' | 'crop'> | null = null;
+// Turn a blank page by giving it the turned size. It has no source content to turn, and the editor, the thumbnails and
+// every export read its size alone, so a `rotation` on it would be drawn by none of them. Its crop is stored in the
+// page's own (here: the turned) space, so it turns with it.
+export class TurnBlankPageCmd implements Command {
+  private before: { width?: number; height?: number; crop?: PageCrop } | null = null;
 
   constructor(
     private model: DocumentModel,
     private pageId: string,
-    private W: number,
-    private H: number,
-    private delta: number,
+    private after: { width: number; height: number; crop?: PageCrop },
     private onUpdate: () => void,
   ) {}
+
+  private _set(page: DocumentPage, to: { width?: number; height?: number; crop?: PageCrop }) {
+    page.blankWidth = to.width;
+    page.blankHeight = to.height;
+    if (to.crop) page.crop = { ...to.crop };
+    this.onUpdate();
+  }
 
   execute() {
     const page = this.model.pages.find(p => p.id === this.pageId);
     if (!page) return;
-    this.prev = { blankWidth: page.blankWidth, blankHeight: page.blankHeight, crop: page.crop };
-    const turn = (this.delta % 360 + 360) % 360;
-    const swap = turn % 180 === 90;
-    page.blankWidth = swap ? this.H : this.W;
-    page.blankHeight = swap ? this.W : this.H;
-    if (page.crop) {
-      const { x, y, width, height } = contentRectToDisplay(page.crop, this.W, this.H, turn);
-      page.crop = { x, y, width, height };
-    }
-    this.onUpdate();
+    this.before = { width: page.blankWidth, height: page.blankHeight, crop: page.crop };
+    this._set(page, this.after);
   }
 
   undo() {
     const page = this.model.pages.find(p => p.id === this.pageId);
-    if (!page || !this.prev) return;
-    page.blankWidth = this.prev.blankWidth;
-    page.blankHeight = this.prev.blankHeight;
-    if (this.prev.crop) page.crop = this.prev.crop;
-    this.onUpdate();
+    if (page && this.before) this._set(page, this.before);
   }
 }
 
