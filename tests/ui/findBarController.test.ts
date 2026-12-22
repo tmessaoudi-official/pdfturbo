@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { FindBarController, type IFindBarContext } from '../../src/ui/findBarController';
 import type { AppDOMRefs } from '../../src/ui/uiController';
+import { SearchManager } from '../../src/core/searchManager';
+import { TextSearchHandler } from '../../src/handlers/textSearchHandler';
 
 Element.prototype.scrollIntoView = vi.fn();
 
@@ -290,5 +292,65 @@ describe('FindBarController find & replace (Option 3 #1)', () => {
     new FindBarController(ctx).replaceAll();
     expect(replaceOverlayText).not.toHaveBeenCalled();
     expect(ctx.reportError.info).toHaveBeenCalledWith('toast.replaceNoOverlay');
+  });
+});
+
+describe('FindBarController.refresh — the text under the marks changed (trueedit-15)', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  /** Two pages; each word of a page is an item 10 wide, the first at x = 0. */
+  function setup(words: Record<'p1' | 'p2', string[]>) {
+    const doc = { getPage: (n: number) => Promise.resolve({
+      rotate: 0, userUnit: 1,
+      getViewport: () => ({ transform: [1, 0, 0, 1, 0, 0] }),
+      getTextContent: () => Promise.resolve({ items: words[n === 1 ? 'p1' : 'p2'].map((str, i) => ({ str, transform: [10, 0, 0, 10, i * 10, 0], width: 10, height: 10 })) }),
+    }) };
+    const pages = [{ id: 'p1', sourcePdfId: 's', sourcePageNum: 1, rotation: 0 }, { id: 'p2', sourcePdfId: 's', sourcePageNum: 2, rotation: 0 }];
+    const textSearch = new TextSearchHandler();
+    const ctx = makeCtx({
+      searchManager: new SearchManager(), textSearch,
+      documentModel: { currentPage: pages[0], pages, sourcePdfs: new Map([['s', { doc }]]) } as unknown as IFindBarContext['documentModel'],
+    });
+    ctx.ui.findInput.value = 'cat';
+    ctx.ui.findBar.style.display = '';
+    const ctrl = new FindBarController(ctx);
+    const marks = () => [...ctx.ui.container.querySelectorAll<HTMLElement>('.search-match')]
+      .map(m => parseFloat(m.style.left) + (m.classList.contains('search-match-active') ? ' active' : ''));
+    return { ctx, ctrl, marks, edited: async () => { textSearch.clearCache(); await ctrl.refresh(); } };
+  }
+
+  it('drops the mark of the edited word and stays at the place reached', async () => {
+    const words = { p1: ['cat', 'cat', 'dog', 'cat'], p2: ['cat'] };
+    const { ctx, ctrl, marks, edited } = setup(words);
+    await ctrl.search();
+    await ctrl.nextMatch();
+    expect(marks()).toEqual(['0', '10 active', '30']);
+    words.p1[1] = 'cow';
+    await edited();
+    expect(marks()).toEqual(['0', '30 active']);
+    expect(ctx.ui.findCount.textContent).toBe('2 / 3');
+  });
+
+  it('does not step onto a page that is not shown: the next match is still one step away', async () => {
+    const words = { p1: ['cat', 'cat'], p2: ['cat'] };
+    const { ctx, ctrl, marks, edited } = setup(words);
+    await ctrl.search();
+    await ctrl.nextMatch();
+    words.p1[1] = 'cow';
+    await edited();
+    expect(marks()).toEqual(['0 active']);
+    await ctrl.nextMatch();
+    expect(ctx.navigateToMatchPage).toHaveBeenCalledWith('p2');
+  });
+
+  it('does nothing while the bar is closed or empty', async () => {
+    const { ctx, marks, edited } = setup({ p1: ['cat'], p2: [] });
+    ctx.ui.findBar.style.display = 'none';
+    await edited();
+    ctx.ui.findBar.style.display = '';
+    ctx.ui.findInput.value = '';
+    await edited();
+    expect(marks()).toEqual([]);
+    expect(ctx.ui.findCount.textContent).toBe('');
   });
 });

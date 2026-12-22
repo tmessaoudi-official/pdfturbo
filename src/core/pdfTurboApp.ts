@@ -611,6 +611,7 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
     inheritViewerVerdict(before.bytes, newBytes);
     const onUpdate = () => {
       this._textSearch.clearCache(); // Find must read the page's new text, after an undo or a redo too
+      void this._findBarController.refresh();
       this._thumbnailPanel?.invalidateThumb(pageId);
       void this._thumbnailPanel?.render();
       this.autosave();

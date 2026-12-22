@@ -45,7 +45,8 @@ export class FindBarController {
     this._ctx.ui.findCount.textContent = '';
   }
 
-  async search(): Promise<void> {
+  /** Search for what the bar holds, and stop at match number `from` (counted from 0), or the last one before it. */
+  async search(from = 0): Promise<void> {
     this.clearMatches();
     this._ctx.searchManager.clear();
     const query = this._ctx.ui.findInput.value;
@@ -65,8 +66,17 @@ export class FindBarController {
       return;
     }
     if (!settled) return;
-    if (this._ctx.searchManager.count > 0) this._showMatches();
+    const sm = this._ctx.searchManager;
+    for (let i = Math.min(from, sm.count - 1); i > 0; i--) sm.next();
+    if (from > 0 && sm.currentIndex > 0 && sm.currentMatch?.pageId !== model.currentPage?.id) sm.prev(); // Next goes there
+    if (sm.count > 0) this._showMatches();
     this._updateCount();
+  }
+
+  /** The text of the document changed: look again, without losing the place reached. Nothing while the bar is not in use. */
+  async refresh(): Promise<void> {
+    const { findBar, findInput } = this._ctx.ui;
+    if (findBar.style.display !== 'none' && findInput.value) await this.search(this._ctx.searchManager.currentIndex);
   }
 
   async nextMatch(): Promise<void> {

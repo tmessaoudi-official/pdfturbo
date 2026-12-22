@@ -23,6 +23,7 @@ type FakeApp = {
   historyManager: HistoryManager;
   _thumbnailPanel: undefined;
   _textSearch: { clearCache: Mock };
+  _findBarController: { refresh: Mock };
   reportError: { info: Mock; warn: Mock; error: Mock; silent: Mock };
   autosave: Mock;
   _renderCurrentPage: Mock;
@@ -38,6 +39,7 @@ function makeApp(): { app: FakeApp; src: SourcePdf } {
     historyManager: new HistoryManager(50, () => {}),
     _thumbnailPanel: undefined,
     _textSearch: { clearCache: vi.fn() },
+    _findBarController: { refresh: vi.fn() },
     reportError: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), silent: vi.fn() },
     autosave: vi.fn(),
     _renderCurrentPage: vi.fn().mockResolvedValue(undefined),
@@ -78,6 +80,8 @@ describe('_applySourcePdfEdit — TOCTOU / identity guard (M0 #5)', () => {
     expect(app._textSearch.clearCache).toHaveBeenCalledTimes(2);
     app.historyManager.redo();
     expect(app._textSearch.clearCache).toHaveBeenCalledTimes(3);
+    expect(app._findBarController.refresh).toHaveBeenCalledTimes(3); // and the marks already on screen are drawn again
+    expect(app._findBarController.refresh.mock.invocationCallOrder[0]).toBeGreaterThan(app._textSearch.clearCache.mock.invocationCallOrder[0]);
   });
 
   it('discards the edit when the source is removed mid-parse', async () => {
