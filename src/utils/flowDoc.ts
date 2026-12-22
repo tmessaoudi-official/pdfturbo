@@ -2310,6 +2310,26 @@ function computeMargins(words: Word[], pageWidth: number, pageHeight: number): P
   };
 }
 
+/** A heading may be long; a clause of the text set a little larger is longer. */
+const NUMBERED_HEADING_MAX_WORDS = 15;
+
+/**
+ * Is the numbered line `paragraphs[i]`, set at a heading size, a list item after all? It is when another item of its
+ * size comes right before or after it, with nothing in between, or when it is a sentence too long for a heading: a
+ * document whose small print outweighs its text puts an ordinary list above the heading threshold.
+ */
+function isLargeListItem(page: FlowPage, i: number): boolean {
+  const p = page.paragraphs[i];
+  if (p.runs.map(r => r.text).join('').trim().split(/\s+/).length > NUMBERED_HEADING_MAX_WORDS) return true;
+  const sizeOf = (q: FlowParagraph) => Math.max(...q.runs.map(r => r.fontSize));
+  const follows = (above: FlowParagraph | undefined, below: FlowParagraph | undefined) => {
+    if (!above?.listType || !below?.listType || sizeOf(above) !== sizeOf(below)) return false;
+    const [top, bottom] = [above.y ?? Infinity, below.y ?? -Infinity];
+    return ![...(page.tables ?? []), ...(page.images ?? [])].some(b => b.y < top && b.y > bottom);
+  };
+  return follows(page.paragraphs[i - 1], p) || follows(p, page.paragraphs[i + 1]);
+}
+
 /** '2. Definitions' at a heading size is a numbered heading, not a list item: put the printed number back in its text. */
 function restoreHeadingNumber(p: FlowParagraph): void {
   if (p.listMarker === undefined || !p.runs.length) return;
@@ -2342,13 +2362,16 @@ export function assignHeadings(doc: FlowDoc): void {
 
   for (const page of doc.pages) {
     if (page.tagged) continue; // B1: keep the tag-derived heading levels
-    for (const p of page.paragraphs) {
+    for (const [i, p] of page.paragraphs.entries()) {
       if (p.turned) { p.heading = 0; continue; }
       const sizes = p.runs.map(r => r.fontSize);
       const domSize = sizes.length ? Math.max(...sizes) : bodySize;
       const rank = headingSizes.indexOf(domSize);
       p.heading = rank === -1 ? 0 : ((rank + 1) as 1 | 2 | 3 | 4 | 5 | 6);
-      if (p.heading > 0 && p.listType === 'ordered') restoreHeadingNumber(p);
+      if (p.heading > 0 && p.listType === 'ordered') {
+        if (isLargeListItem(page, i)) p.heading = 0;
+        else restoreHeadingNumber(p);
+      }
     }
   }
 

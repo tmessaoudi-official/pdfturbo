@@ -72,6 +72,32 @@ describe('numbered headings keep their printed number', () => {
   });
 });
 
+describe('a numbered list set larger than the small print is still a list', () => {
+  const small = [0, 1, 2, 3, 4].map(i => item(`${BODY} ${BODY}`, 72, 600 - i * 30, 8));
+
+  it('items that follow one another', () => {
+    const md = flowDocToMarkdown(docOf([
+      item('Shopping', 72, 760, 14), item('1. Milk', 72, 740, 11), item('2. Eggs', 72, 722, 11), item('3. Bread', 72, 704, 11), item('- Butter', 72, 686, 11), ...small,
+    ]));
+    expect(md.split('\n').filter(l => l.trim()).slice(0, 5)).toEqual(['# Shopping', '1. Milk', '2. Eggs', '3. Bread', '- Butter']);
+  });
+
+  it('a clause that is a whole sentence, even on its own', () => {
+    const clause = 'Slightly larger numbered clause that goes on and on, a full sentence of the contract in a larger font.';
+    const md = flowDocToMarkdown(docOf([item(`12. ${clause}`, 72, 700, 11), ...small]));
+    expect(md.split('\n')[0]).toBe(`12. ${clause}`);
+  });
+
+  it('but a numbered heading right above a smaller list, or parted from the next by a table, is a heading', () => {
+    const doc = docOf([item('1. Scope', 72, 740, 18), item('1. first', 72, 712), item('2. second', 72, 690), item('2. Terms', 72, 656, 18), ...small]);
+    expect(flowDocToMarkdown(doc).match(/^#+ .*$/gm)).toEqual(['# 1. Scope', '# 2. Terms']);
+    const page = reconstructPage([item('1. Revenue', 72, 740, 18), item('2. Costs', 72, 640, 18), ...small], FONTS, 612, 792);
+    page.tables = [{ y: 700, grid: { rows: 1, cols: 2, cells: [['a', 'b']] } }];
+    assignHeadings({ pages: [page] });
+    expect(page.paragraphs.slice(0, 2).map(p => [p.heading, p.runs[0].text])).toEqual([[1, '1. Revenue'], [1, '2. Costs']]);
+  });
+});
+
 describe('numbered clauses at body size', () => {
   it('separated by body text: each keeps its number, also in Word', async () => {
     const doc = docOf([
