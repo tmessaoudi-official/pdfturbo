@@ -49,7 +49,9 @@ All notable changes to PDFturbo are documented here. This project follows
   hidden text, highlight, list numbering, Heading 4 to 6, section breaks and links stay as they were; a file saved
   without edits is identical to the original. The objects that cannot be edited there are now visible. The editor asks
   before it closes on unsaved changes, keys typed in it no longer reach the PDF behind it, find and replace is exact after a
-  line break, and its PDF export no longer cuts off a table row taller than a page.
+  line break, and its PDF export no longer cuts off a table row taller than a page. A table, picture or linked paragraph
+  you delete, move, copy or paste is saved that way, in table cells and lists too, and text cut and pasted inside the
+  editor keeps its colour.
 - **Editing text on the page** keeps the word in its place, at its size and colour, and the rest of its line and its
   columns too; a click opens the line you clicked; the text is shown with its real spaces, quotes and dashes; bold, italic,
   size, font and colour work during the edit, on a phone too; and the replacement box lands on the text on cropped and

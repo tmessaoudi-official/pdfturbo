@@ -86,12 +86,8 @@ is off). The controller is **self-contained** — it creates its OWN hidden file
 (`.docx-editor-*` in `modals.css`), never touching `documentModel`/`uiController`, so opening a Word doc
 can't disturb PDF editing. **Modal a11y (#QA-2026-06-23 P1):** the controller ships its OWN Esc-to-close,
 backdrop-click-close (target===modal), and `trapFocus(panel, prevFocus)` (initial focus + Tab trap + focus
-restoration) — it is NOT in the central `keyboardBinder` Esc chain (self-contained by design). **Silent
-table-discard guard (#QA-2026-06-23 P1):** keyboard table/row deletion is possible (prosemirror-tables nodes
-are editable, no transaction-filter) but the in-place reconcile keeps the ORIGINAL tables on a count
-divergence — so the controller counts tables (`countTables`, recursive) at load vs save and warns
-`docxEditor.tableStructureUnsupported` instead of the misleading "saved" toast (the save still succeeds with
-the original tables; genuine block-on-delete is deferred). **Cardinal rule (2026-06-20 spike
+restoration) — it is NOT in the central `keyboardBinder` Esc chain (self-contained by design). (The former
+silent-table-discard guard is gone since 2026-12-22: the save writes deleted and pasted tables.) **Cardinal rule (2026-06-20 spike
 verdict — recovery command in `src/docx/opcEdit.ts`):** edit `word/document.xml` IN PLACE in the
 unzipped OPC and re-zip — NEVER rebuild via the `docx` writer (it drops every unmodeled part:
 tables/styles/numbering/headers). `opcEdit.ts` = fflate(MIT) unzip + platform DOMParser edit + re-zip;
@@ -489,6 +485,19 @@ Live eyes-on: `qa-shots/b-drag/{dragging,drop-indicator}.png`.
   The first new paragraph of a fully replaced cell takes the old first paragraph's properties.
 - New text over old text takes only w:rtl/w:cs/w:lang from the old run, never w:vanish or w:strike: the user could not
   see those.
-- Limits: a deleted table stays in the file; a table made in the editor is not written; moving one end of a
+- Limit: moving one end of a
   multi-paragraph field or comment past the other by cut and paste reverses them.
 - Guards: tests/docx/docxSaveFidelity.test.ts, tests/browser/docx-save-fidelity.browser.test.ts.
+
+### The save writes what the editor shows: tables, link paragraphs, pictures in cells (2026-12-22)
+
+- A source table, link paragraph or cell picture missing from the model is removed (SavePass.wasShown, then release, then retire). Exceptions: a model built by hand (no opts.baseline) still leaves them alone, and a table with no visible cell (rows inside a content control) is kept because the user never saw it. Pictures of the body stay the job of reconcileImageAnchors.
+- retire keeps what the rest of the document needs: neededEnds (a range end whose partner is elsewhere, both ends of a bookmark that a link or field outside points at), brokenFieldParts (parts of a field that goes on elsewhere, kept in an empty paragraph) and a section break with no paragraph before it to take it.
+- When several blocks share a source, `owners` decides which gets the source element: the one in the same container beside its old neighbour, else in the same container, else the first. The others are copies (newTable, copyOf). First-come was wrong: a copy pasted above the original took its place and its bookmark.
+- A link paragraph holding part of a longer field that moved past another part, or into another container, is written as a copy and the field stays in place (leaveFields). Otherwise the file has fldChar end before begin.
+- placeImageAnchors moves a body picture only if it is not already right after the block before it. Moving one that is in place carried it past a bookmark standing between two paragraphs, so a save with no change to it was not byte-identical.
+- Picture identity: a body picture by anchorId, a cell picture by src. New pictures are written by the block pass (newPicture), in the body, a cell or a list. extractDocImages also walks table cells and returns src; mountDocxEditor merges by src, not by block index.
+- docx_image carries data-docx-size, because the paste cleaner drops the style; without it a pasted copy is saved with wp:extent 0 0. Coloured text carries data-docx-color. Do not use data-pm-slice to recognise our own content: other ProseMirror sites emit it.
+- A link paragraph is shown with all its words. A kept object without words is shown as a sign.
+- Limits: a picture in a cell is not drawn in the PDF export (counted in the skipped-pictures warning); deleting a picture paragraph also deletes text in that paragraph that the editor did not show.
+- Guards: tests/docx/docxSaveSeen.test.ts, tests/browser/docx-save-seen.browser.test.ts.
