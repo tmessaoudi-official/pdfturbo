@@ -1831,14 +1831,18 @@ function isDuplicate(ops: CsOp[], t: TextOpInfo, target: TextOpInfo, targetPaylo
     showOpPayload(ops[t.opIndex]) === targetPayload;
 }
 
-/** The index of the show op that starts where the one at `from` ends, or -1 when the line is positioned anew or over. */
-function nextOnSameLine(ops: CsOp[], from: number): number {
+/**
+ * The show ops that follow the one at `from` with no positioning operator between: they move when it changes length.
+ * An emptied one counts, because it marks where on the line the text it lost is now drawn (see `redrawsOf`).
+ */
+function restOfLine(ops: CsOp[], from: number): number[] {
+  const out: number[] = [];
   for (let i = from + 1; i < ops.length; i++) {
     const { operator } = ops[i];
-    if (operator === 'ET' || POSITIONING_OPS.has(operator)) return -1;
-    if (SHOW_OPS.has(operator) && showOpPayload(ops[i]) !== '') return i;
+    if (operator === 'ET' || POSITIONING_OPS.has(operator)) break;
+    if (SHOW_OPS.has(operator)) out.push(i);
   }
-  return -1;
+  return out;
 }
 
 /**
@@ -1849,24 +1853,50 @@ function nextOnSameLine(ops: CsOp[], from: number): number {
 function holdPlace(ops: CsOp[], info: TextOpInfo, length: number): void {
   const m = info.textMatrix;
   const unit = (info.baseFontSize ?? 0) * ((info.hScale ?? 100) / 100) * (m ? Math.hypot(m[0], m[1]) : 1);
-  if (!unit || nextOnSameLine(ops, info.opIndex) < 0) return;
+  if (!unit || restOfLine(ops, info.opIndex).length === 0) return;
   ops[info.opIndex].after = `[${fmtNum((-length * 1000) / unit)}] TJ`;
 }
 
+/** The name, before its number, of the fonts a redraw is written in. */
+const REDRAW_FONT = 'GSEdit';
+
+/** Whether an op draws text a former edit redrew at the end of the stream (`buildPath3Redraw`), told by its font's name. */
+const isRedraw = (t: TextOpInfo): boolean => t.fontKey.startsWith(`/${REDRAW_FONT}`);
+
+/** Whether `t` is an emptied op at the place of `of`, whose text was redrawn there. A redraw is written to three decimals. */
+function isPlaceOf(ops: CsOp[], t: TextOpInfo, of: TextOpInfo): boolean {
+  return t.opIndex !== of.opIndex && !t.unplaced && showOpPayload(ops[t.opIndex]) === '' && Math.hypot(t.origin.x - of.origin.x, t.origin.y - of.origin.y) <= 0.05;
+}
+
 /**
- * When the edited text is itself such a redraw, the TJ that holds its place in the original line must follow its new
- * length. It is told by its shape and its origin: one number, no text, and the line goes on with something other than
- * the target.
+ * The target's text gets a new length (0 when it is deleted; both in the stream's user space): keep the rest of its line
+ * right after it. The shows of the stream that follow it move by themselves, but not the two things a former redraw
+ * left. A target that is a redraw stands outside its line, where a TJ of one number holds its place: that one takes the
+ * new length. And a run further along that was redrawn is drawn at a point of its own: that point moves as the line does.
  */
-function updateHeldPlace({ ops, textOps, target }: EditTarget, length: number): void {
-  for (const t of textOps) {
+function moveRestOfLine({ ops, textOps, target }: EditTarget, newLength: number): void {
+  const places = isRedraw(target)
+    ? textOps.filter(t => isPlaceOf(ops, t, target) && !restOfLine(ops, t.opIndex).includes(target.opIndex))
+    : [];
+  const [a, b] = target.textMatrix ?? [1, 0];
+  const by = (newLength - (target.length ?? newLength)) / (Math.hypot(a, b) || 1);
+  const after = new Set([target, ...places].flatMap(t => restOfLine(ops, t.opIndex)));
+  const emptied = textOps.filter(t => after.has(t.opIndex) && showOpPayload(ops[t.opIndex]) === '');
+  for (const r of textOps) {
+    if (r.opIndex === target.opIndex || !isRedraw(r) || showOpPayload(ops[r.opIndex]) === '' || !emptied.some(t => isPlaceOf(ops, t, r))) continue;
+    let i = r.opIndex;
+    while (i > 0 && ops[i].operator !== 'Tm' && ops[i].operator !== 'BT') i--;
+    const { operator, operands: [, , , , x, y] } = ops[i];
+    // The matrix is the place itself unless something scales it, which nothing does to a block the engine wrote.
+    if (operator !== 'Tm' || !(Math.hypot((x?.value ?? NaN) - r.origin.x, (y?.value ?? NaN) - r.origin.y) <= 0.05)) continue;
+    x.raw = fmtNum(r.origin.x + a * by);
+    y.raw = fmtNum(r.origin.y + b * by);
+  }
+  for (const t of places) {
     const op = ops[t.opIndex];
     const items = op.operator === 'TJ' ? op.operands[0]?.items : undefined;
-    if (t.unplaced || items?.length !== 1 || items[0].type !== 'number') continue;
-    if (Math.hypot(t.origin.x - target.origin.x, t.origin.y - target.origin.y) > 0.05) continue;
-    const next = nextOnSameLine(ops, t.opIndex);
-    if (next < 0 || next === target.opIndex) continue;
-    holdPlace(ops, t, length);
+    if (items?.length !== 1 || items[0].type !== 'number') continue;
+    holdPlace(ops, t, newLength);
     op.operands[0].raw = '[]';
   }
 }
@@ -1892,10 +1922,10 @@ interface EditTarget {
 }
 
 /** The length of the target as its op reads now, in the stream's user space; null when its widths are unknown. */
-function currentLength({ ops, target, advanceOf }: EditTarget): number | null {
+function currentLength({ ops, target, advanceOf }: EditTarget, fontSize = target.baseFontSize ?? 0): number | null {
   const m = target.textMatrix;
   const tx = advanceOf?.(ops[target.opIndex], {
-    fontKey: target.fontKey, fontSize: target.baseFontSize ?? 0,
+    fontKey: target.fontKey, fontSize,
     charSpacing: target.charSpacing ?? 0, wordSpacing: target.wordSpacing ?? 0, hScale: target.hScale ?? 100,
   }) ?? null;
   return tx === null ? null : tx * (m ? Math.hypot(m[0], m[1]) : 1);
@@ -2280,7 +2310,7 @@ export function deleteTextAt(
   const delPayload = showOpPayload(found.ops[found.target.opIndex]);
   blankShowOp(found.ops[found.target.opIndex]);
   blankAllNearby(found, delPayload, null);
-  updateHeldPlace(found, 0);
+  moveRestOfLine(found, 0);
   // Remove the orphaned underline/strike rule, if exactly one belongs to this text
   // (matched by its own width — no font metrics needed since we only neutralise it).
   if (opts?.adjustDecorations) removeDecorationForText(found.ops, found.target);
@@ -2649,10 +2679,13 @@ export function changeSizeAt(
   const { ops, target } = found;
   const tf = target.tfOpIndex === undefined ? undefined : ops[target.tfOpIndex];
   if (tf?.operator !== 'Tf' || !tf.operands[1]) return false;
+  const size = tfSizeFor(found, newSize);
   for (const t of targetAndDuplicates(found)) {
-    ops[t.opIndex].before = `${target.fontKey} ${tfSizeFor(found, newSize)} Tf`;
+    ops[t.opIndex].before = `${target.fontKey} ${size} Tf`;
     ops[t.opIndex].after = serializeOp(tf);
   }
+  const newLength = currentLength(found, size);
+  if (newLength !== null) moveRestOfLine(found, newLength);
   return writeBack(doc, pageIndex, found);
 }
 
@@ -2801,7 +2834,7 @@ export async function replaceTextAt(
   const finishInPlace = async (): Promise<boolean> => {
     const newLength = currentLength(found);
     blankAllNearby(found, targetPayload, newLength);
-    if (newLength !== null) updateHeldPlace(found, newLength);
+    if (newLength !== null) moveRestOfLine(found, newLength);
     if (applyDeco) await applyDeco(newText, ops, newLength);
     dropReplacementText(doc, pageIndex, found);
     return writeBack(doc, pageIndex, found);
@@ -2990,7 +3023,7 @@ export async function replaceTextAt(
   blankShowOp(ops[target.opIndex]);
   holdPlace(ops, target, newLength);
   blankAllNearby(found, targetPayload, newLength);
-  updateHeldPlace(found, newLength);
+  moveRestOfLine(found, newLength);
   dropReplacementText(doc, pageIndex, found);
   // F3: when only the target op was blanked (no shadow duplicates) the byte-splice
   // preserves the rest of the stream verbatim and appends the redraw; if blankAllNearby
@@ -3652,8 +3685,8 @@ function addPageFontResource(doc: PDFDocument, pageIndex: number, fontRef: PDFRe
   if (!resDict) return '';
   const fontDict = ensureResourceSubDict(doc, resDict, 'Font');
   let i = 0;
-  let name = `GSEdit${i}`;
-  while (fontDict.get(PDFName.of(name))) name = `GSEdit${++i}`;
+  let name = `${REDRAW_FONT}${i}`;
+  while (fontDict.get(PDFName.of(name))) name = `${REDRAW_FONT}${++i}`;
   fontDict.set(PDFName.of(name), fontRef);
   return name;
 }

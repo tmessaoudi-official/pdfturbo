@@ -107,6 +107,98 @@ describe('the rest of a line drawn as several shows (trueedit-6)', () => {
     expect(shown[1].x).toBeGreaterThanOrEqual(shown[0].x + shown[0].width - 0.2);
   });
 
+  /** The line as pdf.js draws it, left to right, each piece checked to start where the one before it ends. */
+  const pieces = async (doc: PDFDocument): Promise<string[]> => {
+    const shown = (await shownText(doc)).sort((p, q) => p.x - q.x);
+    for (let i = 1; i < shown.length; i++) {
+      const gap = shown[i].x - (shown[i - 1].x + shown[i - 1].width);
+      expect(gap).toBeGreaterThan(-0.4);
+      expect(gap).toBeLessThan(5); // a trailing space is not in the width
+    }
+    return shown.map(t => t.str.trim());
+  };
+  /** Edit the run of the line that reads `word`, where pdf.js draws it. */
+  const edit = async (doc: PDFDocument, word: string, text: string, style?: typeof REDRAW | null) => {
+    const t = (await shownText(doc)).find(i => i.str.includes(word));
+    if (!t) throw new Error(`no ${word}`);
+    return text === '' ? deleteTextAt(doc, 0, at(t.x, 700)) : replaceTextAt(doc, 0, at(t.x, 700), text, 5, style === null ? undefined : style ?? REDRAW);
+  };
+
+  // The line of the review: words fixed from right to left, each redrawn at a place of its own.
+  it('runs already redrawn move with the line when an earlier one changes length', async () => {
+    const doc = await loadContentPdf(LINE);
+    await edit(doc, 'only', ' alone');
+    await edit(doc, '42', '1234 euros');
+    expect(await pieces(doc)).toEqual(['Total:', '1234 euros', 'alone']);
+    await edit(doc, 'Total', 'Grand total today: ');
+    expect(await pieces(doc)).toEqual(['Grand total today:', '1234 euros', 'alone']);
+    await edit(doc, 'Grand', 'T: ');
+    expect(await pieces(doc)).toEqual(['T:', '1234 euros', 'alone']);
+    await edit(doc, '1234', '9');
+    expect(await pieces(doc)).toEqual(['T:', '9', 'alone']);
+  });
+
+  it('and when the earlier run is edited in place, resized or deleted', async () => {
+    const doc = await loadContentPdf(LINE);
+    await edit(doc, 'only', ' alone');
+    await edit(doc, 'Total', 'The whole total: ', null);
+    expect(pageStream(doc)).toContain('(The whole total: ) Tj');
+    expect(await pieces(doc)).toEqual(['The whole total:', '42 euros', 'alone']);
+    await changeSizeAt(doc, 0, at(72, 700), 16);
+    expect(await pieces(doc)).toEqual(['The whole total:', '42 euros', 'alone']);
+    await edit(doc, 'whole', '');
+    expect(await pieces(doc)).toEqual(['42 euros', 'alone']);
+  });
+
+  it('with nothing but redrawn runs left on the line', async () => {
+    const doc = await loadContentPdf('BT /F1 12 Tf 72 700 Td (Total: ) Tj /F2 12 Tf (42 euros) Tj ET');
+    await edit(doc, '42', '43 euros');
+    await edit(doc, 'Total', 'Grand total: ');
+    await edit(doc, 'Grand', 'Sum: ');
+    expect(await pieces(doc)).toEqual(['Sum:', '43 euros']);
+  });
+
+  it('along the baseline of a turned and scaled line', async () => {
+    const doc = await loadContentPdf('BT /F1 1 Tf 0 12 -12 0 300 100 Tm (Total: ) Tj /F2 1 Tf (42 euros) Tj ET');
+    const find = async (s: string) => (await shownText(doc)).find(t => t.str.includes(s));
+    const second = await find('42');
+    await replaceTextAt(doc, 0, at(300, second?.y ?? 0), '43 euros', 1, REDRAW);
+    await replaceTextAt(doc, 0, at(300, 100), 'Grand total: ', 1, REDRAW);
+    const [first, moved] = [await find('Grand'), await find('43')];
+    expect(moved?.x).toBe(300);
+    expect((moved?.y ?? 0) - (first?.y ?? 0) - (first?.width ?? 0)).toBeLessThan(4);
+    expect((moved?.y ?? 0) - (first?.y ?? 0) - (first?.width ?? 0)).toBeGreaterThan(-0.4);
+  });
+
+  it('control: a redrawn run on another line stays', async () => {
+    const doc = await loadContentPdf('BT /F1 12 Tf 72 700 Td (Total: ) Tj 100 0 Td (far) Tj 0 -20 Td (below) Tj ET');
+    await replaceTextAt(doc, 0, at(172, 700), 'away', 1, REDRAW);
+    await replaceTextAt(doc, 0, at(172, 680), 'under', 1, REDRAW);
+    await replaceTextAt(doc, 0, at(72, 700), 'T: ', 1, REDRAW);
+    expect((await shownText(doc)).map(t => [t.str.trim(), t.x, t.y]).sort()).toEqual([['T:', 72, 700], ['away', 172, 700], ['under', 172, 680]]);
+  });
+
+  it('the line follows a redrawn run resized, and deleted', async () => {
+    const doc = await loadContentPdf(LINE);
+    await edit(doc, 'Total', 'The sum of all: ');
+    expect(await pieces(doc)).toEqual(['The sum of all:', '42 euros', 'only']);
+    await changeSizeAt(doc, 0, at(72, 700), 8);
+    expect(await pieces(doc)).toEqual(['The sum of all:', '42 euros', 'only']);
+    await edit(doc, 'sum', '');
+    expect((await shownText(doc)).find(t => t.str.includes('42'))?.x).toBe(72);
+  });
+
+  it('the rest of a line drawn twice (a shadow) stays in place under both passes', async () => {
+    const pass = (x: number, colour: string) => `BT ${colour} /F1 12 Tf ${x} 700 Td (Total: ) Tj /F2 12 Tf (42 euros) Tj ET`;
+    const doc = await loadContentPdf(`${pass(72.3, '0.7 g')} ${pass(72, '0 g')}`);
+    await replaceTextAt(doc, 0, at(72, 700), 'Grand total: ', 1, REDRAW);
+    const shown = await shownText(doc);
+    const first = shown.find(t => t.str.includes('Grand'));
+    const rest = shown.filter(t => t.str.includes('42'));
+    expect(rest).toHaveLength(2);
+    for (const t of rest) expect(t.x - (first?.x ?? 0) - (first?.width ?? 0)).toBeGreaterThan(-0.4);
+  });
+
   it.each([["'", "'"], ['"', '2 1 (Total: ) "']])('keeps the line advance of a redrawn %s', async (op, show) => {
     const doc = await loadContentPdf(`BT /F1 12 Tf 14 TL 72 714 Td ${show === "'" ? "(Total: ) '" : show} /F2 12 Tf (42) Tj ET`);
     expect((await shownText(doc))[0]).toMatchObject({ x: 72, y: 700 });
