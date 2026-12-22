@@ -19,6 +19,7 @@ three-lens panel on a frozen commit (cap 5 rounds), and the developer's answers 
 - [2026-12-22 00:27] ASSUMED (review): Row privacy-6 fails closed with a message - basis: the safe default; detail when the fix lands. Alternatives: warn and continue.
 - [2026-12-22 00:27] ASSUMED (review): The push hook takes the installed Node 26 when the shell's node is older, or refuses - basis: engines says >=26 and the suite hangs on 22. Alternatives: none that runs the gate.
 - [2026-12-22 02:39] ASSUMED (review): the watermark keeps its two stacking orders (under pictures in the editor, over them in the PDF) — because the editor order was chosen in 2026-06 and no rule or test decides it; advisor() agreed to leave both. Alternatives: draw it over everything in the editor, or under what you add in the export
+- [2026-12-22 02:53] ASSUMED (review): panel round 1 runs on ac69d90 with four opus reviewers (the correctness lens split in two, exports and editing) — because the diff is 8,000 source lines, too much for one reader, and the last Word fixes touch only src/docx and join round 2; source: the project's certification schedule and the reviewer default. Alternatives: one reviewer per lens, or waiting for the Word fixes
 
 ## Formal Plan
 
