@@ -3363,7 +3363,7 @@ export interface GlyphWidths {
  * (e.g. base-14 fonts with no /Widths → the proxy IS exact there) or for a non-Identity
  * CID encoding (where the show code is not the CID our /W table is keyed by).
  *   • Type0/CID: DescendantFonts[0] /W (+ /DW default 1000), Identity-H/V only.
- *   • Simple font: /Widths indexed by (code − /FirstChar).
+ *   • Simple font: /Widths indexed by (code − /FirstChar); outside it the descriptor's /MissingWidth, 0 without one.
  */
 export function getPageFontGlyphWidths(doc: PDFDocument, pageIndex: number, fontKey: string, xObjectName?: string): GlyphWidths | null {
   const entry = getPageFontEntry(doc, pageIndex, fontKey, xObjectName);
@@ -3398,7 +3398,10 @@ export function getPageFontGlyphWidths(doc: PDFDocument, pageIndex: number, font
       const w = ctx.lookup(arr[i]);
       if (w instanceof PDFNumber) map.set(first + i, w.asNumber());
     }
-    return map.size > 0 ? { get: code => map.get(code) ?? 0 } : null;
+    const desc = ctx.lookup(entry.get(PDFName.of('FontDescriptor')));
+    const missing = desc instanceof PDFDict ? ctx.lookup(desc.get(PDFName.of('MissingWidth'))) : undefined;
+    const outside = missing instanceof PDFNumber ? missing.asNumber() : 0;
+    return map.size > 0 ? { get: code => map.get(code) ?? outside } : null;
   } catch {
     return null;
   }

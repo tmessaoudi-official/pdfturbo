@@ -66,6 +66,41 @@ describe('the text a click opens (trueedit-4, trueedit-5)', () => {
   });
 });
 
+describe('a font whose /Widths leave codes out (trueedit-5, trueedit-6)', () => {
+  // The space is outside /Widths: the 600 of /MissingWidth is its width, and the run after it starts 30 pt later for it.
+  const fonts = { F3: {
+    Type: 'Font', Subtype: 'TrueType', BaseFont: 'Arial', Encoding: 'WinAnsiEncoding', FirstChar: 33, LastChar: 122, Widths: Array(90).fill(500),
+    FontDescriptor: { Type: 'FontDescriptor', FontName: 'Arial', Flags: 32, MissingWidth: 600 },
+  } };
+  const LINE = 'BT /F3 12 Tf 72 700 Td (a b c d e f) Tj /F1 12 Tf (next) Tj /F2 12 Tf (third one) Tj ET';
+
+  it.each([2, 11, 20])('a click %i pt into a run after it opens that run', async (into) => {
+    const next = (await shownText(await makeContentPdf(LINE, { fonts }))).find(t => t.str === 'next');
+    const p = await open(LINE, { fonts });
+    expect((await p.click((next?.x ?? 0) + into, 792 - 703))?.value).toBe('next');
+  });
+});
+
+describe('text no reader can name (trueedit-5)', () => {
+  // A subset font without a ToUnicode or an /Encoding, one show that pdf.js reads as two words.
+  const fonts = { F3: {
+    Type: 'Font', Subtype: 'TrueType', BaseFont: 'ABCDEF+Mystery', FirstChar: 97, LastChar: 122, Widths: Array(26).fill(500),
+    FontDescriptor: { Type: 'FontDescriptor', FontName: 'ABCDEF+Mystery', Flags: 4 },
+  } };
+
+  it.each([[80, 'the first'], [140, 'the second']])('a click at %i, on %s word of a show that holds more, gets the overlay', async (x) => {
+    const p = await open('BT /F3 12 Tf 72 700 Td [(abc)-4000(def)] TJ ET', { fonts });
+    expect(await p.click(x, 792 - 703)).toBeNull();
+    expect(await p.overlay()).toHaveLength(2);
+    expect(p.unchanged()).toBe(true);
+  });
+
+  it('control: a show that is that word alone opens with it', async () => {
+    const p = await open('BT /F3 12 Tf 72 700 Td (abc) Tj ET', { fonts });
+    expect((await p.click(80, 792 - 703))?.value).toBe('abc');
+  });
+});
+
 describe('where the fallback box and the inline editor land (trueedit-7)', () => {
   // The text runs from (150, 700), 12 pt high; `Heading` is about 45 pt long.
   const TEXT = 'BT /F1 12 Tf 150 700 Td (Heading) Tj ET';

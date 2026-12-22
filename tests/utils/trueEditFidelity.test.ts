@@ -135,6 +135,30 @@ describe('the rest of a line drawn as several shows (trueedit-6)', () => {
     expect(findTextOpAt(doc, 0, at(next.x, 700), 0.2)?.fontKey).toBe('/F2');
   });
 
+  it('gives a code outside /Widths the /MissingWidth, as pdf.js does', async () => {
+    const fonts = (MissingWidth?: number) => ({ F3: {
+      Type: 'Font', Subtype: 'TrueType', BaseFont: 'Arial', Encoding: 'WinAnsiEncoding', FirstChar: 33, LastChar: 122, Widths: Array(90).fill(500),
+      FontDescriptor: { Type: 'FontDescriptor', FontName: 'Arial', Flags: 32, ...(MissingWidth ? { MissingWidth } : {}) },
+    } });
+    for (const missing of [600, undefined]) {
+      const doc = await loadContentPdf('BT /F3 10 Tf 72 700 Td (a b c d e f) Tj /F1 10 Tf (next) Tj /F2 10 Tf (third one) Tj ET', { fonts: fonts(missing) });
+      const next = (await shownText(doc)).find(t => t.str === 'next');
+      expect(next?.x).toBe(missing ? 132 : 102);
+      expect(findTextOpAt(doc, 0, at(next?.x ?? 0, 700), 0.2)?.fontKey).toBe('/F1');
+    }
+  });
+
+  it.each([
+    ['the /DW of a CID font without /W', '<00410042>', { Type: 'Font', Subtype: 'Type0', BaseFont: 'Arial', Encoding: 'Identity-H',
+      DescendantFonts: [{ Type: 'Font', Subtype: 'CIDFontType2', BaseFont: 'Arial', DW: 700, CIDSystemInfo: { Registry: PDFString.of('Adobe'), Ordering: PDFString.of('Identity'), Supplement: 0 } }] }, 14],
+    ['the /FontMatrix of a Type3 font', '(aa)', { Type: 'Font', Subtype: 'Type3', FontBBox: [0, 0, 10, 10], FontMatrix: [0.1, 0, 0, 0.1, 0, 0], CharProcs: {},
+      Encoding: { Type: 'Encoding', Differences: [97, 'a'] }, FirstChar: 97, LastChar: 97, Widths: [6] }, 12],
+  ])('measures a run by %s', async (_n, show, font, length) => {
+    const doc = await loadContentPdf(`BT /F3 10 Tf 72 700 Td ${show} Tj /F1 10 Tf (next) Tj ET`, { fonts: { F3: font } });
+    expect((await shownText(doc)).find(t => t.str === 'next')?.x).toBe(72 + length);
+    expect(findTextOpAt(doc, 0, at(72 + length, 700), 0.2)?.fontKey).toBe('/F1');
+  });
+
   // The widths of an embedded font without /Widths are unknown, so what follows it has no known place.
   it('a run whose place is unknown is not a target, instead of answering at the previous origin', async () => {
     const fonts = { F3: { Type: 'Font', Subtype: 'Type0', BaseFont: 'Mystery', Encoding: 'UniJIS-UTF16-H' } };
