@@ -4,10 +4,12 @@
  * focus moves as it does for a user (a synthetic click moves none).
  */
 import { describe, it, expect, afterEach } from 'vitest';
+import { userEvent } from 'vitest/browser';
+import { PDFDict, PDFName } from '@cantoo/pdf-lib';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import pdfjsWorkerShimUrl from '../../src/utils/pdf-worker-shim?worker&url';
 import { openTextEdit } from '../handlers/_textEditHarness';
-import { makeContentPdf, type ContentPdfOptions } from '../utils/_contentPdfFixture';
+import { makeContentPdf, shownText, pageStream, type ContentPdfOptions } from '../utils/_contentPdfFixture';
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfjsWorkerShimUrl as string;
 
@@ -86,5 +88,105 @@ describe('the fallback box covers the ink it replaces (trueedit-7)', () => {
       expect(box.bottom).toBeGreaterThanOrEqual(ink.bottom - 5);
       expect((box.right - box.left) * (box.bottom - box.top)).toBeLessThan(2 * (ink.right - ink.left) * (ink.bottom - ink.top));
     }
+  });
+});
+
+describe('the toolbar works while text is being edited (trueedit-8)', () => {
+  const TEXT = 'BT /F1 24 Tf 72 700 Td (Hello) Tj ET';
+  const edit = async (content = TEXT) => {
+    const p = await open(content);
+    // Out of the way: the page picture would lie over the controls.
+    p.ui.canvas.style.display = 'none';
+    const input = await p.click(90, 792 - 706);
+    if (!input) throw new Error('no editor');
+    input.style.position = 'static';
+    return { p, input };
+  };
+
+  it('Bold, then Enter, redraws the word in bold', async () => {
+    const { p, input } = await edit();
+    await userEvent.click(p.ui.boldBtn);
+    expect(p.editor()).toBe(input);
+    expect(p.ui.boldBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(document.activeElement).toBe(input);
+    await userEvent.keyboard('{Enter}');
+    const fonts = (await p.edited()).getPage(0).node.Resources()?.lookup(PDFName.of('Font'), PDFDict);
+    expect(fonts?.keys().map(k => fonts.lookup(k, PDFDict).get(PDFName.of('BaseFont'))?.toString())).toContain('/Helvetica-Bold');
+    expect(p.toasts).toEqual(['toast.trueTextEdited']);
+  });
+
+  it('a size typed in the size field and Enter changes the size', async () => {
+    const { p, input } = await edit();
+    await userEvent.fill(p.ui.fontSizeInput, '36');
+    expect(p.editor()).toBe(input);
+    await userEvent.keyboard('{Enter}');
+    expect((await shownText(await p.edited())).map(t => [t.str, t.size])).toEqual([['Hello', 36]]);
+  });
+
+  it('leaving the size field for the page commits it', async () => {
+    const { p } = await edit();
+    await userEvent.click(p.ui.fontSizeInput);
+    await userEvent.fill(p.ui.fontSizeInput, '36');
+    await userEvent.click(p.outside);
+    expect((await shownText(await p.edited())).map(t => [t.str, t.size])).toEqual([['Hello', 36]]);
+    expect(p.editor()).toBeNull();
+  });
+
+  it('a typed word and a new size are applied together', async () => {
+    const { p, input } = await edit();
+    await userEvent.fill(input, 'Howdy');
+    await userEvent.fill(p.ui.fontSizeInput, '36');
+    await userEvent.keyboard('{Enter}');
+    expect((await shownText(await p.edited())).map(t => [t.str, t.size])).toEqual([['Howdy', 36]]);
+  });
+
+  it('a colour swatch recolours black text that sets no colour', async () => {
+    const { p, input } = await edit();
+    expect(p.ui.colorInput.value).toBe('#000000');
+    await userEvent.click(p.swatch);
+    expect(p.editor()).toBe(input);
+    await userEvent.keyboard('{Enter}');
+    expect(pageStream(await p.edited())).toMatch(/\b1 0 0 rg\b/);
+  });
+
+  it('Underline is a click away', async () => {
+    const { p } = await edit();
+    await userEvent.click(p.ui.underlineBtn);
+    await userEvent.keyboard('{Enter}');
+    await p.edited();
+    expect(p.toasts).toEqual(['toast.trueTextEdited']);
+  });
+
+  it('a font picked from the list goes back to the text, and Enter applies it', async () => {
+    const { p, input } = await edit();
+    p.ui.fontFamily.focus();
+    await userEvent.selectOptions(p.ui.fontFamily, 'Courier New');
+    expect(p.editor()).toBe(input);
+    expect(document.activeElement).toBe(input);
+    await userEvent.keyboard('{Enter}');
+    const fonts = (await p.edited()).getPage(0).node.Resources()?.lookup(PDFName.of('Font'), PDFDict);
+    expect(fonts?.keys().map(k => fonts.lookup(k, PDFDict).get(PDFName.of('BaseFont'))?.toString())).toContain('/Courier');
+  });
+
+  it('Escape in the size field leaves the text alone', async () => {
+    const { p } = await edit();
+    await userEvent.fill(p.ui.fontSizeInput, '36');
+    await userEvent.keyboard('{Escape}');
+    expect(p.editor()).toBeNull();
+    expect(p.unchanged()).toBe(true);
+  });
+
+  it('control: a click elsewhere commits the typed text', async () => {
+    const { p, input } = await edit();
+    await userEvent.fill(input, 'Howdy');
+    await userEvent.click(p.outside);
+    expect((await shownText(await p.edited())).map(t => t.str)).toEqual(['Howdy']);
+  });
+
+  it('control: opening and leaving without a change writes nothing', async () => {
+    const { p } = await edit();
+    await userEvent.click(p.outside);
+    expect(p.editor()).toBeNull();
+    expect(p.unchanged()).toBe(true);
   });
 });

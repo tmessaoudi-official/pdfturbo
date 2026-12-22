@@ -632,8 +632,9 @@ export class TextEditHandler {
     const originalFontFamily = familyToSelect[fontFamily] ?? 'Arial';
     const originalFontSize   = Math.round(opts.fontSize);
     const detectedColorHex   = opts.target.fillColor ? (fillColorToHex(opts.target.fillColor) ?? '') : '';
-    const originalColorHex   = detectedColorHex ? `#${detectedColorHex.toLowerCase()}` : '';
-    if (originalColorHex) ui.colorInput.value = originalColorHex;
+    // Text that sets no plain colour (black by default, a spot colour) starts from the colour it shows.
+    const originalColorHex   = detectedColorHex ? `#${detectedColorHex.toLowerCase()}` : overlayContext.textColor;
+    ui.colorInput.value = originalColorHex;
 
     const rect = app.ui.canvas.getBoundingClientRect();
     if (opts.box.rotation === 0) {
@@ -663,7 +664,36 @@ export class TextEditHandler {
     ui.underlineBtn.addEventListener('click', onUnderlineClick);
     ui.strikeBtn.addEventListener('click', onStrikeClick);
 
+    // The toolbar belongs to the edit while it is open, so going to one of these controls does not leave the editor.
+    // A button leaves the focus in the text. A field or a picker takes it, and leaving THAT for anything else commits.
+    const session = new AbortController();
+    const { signal } = session;
+    const buttons = [ui.boldBtn, ui.italicBtn, ui.underlineBtn, ui.strikeBtn, ui.colorEyedropperBtn, ui.colorSwatchRow];
+    const fields = [ui.fontSizeInput, ui.fontFamily, ui.colorInput];
+    // Some browsers give a pressed list or picker no focus, and then name no related target either.
+    let pressingField = false;
+    const onLeave = (ev: FocusEvent): void => {
+      const to = ev.relatedTarget as Node | null;
+      const stays = pressingField ||
+        document.activeElement === ev.target || // the window lost the focus (a picker of the system), not the control
+        to === input || [...buttons, ...fields].some(c => c.contains(to));
+      if (!stays) void commit();
+    };
+    const onKey = (ev: KeyboardEvent): void => {
+      if (ev.key !== 'Enter' && ev.key !== 'Escape') return;
+      ev.stopPropagation();
+      ev.preventDefault();
+      if (ev.key === 'Enter') void commit(); else close();
+    };
+    for (const b of buttons) b.addEventListener('mousedown', ev => { ev.preventDefault(); }, { signal });
+    for (const f of fields) f.addEventListener('pointerdown', () => { pressingField = true; }, { signal });
+    for (const c of [...buttons, ...fields]) c.addEventListener('focusout', onLeave, { signal });
+    for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => { pressingField = false; }, { signal });
+    for (const f of [ui.fontFamily, ui.colorInput]) f.addEventListener('change', () => { input.focus(); }, { signal });
+    ui.fontSizeInput.addEventListener('keydown', onKey, { signal });
+
     const resetToolbar = () => {
+      session.abort();
       ui.boldBtn.removeEventListener('click', onBoldClick);
       ui.italicBtn.removeEventListener('click', onItalicClick);
       ui.underlineBtn.removeEventListener('click', onUnderlineClick);
@@ -700,7 +730,8 @@ export class TextEditHandler {
       const newItalic     = ui.italicBtn.classList.contains('btn-active-fmt');
       const newUnderline  = ui.underlineBtn.classList.contains('btn-active-fmt');
       const newStrike     = ui.strikeBtn.classList.contains('btn-active-fmt');
-      const newFontSize   = Math.round(parseFloat(ui.fontSizeInput.value) || opts.fontSize);
+      const typedSize     = Math.round(parseFloat(ui.fontSizeInput.value));
+      const newFontSize   = typedSize >= 1 ? typedSize : originalFontSize;
       const newFontFamily = ui.fontFamily.value || originalFontFamily;
       const newColorHex   = ui.colorInput.value;
 
@@ -711,7 +742,7 @@ export class TextEditHandler {
       const boldChanged    = newBold !== originalBold;
       const italicChanged  = newItalic !== originalItalic;
       const familyChanged  = newFontFamily !== originalFontFamily;
-      const colorChanged   = originalColorHex !== '' && newColorHex !== originalColorHex;
+      const colorChanged   = newColorHex !== originalColorHex;
       const styleChanged   = sizeChanged || boldChanged || italicChanged || familyChanged || colorChanged;
       // B2: underline/strike are ADD-only (start OFF) → toggled-on == decoration to add.
       const decoAdded      = (newUnderline || newStrike) && isEnabled('textDecor');
@@ -829,14 +860,9 @@ export class TextEditHandler {
 
     input.addEventListener('keydown', ev => {
       ev.stopPropagation();
-      if (ev.key === 'Enter') {
-        ev.preventDefault();
-        void commit();
-      } else if (ev.key === 'Escape') {
-        close();
-      }
+      onKey(ev);
     });
-    input.addEventListener('blur', () => void commit());
+    input.addEventListener('blur', onLeave);
 
     document.body.appendChild(input);
     this._leaveEditor = () => void commit();
