@@ -774,6 +774,7 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
       const mode: OcrOutputMode = (sel === 'visible' || !isEnabled('searchableOcr')) ? 'visible' : 'searchable';
       const n = await this._ocrHandler.run(lang, mode, progressCb);
       this.closeOcrModal();
+      if (n === null) return; // the handler said why
       if (n > 0) {
         this.reportError.info(mode === 'searchable' ? 'toast.ocrSearchableDone' : 'toast.ocrDone', { count: n });
       } else {

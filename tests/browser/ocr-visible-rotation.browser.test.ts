@@ -126,10 +126,12 @@ async function exportAndRender(bytes: Uint8Array, userRot: number, el: TextEleme
 async function ocrOnce(bytes: Uint8Array, userRot: number): Promise<TextElement> {
   const doc = await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise;
   const elements: PDFElement[] = [];
+  const page = { id: 'p1', sourcePdfId: 's1', sourcePageNum: 1, rotation: userRot };
   const app = {
     elements, historyManager: new HistoryManager(50, () => {}), reportError: rep,
     documentModel: {
-      currentPage: { id: 'p1', sourcePdfId: 's1', sourcePageNum: 1, rotation: userRot },
+      currentPage: page,
+      pages: [page],
       sourcePdfs: new Map([['s1', { doc, bytes }]]),
     },
     rebuildElementLayer() {}, autosave() {},

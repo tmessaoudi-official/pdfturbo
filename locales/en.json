@@ -533,6 +533,7 @@
     "ocrSearchableDone": "Searchable layer added — {{count}} words now selectable (Ctrl+Z to undo)",
     "ocrRotatedUnsupported": "Searchable layer isn't supported on this page — its rotation is not a multiple of 90°. Try \"Editable text boxes\"",
     "ocrNoText": "No text found on this page",
+    "ocrPageChanged": "The page changed during text recognition — nothing was added. Run it again.",
     "ocrFailed": "OCR failed — please try again",
     "ocrTextCopied": "Recognized text copied to clipboard and downloaded (.txt)",
     "ocrTextExported": "Recognized text downloaded (.txt)",

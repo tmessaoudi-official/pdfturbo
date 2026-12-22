@@ -533,6 +533,7 @@
     "ocrSearchableDone": "Couche interrogeable ajoutée — {{count}} mots désormais sélectionnables (Ctrl+Z pour annuler)",
     "ocrRotatedUnsupported": "La couche interrogeable n'est pas prise en charge sur cette page — sa rotation n'est pas un multiple de 90°. Essayez « Zones de texte modifiables »",
     "ocrNoText": "Aucun texte trouvé sur cette page",
+    "ocrPageChanged": "La page a changé pendant la reconnaissance du texte — rien n'a été ajouté. Relancez-la.",
     "ocrFailed": "Échec de l'OCR — veuillez réessayer",
     "ocrTextCopied": "Texte reconnu copié dans le presse-papiers et téléchargé (.txt)",
     "ocrTextExported": "Texte reconnu téléchargé (.txt)",

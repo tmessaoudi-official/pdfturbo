@@ -60,11 +60,13 @@ async function makeOnePagePdf(): Promise<pdfjsLib.PDFDocumentProxy> {
 }
 
 function makeFakeApp(doc: pdfjsLib.PDFDocumentProxy, elements: PDFElement[], history: HistoryManager) {
+  const page = { id: 'p1', sourcePdfId: 's1', sourcePageNum: 1 };
   return {
     elements,
     historyManager: history,
     documentModel: {
-      currentPage: { id: 'p1', sourcePdfId: 's1', sourcePageNum: 1 },
+      currentPage: page,
+      pages: [page],
       sourcePdfs: new Map([['s1', { doc, bytes: new Uint8Array() }]]),
     },
     rebuildElementLayer() { /* noop in test */ },

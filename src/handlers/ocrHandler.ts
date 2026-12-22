@@ -151,7 +151,8 @@ export class OcrHandler {
   /**
    * Recognize text on the current page and emit it in the requested {@link OcrOutputMode}.
    * @returns the number of words placed (0 when the page is blank/has no source,
-   *          or no usable text was found).
+   *          or no usable text was found), or null when `'visible'` mode dropped the words because the page
+   *          they were read from is no longer the one on hand — the user has then been told.
    * @throws SearchableLayerError('ROTATED_PAGE') in `'searchable'` mode only on a
    *   NON-cardinal rotation (a `/Rotate` that is not a multiple of 90). Cardinal
    *   rotations (90/180/270) are remapped to unrotated PDF coords and supported.
@@ -160,7 +161,7 @@ export class OcrHandler {
     language: string,
     mode: OcrOutputMode = 'visible',
     onProgress?: (p: OcrRunProgress) => void,
-  ): Promise<number> {
+  ): Promise<number | null> {
     const app = this.app;
     if (this._running) {
       // A recognition is already in flight — ignore the re-entry (no 2nd WASM worker,
@@ -189,7 +190,9 @@ export class OcrHandler {
     language: string,
     mode: OcrOutputMode,
     onProgress?: (p: OcrRunProgress) => void,
-  ): Promise<number> {
+  ): Promise<number | null> {
+    const model = app.documentModel;
+    const rotation = page.rotation ?? 0;
     const recd = await this._recognize(page, src, language, onProgress);
     if (!recd) return 0;
     const { result, scale, userRot, toDisplay } = recd;
@@ -213,6 +216,14 @@ export class OcrHandler {
       // so the caller doesn't falsely claim a searchable layer was added.
       const committed = await app._applySourcePdfEdit(src, newBytes, page.id, base);
       return committed ? placed : 0;
+    }
+
+    // Recognition takes seconds and its dialog can be closed meanwhile. Another document opened since shares this element
+    // list, and words placed for the old turn of the page land off the text they came from. (The branch above has its own
+    // check: the commit refuses a source that moved on.)
+    if (app.documentModel !== model || !model.pages.includes(page) || (page.rotation ?? 0) !== rotation) {
+      app.reportError.warn('toast.ocrPageChanged');
+      return null;
     }
 
     const cmds = result.words
