@@ -113,9 +113,11 @@ async function arabicPen(doc: PDFDocument, page: PDFPage): Promise<(LinePen & { 
     },
     measure: (text) => arabic.measureArabicLine(doc, { text, size: 1 }),
     // `right: x` leaves no room to right-align in, so the line starts at x like the others.
-    draw: (text, x, y, size, angle) => arabic.drawArabicLine(doc, page, {
-      text, x, y, right: x, size, color: { r: INK, g: INK, b: INK }, ...(angle ? { rotate: angle } : {}),
-    }),
+    draw: async (text, x, y, size, angle) => {
+      await arabic.drawArabicLine(doc, page, {
+        text, x, y, right: x, size, color: { r: INK, g: INK, b: INK }, ...(angle ? { rotate: angle } : {}),
+      });
+    },
   };
 }
 
