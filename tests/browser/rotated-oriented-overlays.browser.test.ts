@@ -192,8 +192,9 @@ function textElements(deg: number): PDFElement[] {
   return [
     text(LATIN, 'HELLO'),
     text(ADV, 'SPACED', { charSpacing: 2 }),
-    text(AR, 'مرحبا بكم'),
-    text(MIX, 'مرحبا PDF'),
+    // Right-aligned: AR and MIX overlap by 5pt, and an item is matched to its box by where it starts.
+    text(AR, 'مرحبا بكم', { align: 'right' }),
+    text(MIX, 'مرحبا PDF', { align: 'right' }),
     withRotation(new CommentElement(NOTE.x, NOTE.y, 'p1', { width: NOTE.w, height: NOTE.h, text: NOTE_TEXT }) as unknown as PDFElement, deg),
     withRotation(new SignatureElement(CAP.x, CAP.y, 'p1', quadrantPng(10, 5), { width: CAP.w, height: CAP.h, signer: 'Ann' }) as unknown as PDFElement, deg),
   ];
