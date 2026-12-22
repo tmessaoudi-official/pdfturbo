@@ -119,6 +119,8 @@ export class DocumentModel {
     const idx = this.pages.findIndex(p => p.id === pageId);
     if (idx === -1) return null;
     const [removed] = this.pages.splice(idx, 1);
+    // The page in view keeps being in view: it moved one place when an earlier one went
+    if (idx < this.currentPageIndex) this.currentPageIndex--;
     // Clamp currentPageIndex
     if (this.currentPageIndex >= this.pages.length) {
       this.currentPageIndex = Math.max(0, this.pages.length - 1);
@@ -129,6 +131,8 @@ export class DocumentModel {
   }
 
   restorePage(page: DocumentPage, atIndex: number): void {
+    // As in deletePage: the page in view stays in view (there is none in an empty document)
+    if (this.pages.length && atIndex <= this.currentPageIndex) this.currentPageIndex++;
     // Ensure source is still present (caller must restore it if needed)
     this.pages.splice(atIndex, 0, page);
   }

@@ -1,5 +1,7 @@
 import type { PDFElement } from '../../elements/annotationElement';
+import { contentRectToDisplay } from '../../utils/geometry';
 import type { DocumentModel, DocumentPage, SourcePdf, PageCrop } from '../documentModel';
+import { BulkDeleteCmd } from './elementCmds';
 import type { Command } from './command';
 
 // Snapshot before/after page order for reorder undo
@@ -18,7 +20,8 @@ export class ReorderPagesCmd implements Command {
 export class DeletePageCmd implements Command {
   private removedPage: DocumentPage | null = null;
   private removedPageIndex = 0;
-  private removedElements: PDFElement[] = [];
+  private wasInView = false;
+  private removeElements: BulkDeleteCmd | null = null;
 
   constructor(
     private model: DocumentModel,
@@ -31,11 +34,11 @@ export class DeletePageCmd implements Command {
 
   execute() {
     this.removedPageIndex = this.model.pages.findIndex(p => p.id === this.pageId);
-    this.removedElements = this.elements.filter(e => e.pageId === this.pageId);
-    this.removedElements.forEach(e => {
-      const i = this.elements.indexOf(e);
-      if (i !== -1) this.elements.splice(i, 1);
-    });
+    this.wasInView = this.removedPageIndex === this.model.currentPageIndex;
+    // Back at their own places on undo, not at the end: the list order is the paint order, and the index an earlier
+    // RemoveElementCmd stored is only right in the list as it was.
+    this.removeElements = new BulkDeleteCmd(this.elements, this.elements.filter(e => e.pageId === this.pageId));
+    this.removeElements.execute();
     this.removedPage = this.model.deletePage(this.pageId);
     this.onUpdate();
   }
@@ -47,7 +50,8 @@ export class DeletePageCmd implements Command {
       this.model.sourcePdfs.set(this.sourcePdfSnapshot.id, this.sourcePdfSnapshot);
     }
     this.model.restorePage(this.removedPage, this.removedPageIndex);
-    this.elements.push(...this.removedElements);
+    if (this.wasInView) this.model.currentPageIndex = this.removedPageIndex;
+    this.removeElements?.undo();
     this.onUpdate();
   }
 }
@@ -109,6 +113,46 @@ export class RotatePageCmd implements Command {
     const page = this.model.pages.find(p => p.id === this.pageId);
     if (!page) return;
     page.rotation = this.prevRotation;
+    this.onUpdate();
+  }
+}
+
+// Turn a blank page by swapping its sides. It has no source content to turn, and the editor, the thumbnails and every
+// export read its size alone, so a `rotation` on it would be drawn by none of them. Its crop is stored in the page's
+// own (here: the turned) space, so it turns with it.
+export class RotateBlankPageCmd implements Command {
+  private prev: Pick<DocumentPage, 'blankWidth' | 'blankHeight' | 'crop'> | null = null;
+
+  constructor(
+    private model: DocumentModel,
+    private pageId: string,
+    private W: number,
+    private H: number,
+    private delta: number,
+    private onUpdate: () => void,
+  ) {}
+
+  execute() {
+    const page = this.model.pages.find(p => p.id === this.pageId);
+    if (!page) return;
+    this.prev = { blankWidth: page.blankWidth, blankHeight: page.blankHeight, crop: page.crop };
+    const turn = (this.delta % 360 + 360) % 360;
+    const swap = turn % 180 === 90;
+    page.blankWidth = swap ? this.H : this.W;
+    page.blankHeight = swap ? this.W : this.H;
+    if (page.crop) {
+      const { x, y, width, height } = contentRectToDisplay(page.crop, this.W, this.H, turn);
+      page.crop = { x, y, width, height };
+    }
+    this.onUpdate();
+  }
+
+  undo() {
+    const page = this.model.pages.find(p => p.id === this.pageId);
+    if (!page || !this.prev) return;
+    page.blankWidth = this.prev.blankWidth;
+    page.blankHeight = this.prev.blankHeight;
+    if (this.prev.crop) page.crop = this.prev.crop;
     this.onUpdate();
   }
 }

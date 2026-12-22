@@ -3,7 +3,7 @@ import type { PDFRenderer } from '../infra/pdfRenderer';
 import type { PDFElement } from '../elements/annotationElement';
 import type { ShapeElement } from '../elements/shapeElement';
 import {
-  HistoryManager, AddPagesCmd, DeletePageCmd, ReorderPagesCmd, RotatePageCmd,
+  HistoryManager, AddPagesCmd, DeletePageCmd, ReorderPagesCmd, RotatePageCmd, RotateBlankPageCmd,
   SetPageCropCmd, InsertBlankPageCmd, MacroCmd, TransformAnnotationsCmd,
   type Command, type ElementTransformSnapshot,
 } from './historyManager';
@@ -86,32 +86,29 @@ export class PageService {
     const ctx = this._ctx;
     const docPage = ctx.documentModel.pages.find(p => p.id === pageId);
     if (!docPage) return;
-    const src = ctx.documentModel.sourcePdfs.get(docPage.sourcePdfId);
-    if (!src) return;
-
     const pageElements = ctx.elements.filter(e => e.pageId === pageId);
 
-    const pdfPage = await src.doc.getPage(docPage.sourcePageNum);
-    const srcRot = (pdfPage.rotate as number) ?? 0;
-    const vp0 = pointViewport(pdfPage, { scale: 1, rotation: 0 });
-    const W = vp0.width, H = vp0.height;
+    const geom = await this._pageGeom(docPage);
+    if (!geom) return;
+    const { W, H, srcRot } = geom;
 
-    const oldUserRot = docPage.rotation ?? 0;
+    const blank = docPage.sourcePdfId === 'blank';
+    const oldUserRot = blank ? 0 : docPage.rotation ?? 0;
     const newUserRot = ((oldUserRot + delta) % 360 + 360) % 360;
     const fromRot = ((srcRot + oldUserRot) % 360 + 360) % 360;
     const toRot   = ((srcRot + newUserRot) % 360 + 360) % 360;
 
-    const rotateCmd = new RotatePageCmd(ctx.documentModel, pageId, delta, () => {
+    const onUpdate = () => {
       ctx.invalidateThumbnail(pageId);
       void ctx.onPageStructureChange();
-    });
+    };
+    const rotateCmd = blank
+      ? new RotateBlankPageCmd(ctx.documentModel, pageId, W, H, delta, onUpdate)
+      : new RotatePageCmd(ctx.documentModel, pageId, delta, onUpdate);
 
-    const inkStrokes = ctx.inkLayer.getStrokes(pageId);
-    const inkBefore  = inkStrokes.map(s => s.points.map(p => ({ ...p })));
-    const inkAfter   = inkStrokes.map(s =>
-      s.points.map(p => transformCanvasPoint(p.x, p.y, W, H, fromRot, toRot))
-    );
-    const hasInk = inkStrokes.length > 0;
+    const inkBefore = ctx.inkLayer.getStrokes(pageId).map(s => s.points.map(p => ({ ...p })));
+    const inkAfter  = inkBefore.map(pts => pts.map(p => transformCanvasPoint(p.x, p.y, W, H, fromRot, toRot)));
+    const hasInk = inkBefore.length > 0;
 
     if (!pageElements.length && !hasInk) {
       ctx.historyManager.execute(rotateCmd);
@@ -140,9 +137,14 @@ export class PageService {
       cmds.push(new TransformAnnotationsCmd(ctx.elements, before, after));
     }
     if (hasInk) {
+      // The strokes are read from the layer each time: undoing and redoing an earlier ink step (a clear) replaces the
+      // page's stroke array, and one captured here would then be turned while the page drew another.
+      const setPoints = (points: { x: number; y: number }[][]) => {
+        ctx.inkLayer.getStrokes(pageId).forEach((s, i) => { s.points = points[i].map(p => ({ ...p })); });
+      };
       cmds.push({
-        execute: () => { inkStrokes.forEach((s, i) => { s.points = inkAfter[i].map(p => ({ ...p })); }); },
-        undo:    () => { inkStrokes.forEach((s, i) => { s.points = inkBefore[i].map(p => ({ ...p })); }); ctx.renderInkLayer(); },
+        execute: () => { setPoints(inkAfter); },
+        undo:    () => { setPoints(inkBefore); ctx.renderInkLayer(); },
       });
     }
     cmds.push(rotateCmd);
@@ -360,20 +362,36 @@ export class PageService {
     const sizeKey = (document.getElementById('blankPageSize') as HTMLSelectElement)?.value ?? 'a4';
     const position = (document.getElementById('blankPagePosition') as HTMLSelectElement)?.value ?? 'end';
 
+    const cur = ctx.documentModel.currentPage;
+    if (sizeKey === 'match' && cur) {
+      // The size as SHOWN: a PDF page's own size has to be read from its document, and a page turned a quarter is as
+      // wide as its content is high.
+      const model = ctx.documentModel;
+      void this._pageGeom(cur).then(g => {
+        if (!g) throw new Error('current page has no source');
+        if (ctx.documentModel !== model) return; // the document was closed meanwhile
+        const turn = cur.sourcePdfId === 'blank' ? 0 : g.srcRot + (cur.rotation ?? 0);
+        if (turn % 180 === 0) this._insertBlank(g.W, g.H, position);
+        else this._insertBlank(g.H, g.W, position);
+      }).catch((err: unknown) => ctx.reportError.error('toast.blankPageInsertFailed', err));
+      return;
+    }
+
     let w = 595, h = 842;
     if (sizeKey === 'custom') {
       const mmW = clampPageMm((document.getElementById('blankPageW') as HTMLInputElement)?.value, 210);
       const mmH = clampPageMm((document.getElementById('blankPageH') as HTMLInputElement)?.value, 297);
       w = Math.round(mmW * 2.8346);
       h = Math.round(mmH * 2.8346);
-    } else if (sizeKey === 'match') {
-      const cur = ctx.documentModel.currentPage;
-      if (cur?.blankWidth) { w = cur.blankWidth; h = cur.blankHeight ?? 842; }
     } else {
       const s = PAGE_SIZES[sizeKey];
       if (s) { w = s.width; h = s.height; }
     }
+    this._insertBlank(w, h, position);
+  }
 
+  private _insertBlank(w: number, h: number, position: string): void {
+    const ctx = this._ctx;
     const wasEmpty = ctx.documentModel.pageCount === 0;
 
     let atIndex: number;
