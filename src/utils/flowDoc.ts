@@ -1172,8 +1172,94 @@ function uniformLineGaps(lines: Line[], typical: Map<number, number>): Map<numbe
   return out;
 }
 
+/** The list marker a line opens with, and where it sits: `start` is the line's reading-start edge, `end` where the marker stops. */
+interface LineMarker {
+  /** What two markers of one list share: the bullet glyph, or the marker's shape and letter case ('(a)', '1.'). */
+  kind: string;
+  /** Every value the marker can print: '(v)' is the letter 22 and the roman 5. Empty on a bullet. */
+  values: { roman: boolean; value: number }[];
+  start: number;
+  end: number;
+  size: number;
+}
+
+function lineMarker(line: Line): LineMarker | null {
+  if (!line.words.length) return null;
+  // The text as the paragraph will print it, not the items joined with spaces: '1' and '.' drawn apart are one marker (Chrome
+  // on an Arabic page), and '-' touching '5' is a minus sign, no marker.
+  const text = buildRunsFromLines([line], {}).map(r => r.text).join('').trimStart();
+  const match = detectListPrefix(text);
+  if (!match) return null;
+  const marker = text.slice(0, text.length - match.stripped.length).trimEnd();
+  const body = marker.replace(/[().]/g, '');
+  const values: LineMarker['values'] = [];
+  if (match.type === 'ordered') {
+    const lower = body.toLowerCase();
+    if (match.format === 'decimal') values.push({ roman: false, value: parseInt(body, 10) });
+    else if (body.length === 1) values.push({ roman: false, value: markerValue(body, 'lowerLetter') });
+    if (match.format !== 'decimal' && _ROMAN_RE.test(lower)) values.push({ roman: true, value: markerValue(body, 'lowerRoman') });
+  }
+  const kind = match.type === 'bullet' ? marker : marker.replace(/\d+/, '1').replace(/[a-z]+/, 'a').replace(/[A-Z]+/, 'A');
+  let width = 0, left = marker.length;
+  for (const w of line.words) {
+    if (left <= 0) break;
+    const shown = w.text.trimEnd().length;
+    width += w.width * Math.min(1, left / shown);
+    left -= shown;
+  }
+  const start = line.rtl ? line.x1 : line.x0;
+  return { kind, values, start, end: line.rtl ? start - width : start + width, size: line.size };
+}
+
+/** Is `next` the item after `prev`: the same bullet, or the next number of the same shape, at the same indent? */
+function continuesList(prev: LineMarker, next: LineMarker): boolean {
+  if (prev.kind !== next.kind) return false;
+  const tol = indentTolerance(Math.max(prev.size, next.size));
+  const numbered = prev.values.length > 0;
+  // Numbers may be aligned on their right edge, so '9.' and '10.' start a digit apart.
+  if (Math.abs(prev.start - next.start) > tol && !(numbered && Math.abs(prev.end - next.end) <= tol)) return false;
+  return !numbered || prev.values.some(a => next.values.some(b => a.roman === b.roman && b.value === a.value + 1));
+}
+
 /**
- * Stage 2 — group lines into paragraphs on baseline-gap or font-size jumps.
+ * Cut a line group where a list item starts. A tightly leaded list has its items an ordinary wrap apart, so the gap says
+ * nothing and "1. First", "2. Second" became one paragraph; the markers say it.
+ *
+ * A marker alone is not evidence: prose wraps on "2024. The next review" and "- 5 degrees". A line starts an item when it
+ * continues one the group already has ({@link continuesList}), or when it opens a run — a later line continues IT — and one
+ * of the two line breaks was not a wrap. A break is a wrap only when the marker had no room left on the line above, so
+ * clauses numbered inside a sentence, "(b)" and "(c)" each falling at a line's start, stay in it. As in limits row 52, a
+ * line can only be called full in a group wide enough to be prose.
+ */
+function splitListItems(group: Line[], pageWidth?: number): Line[][] {
+  if (group.length < 2) return [group];
+  const markers = group.map(lineMarker);
+  if (!markers.some((m, k) => m && k > 0)) return [group];
+  const left = Math.min(...group.map(l => l.x0)), right = Math.max(...group.map(l => l.x1));
+  const canFill = pageWidth !== undefined && right - left >= MIN_MEASURE_SHARE * pageWidth;
+  const mayBeWrap = (k: number, m: LineMarker) => {
+    const above = group[k - 1];
+    const room = above.rtl ? above.x0 - left : right - above.x1;
+    return canFill && room <= Math.abs(m.end - m.start) + 0.5 * m.size;
+  };
+  const out: Line[][] = [[group[0]]];
+  const items: LineMarker[] = markers[0] ? [markers[0]] : [];
+  for (let k = 1; k < group.length; k++) {
+    const m = markers[k];
+    let starts = false;
+    if (m && items.some(item => continuesList(item, m))) starts = true;
+    else if (m) {
+      const next = markers.findIndex((n, j) => j > k && n !== null && continuesList(m, n));
+      starts = next > 0 && (!mayBeWrap(k, m) || !mayBeWrap(next, markers[next] as LineMarker));
+    }
+    if (m && starts) { items.push(m); out.push([group[k]]); } else out[out.length - 1].push(group[k]);
+  }
+  return out;
+}
+
+/**
+ * Stage 2 — group lines into paragraphs on baseline-gap or font-size jumps, then cut each group at its list items
+ * ({@link splitListItems}).
  *
  * Limits row 41: `PARA_GAP` alone split a wrapped line whose box grew — a Latin fallback font inside an Arabic
  * paragraph (Chrome print-to-PDF) put it 22.50pt under its predecessor against a 22.38pt threshold. A gap past the
@@ -1210,7 +1296,7 @@ export function groupLinesIntoParagraphs(lines: Line[], pageWidth?: number): Lin
       paraLines.push([line]);
     }
   }
-  return paraLines;
+  return paraLines.flatMap(group => splitListItems(group, pageWidth));
 }
 
 /**
