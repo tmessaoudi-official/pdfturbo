@@ -750,8 +750,8 @@ eight modes; the QA sweep's phone pass repeats it while viewing and while drawin
 - A turned element's DOM rect is its turned box: never derive el.x/el.y from getBoundingClientRect(). Measure from the
   canvas rect and x/y times zoom, and clamp with the turned extents. The export preview lies over an already turned
   canvas, so it uses the element layer's placement, not transformPoint.
-- Restoring a locked PDF asks again: the password is a local of _openPdf and is never stored; the saved bytes stay the
-  encrypted file. Cancelling keeps the saved session.
+- Restoring a locked PDF asks again: the password is in memory only, with the unlocked copy (`export.md` § "A locked PDF is
+  unlocked once"), and is never stored; the saved bytes stay encrypted. Cancelling keeps the saved session.
 - `DocumentLoader._discardDocument()` is the one list for close, open-over and failed restore. It returns whether a
   Lock PDF password went with the document, and the caller says `toast.pdfLockRemoved` last, because there is one
   toast element. `resetDocumentModel()` also calls `UndoRedoController.dropPendingEdits()`: an edit inside its 500 ms

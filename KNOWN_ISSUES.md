@@ -356,8 +356,8 @@ cannot tell, and there the last tab to save still wins.
   (operators are taken with annotations disabled, because the export copy drops the form dictionary and pdf.js
   draws widgets differently without it); a difference confined to a few pixels of a large image — since limits row 13
   (2026-09-26) each painted image XObject's DECODED pixels are hashed too, reduced to 64×64 in a browser (sampled to
-  ~16k values without one), so a change that does not survive the reduction is not seen; and encrypted sources, which pdf-lib refuses without a password before the check, as
-  before. A file pdf.js cannot open at all is refused, as the app cannot open it either.
+  ~16k values without one), so a change that does not survive the reduction is not seen. A file that was locked is
+  compared as its unlocked copy with what the locked file shows (2026-12-22). A file pdf.js cannot open at all is refused, as the app cannot open it either.
 
 ### From the WS7 closing audit (2026-09-24)
 
@@ -666,11 +666,11 @@ landed rather than a bare "todo". Full lens reports: `var/claude/ws5/` (gitignor
   (`toolbar.recentFiles`, `toast.recentFileUnavailable`) and `toolbar.sanitizeTitle` — plus the two
   UNRECONCILED marker sets (`formatting.*` Slice 2, `modal.signers.*`) were **CLOSED BY DEVELOPER
   RULING on 2026-09-13** ("consider the arabic review done"). That is a ruling, not a second native
-  read, and it is recorded as one. **202 values are pending** (counted against `ar.json` by script on 2026-12-22: 72
-  before, 130 since) — the phone layout's 108 `phone.*` keys and `toolbar.install` (2026-12), the twenty-one of the
+  read, and it is recorded as one. **205 values are pending** (counted against `ar.json` by script on 2026-12-22: 72
+  before, 133 since) — the phone layout's 108 `phone.*` keys and `toolbar.install` (2026-12), the twenty-four of the
   whole-app audit (2026-12-22: `docxEditor.confirmClose`/`image`/`keptObject`/`pastePicturesSkipped`, `docxToolbar.blockType`,
   `findbar.keepHighlightTitle`/`replaceAllTitle`, `sign.error.LOCK_ACTIVE`/`UNSUPPORTED_KEY`, `toast.charsNotDrawn`,
-  `docxExported`, `extractUnreadable`, `imageExported`, `mdExported`, `notesCut`, `ocrPageChanged`, `redactionNotCovered`, `sessionNeedsPassword`,
+  `docxExported`, `extractUnreadable`, `imageExported`, `mdExported`, `notesCut`, `ocrPageChanged`, `pdfStaysLocked`, `redactionNotCovered`, `savedWithoutPassword`, `sessionInOtherTab`, `sessionNeedsPassword`,
   `unsupportedFields_one`/`_other`, `toolbar.exportTableTitle`), the 41 phone-signature-pad keys (`pad.*` 19, `modal.signature.*` 22 — the pad page f251f30, Sign on phone + Import image 16906ff, Scan 3cd3054, the pad's ink controls (7b, `pad.color`/`width`/`widthDown`/`widthUp`), the full-screen controls (row 11, `pad.fullscreen`/`exitFullscreen`/`rotateHint`), the flattened-image refusal (7b W22-F, `modal.signature.importError.flattened`); 2026-11-10/12, all new, session-written), then `toolbar.addTextTitle`, `toolbar.signersTitle`, `formatting.fontSizeDownTitle`, `toolbar.ocrTitle`, `toolbar.signCertTitle`, `formatting.fontSizeUpTitle`, `toolbar.editTextTitle`, `toolbar.exportDocxTitle`, `toolbar.exportMdTitle`, `formatting.superscript`, `formatting.subscript`, `formatting.bulletList` and `formatting.numberedList` (re-worded so the accessible name starts with the visible text, WCAG 2.5.3, axe-core 4.14 on 2026-11-10) and `toolbar.langAria` (new, same change), `toast.trueEditDecorationSkipped` and `toast.trueEditFontSubstitutedDecorationSkipped` (new, milestone 2), `toast.exportResourcesUnreadable` (new, SEC-1,
   2026-10-08) and the fourteen below (this line said three from WS7 round 10 on and
   missed five later keys: `toast.pdfLoadRefused` (WS7 round 15), `toast.exportLayersConflict` (WS8),

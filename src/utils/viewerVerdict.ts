@@ -9,8 +9,8 @@
  *
  * The original is opened afresh from its bytes, in its own pdf.js worker, rather than through the document the app
  * renders with: fingerprinting every page through the app's document would queue behind page and thumbnail rendering
- * in the same worker. Encrypted sources never get here — every source-reading site loads with no password and pdf-lib
- * refuses encrypted input first, as it did before WS8.
+ * in the same worker. A file that was locked is held as an unlocked copy, compared with what the LOCKED file shows
+ * (`checkUnlockedCopy`): compared with itself, a copy that lost something in the unlocking would pass.
  *
  * A rejected verdict stays cached: the check is deterministic, so the same bytes fail the same way every time —
  * except an image pdf.js does not hand over within the image hash's 30 s timeout (limits row 13), which counts as a
@@ -22,7 +22,7 @@ import { withPdfjsAssets } from './pdfjsParams';
 
 const verdicts = new WeakMap<Uint8Array, Promise<ViewerCheckResult>>();
 
-async function compute(bytes: Uint8Array, libDoc?: PDFDocument): Promise<ViewerCheckResult> {
+async function compute(bytes: Uint8Array, libDoc?: PDFDocument, shown: { bytes: Uint8Array; password?: string } = { bytes }): Promise<ViewerCheckResult> {
   const lib = await import('pdfjs-dist');
   // In the app `infra/pdfRenderer.ts` configures the worker at startup; this must not depend on that import having
   // run first. Only a real browser has a `Worker`: jsdom and Node leave `workerSrc` unset and pdf.js uses its
@@ -38,7 +38,7 @@ async function compute(bytes: Uint8Array, libDoc?: PDFDocument): Promise<ViewerC
     doc = await Doc.load(bytes, { updateMetadata: false });
   }
   // `getDocument` transfers its buffer; the source's own bytes must survive.
-  const task = pdfjs.getDocument(withPdfjsAssets({ data: bytes.slice(0), verbosity: 0 }));
+  const task = pdfjs.getDocument(withPdfjsAssets({ data: shown.bytes.slice(0), verbosity: 0, ...(shown.password ? { password: shown.password } : {}) }));
   const original = await task.promise;
   try {
     return await viewerMismatch(doc, original, pdfjs);
@@ -60,6 +60,13 @@ export function viewerVerdict(bytes: Uint8Array, libDoc?: PDFDocument): Promise<
     verdict.catch(() => undefined);
   }
   return verdict;
+}
+
+/** Start the check of `plain`, an unlocked copy of the locked file `locked`, against what that file shows. */
+export function checkUnlockedCopy(plain: Uint8Array, locked: Uint8Array, password: string): void {
+  const verdict = compute(plain, undefined, { bytes: locked, password });
+  verdicts.set(plain, verdict);
+  verdict.catch(() => undefined);
 }
 
 /** Start the check for a freshly opened source without waiting for it. */

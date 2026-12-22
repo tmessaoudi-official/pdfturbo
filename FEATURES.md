@@ -74,6 +74,8 @@ _Last updated: 2026-12-22 · Version 1.1.0_
   device), XMP, Photoshop and comment blocks; the picture itself is not re-encoded. Remote addresses are cut from the
   media that stays.
   It does **not** alter page content
+- **Opens locked PDFs** — asks for the password, then edits and exports like any other file. The copy has no password unless
+  Lock PDF gives it one, and the app says so.
 - **Lock PDF** — AES-256 password encryption on export; a few kinds of string cannot be encrypted, listed in
   [`SECURITY.md`](SECURITY.md#lock-pdf--what-the-password-encrypts-and-what-it-cannot)
 - Which tools actually *delete* content versus only hide it is graded surface-by-surface in

@@ -777,7 +777,9 @@ describe('every pdf-lib load in src/ goes through the guard', () => {
       'src/handlers/textEditHandler.ts source',
       'src/ocr/searchableTextLayer.ts source',
     ]);
-    expect(sites.filter(s => s.endsWith(' false')).length).toBe(6);
+    // Two are lockedSource.ts: the unlocked copy has its own check, against the locked file, and the locked-again one is
+    // the app's own bytes.
+    expect(sites.filter(s => s.endsWith(' false')).length).toBe(8);
   });
 
   it('the scan is not vacuous: it sees the guard file and the viewer verdict', () => {

@@ -2,7 +2,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { AppDOMRefs } from '../contracts/appDomRefs';
 import type { PDFElement } from '../elements/annotationElement';
-import type { DocumentModel } from '../core/documentModel';
+import type { DocumentModel, OpenedPdf } from '../core/documentModel';
 import type { PDFRenderer } from '../infra/pdfRenderer';
 import type { HistoryManager } from '../core/historyManager';
 import type { FormFieldOverlay } from '../utils/formFieldOverlay';
@@ -20,6 +20,7 @@ import { embedPngTolerant, rasterToPngBytes } from '../utils/pngEmbed';
 import { drawOrientedImage, jpegOrientation, orientationSwapsSides } from '../utils/jpegOrientation';
 import { withPdfjsAssets } from '../utils/pdfjsParams';
 import { normalizeBatesSettings } from '../export/batesStamp';
+import { unlockedCopy } from '../export/lockedSource';
 
 // Untrusted-PDF input caps — defence-in-depth against OOM/DoS from a malicious
 // or pathological file. Deliberately generous: a real document never approaches
@@ -130,11 +131,32 @@ export class DocumentLoader {
   }
 
   /**
-   * Open a PDF, asking for its password as many times as it takes; null when the user cancels the question. The password
-   * is a local of this call and is stored nowhere, so restoring a protected document asks again. pdf.js takes the buffer
-   * it is given, so every try gets its own copy.
+   * Open a PDF, asking for its password as many times as it takes; null when the user cancels the question. A locked file
+   * comes back as its unlocked copy. The password stays in memory with it and is stored nowhere, so restoring a protected
+   * document asks again.
    */
-  private async _openPdf(bytes: Uint8Array): Promise<PDFDocumentProxy | null> {
+  async openSource(bytes: Uint8Array): Promise<OpenedPdf | null> {
+    const opened = await this._openPdf(bytes);
+    if (!opened) return null;
+    const { doc, password } = opened;
+    try {
+      const lock = await unlockedCopy(doc, bytes, password);
+      if (lock) {
+        const plain = await pdfjsLib.getDocument(withPdfjsAssets({ data: lock.plain.slice(0) })).promise;
+        void doc.loadingTask.destroy();
+        return { doc: plain, bytes: lock.plain, lock };
+      }
+    } catch (err) {
+      // It can still be read here. Said now, not at the first export, when the work is done.
+      this._ctx.reportError.silent(err, 'unlockedCopy');
+      this._ctx.reportError.warn('toast.pdfStaysLocked');
+    }
+    prewarmViewerVerdict(bytes); // now, so that the first export awaits a finished verdict
+    return { doc, bytes };
+  }
+
+  /** pdf.js takes the buffer it is given, so every try gets its own copy. */
+  private async _openPdf(bytes: Uint8Array): Promise<{ doc: PDFDocumentProxy; password: string } | null> {
     let password: string | undefined;
     for (;;) {
       try {
@@ -144,7 +166,7 @@ export class DocumentLoader {
         // 'unsafe-eval' regardless. So no eval flag is set here by design.
         const loadOpts: Record<string, unknown> = { data: bytes.slice(0) };
         if (password) loadOpts['password'] = password;
-        return await pdfjsLib.getDocument(withPdfjsAssets(loadOpts)).promise;
+        return { doc: await pdfjsLib.getDocument(withPdfjsAssets(loadOpts)).promise, password: password ?? '' };
       } catch (err) {
         // pdfjs throws PasswordException (name: 'PasswordException') for encrypted PDFs
         const isPasswordError = err instanceof Error && (
@@ -170,16 +192,15 @@ export class DocumentLoader {
     try {
       for (const sp of state.sourcePdfs) {
         const spBytes = sp.bytes instanceof Uint8Array ? sp.bytes : new Uint8Array(sp.bytes);
-        const doc = await this._openPdf(spBytes);
-        if (!doc) {
+        const opened = await this.openSource(spBytes);
+        if (!opened) {
           // No password, no session. The saved one stays in the browser, so a reload offers it again.
           this._discardDocument();
           restoreProg.failed();
           this._ctx.reportError.warn('toast.sessionNeedsPassword');
           return;
         }
-        const src = this._ctx.documentModel.addSourcePdf(doc, spBytes, sp.name);
-        prewarmViewerVerdict(spBytes);
+        const src = this._ctx.documentModel.addSourcePdf(opened.doc, opened.bytes, sp.name, opened.lock);
         // Override auto-generated id with the saved one
         this._ctx.documentModel.sourcePdfs.delete(src.id);
         src.id = sp.id;
@@ -377,8 +398,9 @@ export class DocumentLoader {
     const loadProg = this._ctx.progress.begin('progress.loadingDocument');
     try {
       const rawBytes = new Uint8Array(await file.arrayBuffer());
-      const doc = await this._openPdf(rawBytes);
-      if (!doc) { loadProg.failed(); this._ctx.setIsLoading(false); return; } // the user cancelled the password question
+      const opened = await this.openSource(rawBytes);
+      if (!opened) { loadProg.failed(); this._ctx.setIsLoading(false); return; } // the user cancelled the password question
+      const { doc } = opened;
 
       // Untrusted-input cap #2: refuse a document claiming a pathological page
       // count before allocating per-page model/thumbnail state. Release the worker.
@@ -398,9 +420,7 @@ export class DocumentLoader {
       this._ctx.ui.pageThumbnailContainer.innerHTML = '';
       this._ctx.reinitThumbnailPanel();
 
-      const src = this._ctx.documentModel.addSourcePdf(doc, rawBytes, file.name);
-      // Start the WS8 viewer check now, so the first export awaits a finished verdict.
-      prewarmViewerVerdict(rawBytes);
+      const src = this._ctx.documentModel.addSourcePdf(doc, opened.bytes, file.name, opened.lock);
       this._ctx.documentModel.addPagesFrom(src.id);
       this._ctx.renderer.pdfDoc = doc;
 

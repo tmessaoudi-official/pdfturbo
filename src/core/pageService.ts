@@ -1,4 +1,3 @@
-import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFRenderer } from '../infra/pdfRenderer';
 import type { PDFElement } from '../elements/annotationElement';
 import type { ShapeElement } from '../elements/shapeElement';
@@ -8,15 +7,13 @@ import {
   type Command, type ElementTransformSnapshot,
 } from './historyManager';
 import type { InkLayer } from '../infra/inkLayer';
-import { DocumentModel, PAGE_SIZES, type DocumentPage, type PageCrop } from './documentModel';
+import { DocumentModel, PAGE_SIZES, type DocumentPage, type OpenedPdf, type PageCrop } from './documentModel';
 import type { IErrorReporter } from '../contracts/errorReporter';
-import { prewarmViewerVerdict } from '../utils/viewerVerdict';
 import type { IProgressManager } from '../contracts/progressManager';
 import { transformCanvasPoint, contentRectToDisplay, redactionRectToContent, clampContentRect, marginsToRect, scaleCropToPageBox } from '../utils/geometry';
 import type { ToolMode } from '../types/tools';
 import { pointViewport } from '../utils/pointViewport';
 import { openingScale } from '../utils/compactViewport';
-import { withPdfjsAssets } from '../utils/pdfjsParams';
 
 /**
  * NaN-safe parse for the custom blank-page mm inputs (#QA-2026-06-23 P3 #4). Empty / non-numeric
@@ -77,6 +74,8 @@ export interface IPageContext {
 
   clearTextSearchCache(): void;
   imagesToPdf(files: File[]): Promise<{ bytes: Uint8Array; name: string }>;
+  /** Null when the user cancels the password question. */
+  openSource(bytes: Uint8Array): Promise<OpenedPdf | null>;
 }
 
 export class PageService {
@@ -340,10 +339,9 @@ export class PageService {
             typedBytes = new Uint8Array(await file.arrayBuffer());
             fileName = file.name;
           }
-          const bytesToStore = typedBytes.slice(0);
-          const doc = await pdfjsLib.getDocument(withPdfjsAssets({ data: typedBytes })).promise;
-          const src = ctx.documentModel.addSourcePdf(doc, bytesToStore, fileName);
-          prewarmViewerVerdict(bytesToStore);
+          const opened = await ctx.openSource(typedBytes);
+          if (!opened) continue;
+          const src = ctx.documentModel.addSourcePdf(opened.doc, opened.bytes, fileName, opened.lock);
           const cmd = new AddPagesCmd(ctx.documentModel, src.id, undefined, () => ctx.onPageStructureChange());
           ctx.historyManager.execute(cmd);
           addedCount++;

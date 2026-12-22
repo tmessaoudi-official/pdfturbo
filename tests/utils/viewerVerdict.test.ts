@@ -65,20 +65,15 @@ describe('every source entering the document model starts its verdict', () => {
     expect(hasViewerVerdict(model.sourcePdfs.get(src.id)?.bytes ?? new Uint8Array())).toBe(true);
   });
 
-  it('follows each addSourcePdf(doc, bytes, …) with prewarmViewerVerdict(bytes)', () => {
+  it('comes from openSource, the one place that opens a source and starts its verdict', () => {
     const files = execFileSync('git', ['grep', '-l', 'addSourcePdf(', '--', 'src/'], { encoding: 'utf8' })
       .split('\n').filter(f => f && !f.endsWith('documentModel.ts'));
-    const calls: string[] = [];
-    for (const f of files) {
-      const lines = readFileSync(f, 'utf8').split('\n');
-      lines.forEach((line, i) => {
-        const m = /addSourcePdf\(\s*\w+\s*,\s*(\w+)/.exec(line);
-        if (!m) return;
-        const warmed = lines.slice(i + 1, i + 4).some(l => l.includes(`prewarmViewerVerdict(${m[1]})`));
-        calls.push(`${f}:${i + 1} ${warmed ? 'warmed' : 'NOT WARMED'}`);
-      });
-    }
+    const calls = files.flatMap(f => [...readFileSync(f, 'utf8').matchAll(/addSourcePdf\(([^)]*)\)/g)].map(m => m[1]));
     expect(calls.length).toBeGreaterThanOrEqual(3);
-    expect(calls.filter(c => c.endsWith('NOT WARMED'))).toEqual([]);
+    expect(calls.filter(c => !/^(?:opened\.)?doc, opened\.bytes, .*, opened\.lock$/.test(c))).toEqual([]);
+    const loader = readFileSync('src/ui/documentLoader.ts', 'utf8');
+    const open = loader.slice(loader.indexOf('async openSource('), loader.indexOf('private async _openPdf('));
+    expect(open).toMatch(/prewarmViewerVerdict\(bytes\);[^\n]*\n\s*return \{ doc, bytes \};/);
+    expect(open).toMatch(/unlockedCopy\(/); // which starts the verdict of the copy: tests/export/lockedSource.test.ts
   });
 });

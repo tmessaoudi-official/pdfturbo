@@ -22,7 +22,7 @@ import { xfdfAnnotToElements, xfdfPageFrame } from '../export/xfdfMapping';
 import { collectFormWidgets, fillsFromXfdf } from '../export/xfdfFields';
 import { InkLayer } from '../infra/inkLayer';
 import { InkLayerHandler } from '../handlers/inkLayerHandler';
-import { DocumentModel, moveInto, type SourcePdf, type PageCrop, type DocumentPage } from './documentModel';
+import { DocumentModel, moveInto, type SourcePdf, type PageCrop, type DocumentPage, type OpenedPdf } from './documentModel';
 import { PageThumbnailPanel } from '../ui/pageThumbnailPanel';
 import { FormFieldOverlay } from '../utils/formFieldOverlay';
 import { TextLayerManager } from '../utils/textLayer';
@@ -214,6 +214,7 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
   setZoomDisplay(text: string): void { this.ui.zoomDisplay.textContent = text; }
   clearTextSearchCache(): void { this._textSearch.clearCache(); }
   imagesToPdf(files: File[]): Promise<{ bytes: Uint8Array; name: string }> { return this._documentLoader.imagesToPdf(files); }
+  openSource(bytes: Uint8Array): Promise<OpenedPdf | null> { return this._documentLoader.openSource(bytes); }
   clearSearchMatches(): void { this._findBarController.clearMatches(); }
   clearSearchManagerState(): void { this._searchManager.clear(); }
   hasFindBarOpen(): boolean { return this.ui.findBar.style.display !== 'none'; }

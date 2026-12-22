@@ -886,3 +886,16 @@ carries an ICC profile) and the form depth limit.
 - A widget listed in two pages' `/Annots` is shown on both by pdf.js: each page gets its own copy (with the inherited `/FT`).
 - Test trap: pdf-lib's `save()` redraws field appearances. A fixture with its own appearance needs `updateFieldAppearances: false`.
 - A note has no character cap any more: only its box cuts it, and that is said.
+
+### A locked PDF is unlocked once, on opening (privacy-2, ruled 2026-12-22)
+
+- `export/lockedSource.ts`. `SourcePdf.bytes` is the copy without the encryption, so no reader of a source knows it was locked;
+  `SourcePdf.lock` holds the password, the original and that copy, in memory. `storedBytes` is what autosave writes.
+- `loadPdfDocument(bytes, { password })` then `save()` is NOT an unlocked copy, for three reasons in pdf-lib 2.11: the old index
+  stream stays as an invalid object and is written back with its `/Encrypt`; the index is decrypted though it never was
+  encrypted, so `/Info` is lost; and so is `/Root`, which pdf-lib then guesses from the catalogs it finds. The trailer is read from a parse
+  without the password, and every object the document does not reach is dropped.
+- Test with files another program locked (`tests/export/_lockedPdfFixture.ts`): pdf-lib writes strings outside object streams in
+  the clear, and cannot read them back.
+- `getPermissions()` is null exactly when a file is not locked, an owner password alone included.
+- The viewer check compares the copy with the LOCKED file. A new pdf.js worker that opens a source's bytes needs no password.

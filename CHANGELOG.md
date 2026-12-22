@@ -20,6 +20,9 @@ All notable changes to PDFturbo are documented here. This project follows
   to zoom the whole app, so the buttons left the screen.
 
 ### Changed
+- **A PDF that was locked can be exported.** It opened and could be annotated, and then every export failed. The copy is saved
+  without the password, and the app says so; Lock PDF gives it a new one. Its pages can be inserted into another document
+  too. What the browser stores of it stays locked.
 - **The eraser leaves redaction boxes alone.** A swipe that crossed one removed it, and what it hid was back in the export.
   Everything else it crosses is still erased, and one Undo takes a whole swipe back.
 - **Two tabs no longer overwrite each other.** The first tab open keeps the saved session; another says that its work is

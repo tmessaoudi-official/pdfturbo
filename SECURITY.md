@@ -454,6 +454,13 @@ encrypt it, so while a Lock PDF password is set it refuses to sign and says why:
 password at all. If you locked a document and then signed it in PDFturbo before that date, treat the signed file as an
 open one; the locked download of the same document is not affected.
 
+**A PDF that was locked when you opened it is saved without its password.** Since 2026-12-22 such a file can be exported (before,
+every export failed). The copy opens without a password, and any restriction its author set on printing or copying is gone from it,
+unless you set a password with Lock PDF; the app says so each time it saves one. While the file is open, its password and an
+unlocked copy are in the page's memory; neither is written anywhere. What the browser stores stays locked, and restoring the session
+asks for the password. The text you see of it (annotations, typed form values) is stored as for any other document. **[pinned:
+`tests/browser/locked-source.browser.test.ts`, `tests/export/lockedSource.test.ts`]**
+
 ### Signatures made before 2026-09-27 report "does not cover the entire file" in strict validators (fixed)
 
 A PDF signature's `/ByteRange` must leave out exactly the signature value — the `/Contents` string with its `<` and
@@ -516,8 +523,7 @@ viewer shows (they are never exported); annotation appearances (compared with an
 the export's copy draws form widgets differently); and a difference confined to a few pixels of a large picture —
 since 2026-09-26 the decoded pixels of every picture a page paints are compared too, but reduced to 64×64 first,
 so a change that does not survive that reduction is not seen. Bytes pdf-lib never reads as an object at all are covered only as far as they
-change what a page draws. Encrypted files are unchanged: without the password they are refused before the check,
-as before.
+change what a page draws. A file that was locked is compared as its unlocked copy with what the locked file shows.
 
 ## Data at rest (session persistence)
 
@@ -525,7 +531,7 @@ To restore your work after a reload, PDFturbo saves the open document — **incl
 PDF bytes** — in your browser's **IndexedDB**. This data:
 
 - **never leaves your device** (no upload, no sync, no network);
-- is stored **unencrypted**, like normal browser site data, so anyone with access to your OS
+- is stored **unencrypted** (except a PDF that was locked, whose file stays locked), like normal browser site data, so anyone with access to your OS
   user profile / browser data can read it;
 - persists until you clear it. Use **"Start fresh"** on load, clear site data, or use a
   private/incognito window if you are editing sensitive documents on a shared machine.

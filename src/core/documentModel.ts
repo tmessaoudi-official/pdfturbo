@@ -7,7 +7,21 @@ export interface SourcePdf {
   bytes: Uint8Array;
   name: string;
   pageCount: number;
+  /** Set when the file was locked: `bytes` is then a copy without the encryption (`export/lockedSource.ts`). */
+  lock?: SourceLock;
 }
+
+export interface SourceLock {
+  /** What opened it; empty for a file with an owner password only. In memory only. */
+  password: string;
+  /** The file as it was opened. */
+  original: Uint8Array;
+  /** The copy without the encryption. */
+  plain: Uint8Array;
+}
+
+/** A PDF as the model takes it. */
+export type OpenedPdf = Pick<SourcePdf, 'doc' | 'bytes' | 'lock'>;
 
 /**
  * A user page crop in UNROTATED content space (y-down, top-left, PDF points,
@@ -93,9 +107,9 @@ export class DocumentModel {
     return this.pages.length;
   }
 
-  addSourcePdf(doc: PDFDocumentProxy, bytes: Uint8Array, name: string): SourcePdf {
+  addSourcePdf(doc: PDFDocumentProxy, bytes: Uint8Array, name: string, lock?: SourceLock): SourcePdf {
     const id = `src_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-    const src: SourcePdf = { id, doc, bytes, name, pageCount: doc.numPages };
+    const src: SourcePdf = { id, doc, bytes, name, pageCount: doc.numPages, ...(lock ? { lock } : {}) };
     this.sourcePdfs.set(id, src);
     return src;
   }

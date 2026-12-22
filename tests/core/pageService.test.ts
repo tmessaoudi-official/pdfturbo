@@ -66,6 +66,7 @@ function makeCtx(overrides: Partial<IPageContext> = {}): IPageContext {
     showThumbnailContainer: vi.fn(),
     clearTextSearchCache:  vi.fn(),
     imagesToPdf:           vi.fn(),
+    openSource:            vi.fn(),
     ...overrides,
   };
 }

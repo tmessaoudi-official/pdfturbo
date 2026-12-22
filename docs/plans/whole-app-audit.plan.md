@@ -122,7 +122,7 @@ a picture and words shows and exports only its first picture.
 | flowdocx-8 | P1 | Heading 4 to 6 (and any style id containing 'heading') loses its style on save when the document uses a Heading 1-3, a list or a link | `src/docx/docModel.ts` | 5/5 | fixed |
 | flowdocx-9 | P1 | Delete an image, save, undo, save again: the second .docx has a broken picture | `src/docx/docxProseMirror.ts` | 5/5 | fixed |
 | privacy-1 | P1 | Pages never render (blank page area) in any browser without Map.prototype.getOrInsertComputed: pdf.js 6.5 modern build is shipped with only Math.sumPrecise polyfilled | `src/utils/polyfills.ts` | 5/5 | fixed 22cd3f8 |
-| privacy-2 | P1 | A password-protected or permission-restricted PDF opens and can be edited, but every export then fails and the work cannot be recovered | `src/ui/documentLoader.ts` | 5/5 | ask |
+| privacy-2 | P1 | A password-protected or permission-restricted PDF opens and can be edited, but every export then fails and the work cannot be recovered | `src/ui/documentLoader.ts` | 5/5 | fixed |
 | privacy-3 | P1 | Sanitize reports metadata removed but keeps a photo's EXIF (GPS position, owner name) in the output | `src/ui/documentLoader.ts` | 5/5 | fixed |
 | redaction-2 | P1 | Word and Markdown exports keep the URL of a link that a redaction covers | `src/export/exportService.ts` | 5/5 | fixed |
 | signing-1 | P1 | Generating a certificate for an Arabic, Polish or other non-Latin-1 name produces a corrupt .p12, and signing always fails | `src/signing/certGen.ts` | 5/5 | fixed |

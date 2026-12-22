@@ -558,6 +558,8 @@
     "storageFull": "Storage full — export your PDF to avoid losing work",
     "sessionRestored": "Session restored",
     "sessionRestoreFailed": "Previous session could not be restored — starting fresh",
+    "pdfStaysLocked": "This PDF is locked in a way PDFturbo cannot remove: you can read it here, but not save a copy",
+    "savedWithoutPassword": "Saved without a password. The PDF you opened had one: use Lock PDF to protect the copy",
     "sessionInOtherTab": "Not saved for later: PDFturbo is open in another tab or window. Download your work before closing this one.",
     "sessionNeedsPassword": "Session not restored without the PDF's password — reload the page to try again",
     "sessionCleared": "Session cleared",

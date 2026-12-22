@@ -1486,6 +1486,11 @@ export class ExportService {
     } else {
       await writeToHandle(target, data);
     }
+    // The file that was opened had a password and this copy does not, unless Lock PDF gave it one.
+    const locked = mime === 'application/pdf' && this._ctx.exportPassword;
+    if (!locked && [...this._ctx.documentModel.sourcePdfs.values()].some(s => s.lock)) {
+      queueMicrotask(() => { this._ctx.reportError.warn('toast.savedWithoutPassword'); }); // after "Saved to …", which it would replace
+    }
   }
 
   private _downloadBlob(blob: Blob, filename: string): void {

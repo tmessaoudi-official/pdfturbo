@@ -10,8 +10,8 @@
       "value": 11
     },
     "core->export": {
-      "all": 7,
-      "value": 4
+      "all": 8,
+      "value": 5
     },
     "core->handlers": {
       "all": 9,
@@ -30,8 +30,8 @@
       "value": 18
     },
     "core->utils": {
-      "all": 39,
-      "value": 32
+      "all": 37,
+      "value": 30
     },
     "docx->utils": {
       "all": 12,
@@ -46,7 +46,7 @@
       "value": 1
     },
     "export->core": {
-      "all": 4,
+      "all": 5,
       "value": 0
     },
     "export->elements": {
@@ -58,8 +58,8 @@
       "value": 0
     },
     "export->utils": {
-      "all": 48,
-      "value": 44
+      "all": 50,
+      "value": 46
     },
     "handlers->config": {
       "all": 1,
@@ -138,8 +138,8 @@
       "value": 6
     },
     "ui->export": {
-      "all": 5,
-      "value": 4
+      "all": 6,
+      "value": 5
     },
     "ui->handlers": {
       "all": 2,
