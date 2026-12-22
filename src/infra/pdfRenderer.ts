@@ -20,9 +20,11 @@ export class PDFRenderer {
   pdfDoc: PDFDocumentProxy | null = null;
   scale = 1.0;
   private isRendering = false;
-  private pendingPage: { doc: PDFDocumentProxy; pageNum: number; userRotation: number } | null = null;
-  /** The queued render's own settlement: its outcome goes to ITS caller, never to the render it queued behind. */
-  private _pendingSettle: { resolve: () => void; reject: (err: unknown) => void } | null = null;
+  /**
+   * The page asked for while another is painting — PDF or blank, the latest wins. It carries its own settlement: its
+   * outcome goes to ITS caller, never to the render it queued behind.
+   */
+  private _pending: { run: () => Promise<void>; resolve: () => void; reject: (err: unknown) => void } | null = null;
   private _model: DocumentModel | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -99,7 +101,7 @@ export class PDFRenderer {
     if (!model || !model.currentPage) return;
     const docPage = model.currentPage;
     if (docPage.sourcePdfId === 'blank') {
-      this._renderBlankPage(docPage.blankWidth ?? 595, docPage.blankHeight ?? 842);
+      await this._renderBlankPage(docPage.blankWidth ?? 595, docPage.blankHeight ?? 842);
       return;
     }
     const src = model.sourcePdfs.get(docPage.sourcePdfId);
@@ -117,7 +119,7 @@ export class PDFRenderer {
     const docPage = model.pages[index];
     if (!docPage) return;
     if (docPage.sourcePdfId === 'blank') {
-      this._renderBlankPage(docPage.blankWidth ?? 595, docPage.blankHeight ?? 842);
+      await this._renderBlankPage(docPage.blankWidth ?? 595, docPage.blankHeight ?? 842);
       return;
     }
     const src = model.sourcePdfs.get(docPage.sourcePdfId);
@@ -125,16 +127,18 @@ export class PDFRenderer {
     await this._renderPdfPage(src.doc, docPage.sourcePageNum, docPage.rotation ?? 0);
   }
 
+  /** Hold a render until the canvas is free. */
+  private _queue(run: () => Promise<void>): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      // Resolve any previously queued Promise before overwriting (BUG-08 fix)
+      this._pending?.resolve();
+      this._pending = { run, resolve, reject };
+    });
+  }
+
   /** Render a specific page from a specific pdf.js document */
   private async _renderPdfPage(doc: PDFDocumentProxy, pageNum: number, userRotation = 0): Promise<void> {
-    if (this.isRendering) {
-      return new Promise<void>((resolve, reject) => {
-        // Resolve any previously queued Promise before overwriting (BUG-08 fix)
-        if (this._pendingSettle) this._pendingSettle.resolve();
-        this.pendingPage = { doc, pageNum, userRotation };
-        this._pendingSettle = { resolve, reject };
-      });
-    }
+    if (this.isRendering) return this._queue(() => this._renderPdfPage(doc, pageNum, userRotation));
     this.isRendering = true;
     // A failure is held until the queued page has run: rethrowing straight out of the catch skipped
     // the queue below, so the queued render never ran and its promise never settled.
@@ -154,18 +158,16 @@ export class PDFRenderer {
     } finally {
       this.isRendering = false;  // BUG-05 fix: always release lock
     }
-    if (this.pendingPage !== null) {
-      const { doc: pendingDoc, pageNum: pending, userRotation: pendingRot } = this.pendingPage;
-      const settle = this._pendingSettle;
-      this.pendingPage = null;
-      this._pendingSettle = null;
+    const next = this._pending;
+    if (next) {
+      this._pending = null;
       // The queued render's failure is ITS caller's (M2 panel round 2): thrown from here it reached the caller this
       // render queued behind, while the queued caller was told it succeeded.
       try {
-        await this._renderPdfPage(pendingDoc, pending, pendingRot);
-        settle?.resolve();
+        await next.run();
+        next.resolve();
       } catch (err) {
-        settle?.reject(err);
+        next.reject(err);
       }
     }
     if (failure) throw failure.err;
@@ -212,12 +214,16 @@ export class PDFRenderer {
     }
   }
 
-  private _renderBlankPage(widthPt: number, heightPt: number): void {
+  private _renderBlankPage(widthPt: number, heightPt: number): Promise<void> {
+    // pdf.js paints a page in slices: on the canvas of one still painting, the rest of its slices land on this one.
+    if (this.isRendering) return this._queue(() => this._renderBlankPage(widthPt, heightPt));
     sizePageCanvas(this.canvas, Math.round(widthPt * this.scale), Math.round(heightPt * this.scale));
     const ctx = this.canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height); // canvas pixels: the whole bitmap
+    if (ctx) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, this.canvas.width, this.canvas.height); // canvas pixels: the whole bitmap
+    }
+    return Promise.resolve();
   }
 
   getPageInfo(): { current: number; total: number } {

@@ -5,7 +5,7 @@ import { DocumentModel } from '../../src/core/documentModel';
 
 type RendererTestable = {
   _renderPdfPage(doc: PDFDocumentProxy, pageNum: number): Promise<void>;
-  _renderBlankPage(widthPt: number, heightPt: number): void;
+  _renderBlankPage(widthPt: number, heightPt: number): Promise<void>;
   isRendering: boolean;
 };
 
