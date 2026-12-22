@@ -855,4 +855,18 @@ describe('TextEditHandler — G7 Arabic clustered overlay', () => {
     expect(cover?.width).toBeGreaterThan(50);
     expect(cover?.width).not.toBe(44);
   });
+
+  // The bake honours the box's alignment: a left-aligned box pulls a shortened Arabic word off its right margin.
+  it.each([
+    ['an Arabic line keeps its right edge', ['م', 'ر', 'ح', 'ب', 'ا'], 'right'],
+    ['an English line holding one Arabic letter keeps its left edge', ['H', 'e', 'l', 'ا', 'o'], 'left'],
+  ])('%s', async (_name, glyphs, align) => {
+    const items = glyphs.map((str, i): FakeItem =>
+      ({ str, transform: [0, 0, 0, 0, 100 + i * 10, 500], width: 10, height: 14, fontName: 'F1' }));
+    const app = makeApp(makeCanvas(), makeFakePage(items, 841));
+    await handler.handleCanvasClick(click(132, 341), app as unknown as Parameters<typeof handler.handleCanvasClick>[1]);
+    const el = (app.selectElement as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as { text: string; align: string };
+    expect(el.text).toHaveLength(5);
+    expect(el.align).toBe(align);
+  });
 });

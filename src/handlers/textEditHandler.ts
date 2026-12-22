@@ -6,6 +6,7 @@ import { TextElement } from '../elements/textElement';
 import { AddElementCmd, MacroCmd } from '../core/historyManager';
 import { findTextOpAt, deleteTextAt, replaceTextAt, changeSizeAt, changeColorAt, addDecorationAt, fillColorToHex, getPageFontBaseName, getEditableTextAt, isPath3OnlyTarget, type TextStyle } from '../utils/contentStreamEditor';
 import { extractPsName, isArabicText, needsWordSpace, orderLineWords } from '../utils/flowDoc';
+import { rowIsRtl } from '../shared-kernel/text/script';
 import { t } from '../utils/i18n';
 import { isEnabled } from '../config/features';
 import type { IAppContext } from '../core/appContext';
@@ -468,6 +469,8 @@ export class TextEditHandler {
       fontFamily: ctx.fontFamily,
       bold: ctx.bold,
       italic: ctx.italic,
+      // A right-to-left line hangs from its right edge, so a shortened word stays at the margin it was printed at.
+      align: rowIsRtl([...ctx.text]) ? 'right' : 'left',
     });
     textEl.text = ctx.text;
 
