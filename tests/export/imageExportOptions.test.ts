@@ -13,6 +13,8 @@
  * the browser harness). The save routing reuses the G19 pick-first → write-or-download
  * helper; here the picker is absent so it falls back to the captured anchor download.
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import { ExportService, type IExportContext } from '../../src/export/exportService';
@@ -156,6 +158,23 @@ describe('downloadPageAsImage — JPEG option', () => {
     expect(probe.downloads[0].filename).toBe('report-page1.jpg');
     expect(probe.downloads[0].blob.type).toBe('image/jpeg');
   });
+});
+
+describe('the message names the format that was saved, in every language', () => {
+  for (const lang of ['en', 'fr', 'ar']) {
+    it(lang, async () => {
+      const locale = JSON.parse(readFileSync(resolve(import.meta.dirname, `../../locales/${lang}.json`), 'utf8')) as { toast: Record<string, string> };
+      for (const [format, name] of [['png', 'PNG'], ['jpeg', 'JPEG']] as const) {
+        const probe = buildProbe(await sourceBytes());
+        await probe.svc.downloadPageAsImage(0, { format });
+        const said = probe.infos.find(i => i.k === 'toast.imageExported');
+        const text = locale.toast.imageExported.replace(/\{\{(\w+)\}\}/g, (_, k: string) => String(said?.p?.[k]));
+        expect(text).toContain(name);
+        expect(text).not.toContain(name === 'PNG' ? 'JPEG' : 'PNG');
+        expect(text).not.toContain('undefined');
+      }
+    });
+  }
 });
 
 describe('downloadPageAsImage — clamping', () => {

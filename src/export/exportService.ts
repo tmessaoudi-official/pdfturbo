@@ -1185,7 +1185,7 @@ export class ExportService {
         // settle the progress bar, so route the async save through .then/.catch.
         this._saveOrDownload(target, blob, filename, type.mime)
           .then(() => {
-            if (target === 'download') reportError.info('toast.imageExported', { page: idx + 1 });
+            if (target === 'download') reportError.info('toast.imageExported', { page: idx + 1, format: format === 'jpeg' ? 'JPEG' : 'PNG' });
             else reportError.info('toast.pdfSaved', { name: target.name });
             _prog.done();
           })
