@@ -86,6 +86,8 @@ input[type="file"] {
   -webkit-user-select: none;
   z-index: 2; /* above textLayer (z:1) so SELECT mode drag still works */
 }
+/* The browser's own thin black ring cannot be seen on a black shape. */
+.pdf-element:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 3px; }
 .pdf-element.selected {
   border-color: #ef4444;
   box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.2);

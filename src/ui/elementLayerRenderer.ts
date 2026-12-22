@@ -43,6 +43,9 @@ export class ElementLayerRenderer {
   constructor(private readonly _ctx: IElementLayerContext) {}
 
   rebuildElementLayer(): void {
+    // The focus stays on the item it was on: every arrow key redraws this layer.
+    const active = document.activeElement;
+    const focused = active instanceof HTMLElement && active.matches('.pdf-element') ? active.dataset.elementId : undefined;
     this._ctx.ui.container.querySelectorAll('.pdf-element').forEach(el => el.remove());
     const currentPageId = this._ctx.documentModel.currentPage?.id;
     if (!currentPageId) return;
@@ -51,6 +54,12 @@ export class ElementLayerRenderer {
       .forEach(element => {
         this._ctx.ui.container.appendChild(this._renderOne(element));
       });
+    if (focused) this.focusElement(Number(focused));
+  }
+
+  /** Put the keyboard focus on an item, not in its text. */
+  focusElement(id: number): void {
+    this._ctx.ui.container.querySelector<HTMLElement>(`.pdf-element[data-element-id="${id}"]`)?.focus({ preventScroll: true });
   }
 
   /**

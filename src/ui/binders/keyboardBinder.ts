@@ -29,6 +29,30 @@ function isDialogOpen(): boolean {
   return [...document.querySelectorAll('[role="dialog"]')].some(d => getComputedStyle(d).display !== 'none');
 }
 
+/** What a key pressed there does something with by itself. */
+const CONTROL = 'button, a[href], summary, [role="button"], [role="menuitem"], [role="tab"], [role="option"], [role="slider"]';
+
+/** Enter: place the item of the tool that is on, or act on the item that has the focus. True when it did. */
+function handleEnter(app: PDFTurboApp, target: EventTarget | null): boolean {
+  const at = target instanceof HTMLElement ? target : null;
+  const control = at?.closest(CONTROL);
+  if (control && !app.uiController.isModeButton(control, app.mode)) return false;
+  if (app.mode !== 'select') {
+    if (!app.drawingHandler.placeInView()) return false;
+    const placed = app.selectedElement;
+    if (placed && placed.type !== 'text' && placed.type !== 'comment') app.focusElement(placed.id);
+    return true;
+  }
+  if (!at?.matches('.pdf-element')) return false;
+  const el = app.elements.find(x => String(x.id) === at.dataset.elementId);
+  if (!el) return false;
+  // Selected first, so that the arrows and Delete act on it; from there, into its content.
+  if (app.selectedElement !== el) app.selectElement(el);
+  else if (el.type === 'code') app.openCodeModal(el as Parameters<typeof app.openCodeModal>[0]);
+  else at.querySelector<HTMLElement>('input, textarea')?.focus();
+  return true;
+}
+
 export function bindKeyboardEvents(app: PDFTurboApp): void {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
@@ -60,8 +84,11 @@ export function bindKeyboardEvents(app: PDFTurboApp): void {
       if (dismissDisplayModal('extractPagesModal', 'extractPagesCancelBtn')) return;
       if (app.ui.findBar.style.display !== 'none') { app._closeFindBar(); return; }
       app.setMode('select');
+      // From an item, or from its text, back to the item: the next key is about it, or about the one after.
+      const item = (document.activeElement?.closest('.pdf-element') as HTMLElement | null)?.dataset.elementId;
       app.selectElement(null);
       (document.activeElement as HTMLElement)?.blur();
+      if (item) app.focusElement(Number(item));
       return;
     }
     if (e.defaultPrevented || isTyping(e.target)) return;
@@ -81,6 +108,10 @@ export function bindKeyboardEvents(app: PDFTurboApp): void {
       return;
     }
     switch (e.key) {
+      case 'Enter':
+        // Held down, the key that turned the tool on would place its item as well.
+        if (!e.repeat && !e.isComposing && !e.altKey && !e.shiftKey && handleEnter(app, e.target)) e.preventDefault();
+        break;
       case 'Delete': case 'Backspace':
         if (app.selectedElement) {
           e.preventDefault();

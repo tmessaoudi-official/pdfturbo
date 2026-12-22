@@ -190,6 +190,7 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
     this.interactionHandler.handlePointerDown(e, el, div);
   }
   handleElementClick(el: PDFElement): void { this.selectElement(el); }
+  focusElement(id: number): void { this._elementLayerRenderer.focusElement(id); }
   handleCodeElementEdit(el: CodeElement): void { this.openCodeModal(el); }
   handleTextInput(element: TextElement | CommentElement, input: HTMLInputElement | HTMLTextAreaElement): void { this._undoRedoController.handleTextInput(element, input); }
   handleFormInput(sourcePdfId: string, fieldName: string, value: string): void { this._undoRedoController.handleFormInput(sourcePdfId, fieldName, value); }

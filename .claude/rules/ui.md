@@ -790,3 +790,15 @@ eight modes; the QA sweep's phone pass repeats it while viewing and while drawin
   any other tab, so a new path to the store is covered without asking. A second tab never takes over: it would replace the
   first one's saved work. The warning comes from `SessionManager`, once per document. In a test, "another tab" is an iframe that
   loads the modules (`two-tabs.browser.test.ts`); `vi.resetModules` does not give a browser test a second copy.
+
+### Placing and editing with the keyboard (evidence-8, ruled 2026-12-22)
+
+- Enter is handled in `keyboardBinder` (`handleEnter`): with a tool on it places the item (`DrawingHandler.placeInView`, sizes in
+  `KEYBOARD_BOX`; a tool not listed needs a pointer), else it acts on the focused `.pdf-element`: select, then edit. A
+  focused button keeps its own Enter, but for the button of the tool that is on: the focus is still there after pressing it.
+- `rebuildElementLayer()` puts the focus back on the item that had it; every arrow key redraws the layer. Escape from an
+  item's text returns to the item.
+- `commitPlacement` arms `_skipNextClick` for the click that ends a drag. A key has none: `placeInView` consumes it.
+- `public/accessibility.html` lists what works and what needs a pointer, in three languages. Change it with the behaviour.
+- A row added to the help table needs a check in `scripts/qa-sweep.mjs`, which presses every row.
+- In a browser test, `boot()` now ends the earlier app's `document`/`window` listeners, so a second boot can be driven with keys.

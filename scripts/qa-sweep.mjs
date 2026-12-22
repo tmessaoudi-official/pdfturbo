@@ -833,6 +833,17 @@ async function main() {
               await pg.keyboard.press('Escape');
               await badge(badges.select);
             },
+            'Enter': async () => {
+              const had = await shapes();
+              await pg.keyboard.press('r');
+              await pg.keyboard.press('Enter');
+              await shapeCount(had + 1);
+              await pg.keyboard.press('Escape');
+              await pg.keyboard.press('Enter');
+              await until('Enter did not select the shape again', () => document.querySelector('.shape-element.selected'));
+              await pg.keyboard.press('Delete');
+              await shapeCount(had);
+            },
             '←↑→↓': async () => {
               await pg.keyboard.press('r');
               await dragOnCanvas(pg);

@@ -3,6 +3,13 @@ import { ShapeElement } from '../elements/shapeElement';
 import { HighlightElement } from '../elements/highlightElement';
 import { RedactionElement } from '../elements/redactionElement';
 import { AddElementCmd } from '../core/historyManager';
+import type { ToolMode } from '../types/tools';
+
+/** The size an item is given when a key places it. A tool that is not here needs a pointer. */
+const KEYBOARD_BOX: Partial<Record<ToolMode, [number, number]>> = {
+  addText: [200, 40], addComment: [200, 120], addImage: [200, 150], addSignature: [200, 80], addCode: [200, 200],
+  drawArrow: [150, 100], drawRect: [150, 100], drawEllipse: [150, 100], drawHighlight: [200, 24], drawRedaction: [200, 24],
+};
 
 export class DrawingHandler {
   private _drawing = false;
@@ -173,8 +180,41 @@ export class DrawingHandler {
     if (this._previewSvg) { this._previewSvg.remove(); this._previewSvg = null; }
 
     const rect = this.app.ui.canvas.getBoundingClientRect();
-    const endX = (e.clientX - rect.left) / this.app.zoomScale;
-    const endY = (e.clientY - rect.top)  / this.app.zoomScale;
+    this._commit((e.clientX - rect.left) / this.app.zoomScale, (e.clientY - rect.top) / this.app.zoomScale);
+  }
+
+  /**
+   * Place the item of the tool that is on, at its default size, in the middle of what is shown of the page: what Enter does.
+   * False when the tool needs a pointer, or has nothing to place.
+   */
+  placeInView(): boolean {
+    const size = KEYBOARD_BOX[this.app.mode];
+    if (!size || !this.app.documentModel.currentPage || this._drawing) return false;
+    const [w, h] = size;
+    const { canvas, container } = this.app.ui;
+    const c = canvas.getBoundingClientRect(), v = container.getBoundingClientRect(), zoom = this.app.zoomScale;
+    // The middle of the part of [from, to] that the window [lo, hi] shows, or of all of it when it shows none.
+    const middle = (from: number, to: number, lo: number, hi: number): number => {
+      const a = Math.max(from, lo), b = Math.min(to, hi);
+      return (a < b ? (a + b) / 2 : (from + to) / 2) - from;
+    };
+    const at = (mid: number, length: number, box: number): number => Math.max(0, Math.min(mid / zoom - box / 2, length / zoom - box));
+    const x = at(middle(c.left, c.right, v.left, Math.min(v.right, innerWidth)), c.width, w);
+    const y = at(middle(c.top, c.bottom, v.top, Math.min(v.bottom, innerHeight)), c.height, h);
+    const before = this.app.elements.length;
+    const { mode } = this.app;
+    if (mode === 'addText' || mode === 'addImage' || mode === 'addComment' || mode === 'addSignature' || mode === 'addCode') {
+      this.app._commitPlacement(mode, x, y, 0, 0);
+      this.app.consumeSkipNextClick(); // no click follows a key
+    } else {
+      this._drawStart = { x, y };
+      this._commit(x + w, y + h);
+    }
+    return this.app.elements.length > before;
+  }
+
+  /** Make the item drawn from `_drawStart` to here. */
+  private _commit(endX: number, endY: number): void {
     const col    = this.app.ui.colorInput.value;
     const sw     = parseInt(this.app.ui.shapeWidth.value, 10) || 2;
     const opts   = { strokeColor: col, strokeWidth: sw };

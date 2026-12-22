@@ -161,7 +161,7 @@ a picture and words shows and exports only its first picture.
 | evidence-5 | P2 | README says the eraser does not affect annotation elements; it deletes them, redactions included | `README.md` | 1/1 | fixed |
 | evidence-6 | P2 | Forms with a button or signature field tell the user checkboxes and dropdowns are unsupported | `locales/en.json` | 1/1 | fixed |
 | evidence-7 | P2 | 39 unit tests re-implement the code they claim to guard and cannot fail when the app breaks | `tests/core/pdfTurboApp.unit.test.ts` | 1/1 | fixed |
-| evidence-8 | P2 | The published accessibility statement claims keyboard-only use; no annotation can be placed or selected by keyboard | `public/accessibility.html` | 1/1 | ask |
+| evidence-8 | P2 | The published accessibility statement claims keyboard-only use; no annotation can be placed or selected by keyboard | `public/accessibility.html` | 1/1 | fixed |
 | export-10 | P2 | XFDF export writes a highlight or box perpendicular to its text once the page has been rotated | `src/export/xfdfMapping.ts` | 1/1 | fixed |
 | export-11 | P2 | Every PDF download drops the source's bookmarks and page labels without saying so | `src/export/exportService.ts` | 1/1 | ask |
 | export-7 | P2 | Rotating a page strips the background, underline and strikethrough from its text boxes on export | `src/export/pdfElementRenderer.ts` | 1/1 | fixed |

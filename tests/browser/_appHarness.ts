@@ -3,8 +3,8 @@
  * its events and offers the saved session, exactly as `main.ts` starts it. For behaviour that lives in the wiring between
  * modules (what a close, an open or a restore leaves behind), where a test of one module with fakes proves nothing.
  *
- * `boot()` again is this harness's "reload": a new app over a fresh body and the same IndexedDB. Listeners the earlier app
- * put on `document` and `window` stay, so do not drive a second boot with the keyboard.
+ * `boot()` again is this harness's "reload": a new app over a fresh body and the same IndexedDB. The listeners the
+ * earlier app put on `document` and `window` when it started are taken off: two apps answered each key.
  */
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorkerShimUrl from '../../src/utils/pdf-worker-shim?worker&url';
@@ -16,11 +16,30 @@ import { loadState, type SavedState } from '../../src/infra/storage';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerShimUrl;
 
+let earlier = new AbortController();
+
+/** Run `start`; what it listens to on `document` and `window` ends with the next boot. */
+function listening<T>(start: () => T): T {
+  const { signal } = earlier;
+  const targets: EventTarget[] = [document, window];
+  for (const target of targets) {
+    const add = target.addEventListener.bind(target);
+    target.addEventListener = (type: string, fn: EventListenerOrEventListenerObject | null, opts?: boolean | AddEventListenerOptions) => {
+      add(type, fn, { signal, ...(typeof opts === 'object' ? opts : { capture: opts }) });
+    };
+  }
+  try { return start(); } finally {
+    for (const target of targets) delete (target as { addEventListener?: unknown }).addEventListener; // the prototype's again
+  }
+}
+
 export async function boot(): Promise<PDFTurboApp> {
+  earlier.abort();
+  earlier = new AbortController();
   const body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(indexHtml)?.[1] ?? '';
   document.body.innerHTML = body.replace(/<script[\s\S]*?<\/script>/gi, '');
   await initI18n();
-  return new PDFTurboApp();
+  return listening(() => new PDFTurboApp());
 }
 
 export const byId = <T extends HTMLElement = HTMLElement>(id: string): T => {

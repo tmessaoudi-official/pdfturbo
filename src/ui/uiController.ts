@@ -336,6 +336,24 @@ fillBucketBtn:    document.getElementById('fillBucketBtn')    as HTMLButtonEleme
     this._changed();
   }
 
+  private _modeToggles(): Array<[HTMLButtonElement, ToolMode]> {
+    const r = this.refs;
+    return [
+      [r.selectBtn, 'select'],
+      [r.addTextBtn, 'addText'], [r.addSignatureBtn, 'addSignature'], [r.addImageBtn, 'addImage'],
+      [r.addCodeBtn, 'addCode'],
+      [r.highlightBtn, 'drawHighlight'], [r.arrowBtn, 'drawArrow'], [r.rectBtn, 'drawRect'],
+      [r.circleBtn, 'drawEllipse'], [r.freehandBtn, 'drawFreehand'], [r.commentBtn, 'addComment'],
+      [r.redactBtn, 'drawRedaction'], [r.cropBtn, 'crop'], [r.eraserBtn, 'drawErase'], [r.editTextBtn, 'editText'],
+      [r.fillBucketBtn, 'fillBucket'],
+    ];
+  }
+
+  /** Is this the button that turns `mode` on? */
+  isModeButton(el: Element, mode: ToolMode): boolean {
+    return this._modeToggles().some(([btn, m]) => m === mode && btn === el);
+  }
+
   updateModeButtons(mode: ToolMode): void {
     const r = this.refs;
     r.canvas.style.touchAction = mode.startsWith('draw') ? 'none' : 'pan-x pan-y';
@@ -375,16 +393,7 @@ fillBucketBtn:    document.getElementById('fillBucketBtn')    as HTMLButtonEleme
     }
     r.textModeBtn.classList.toggle('active', mode === 'addText' || mode === 'editText');
 
-    const toggles: [HTMLButtonElement, ToolMode][] = [
-      [r.selectBtn, 'select'],
-      [r.addTextBtn, 'addText'], [r.addSignatureBtn, 'addSignature'], [r.addImageBtn, 'addImage'],
-      [r.addCodeBtn, 'addCode'],
-      [r.highlightBtn, 'drawHighlight'], [r.arrowBtn, 'drawArrow'], [r.rectBtn, 'drawRect'],
-      [r.circleBtn, 'drawEllipse'], [r.freehandBtn, 'drawFreehand'], [r.commentBtn, 'addComment'],
-      [r.redactBtn, 'drawRedaction'], [r.cropBtn, 'crop'], [r.eraserBtn, 'drawErase'], [r.editTextBtn, 'editText'],
-      [r.fillBucketBtn, 'fillBucket'],
-    ];
-    toggles.forEach(([btn, m]) => btn.setAttribute('aria-pressed', String(mode === m)));
+    this._modeToggles().forEach(([btn, m]) => btn.setAttribute('aria-pressed', String(mode === m)));
     r.textModeBtn.setAttribute('aria-pressed', String(mode === 'addText' || mode === 'editText'));
 
     // `Record<ToolMode, …>` — NOT `Record<string, …>`. Typed loosely this map silently covered

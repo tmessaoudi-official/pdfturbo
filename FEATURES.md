@@ -122,7 +122,7 @@ _Last updated: 2026-12-22 · Version 1.1.0_
 ## Internationalisation & accessibility
 - Full EN / FR / AR localisation; Arabic RTL chrome mirroring and a shared char-level bidi engine
   (UAX#9) across overlay rendering, copy, search, and DOCX export
-- Keyboard shortcuts for all major tools; ARIA roles/labels; skip-nav; focus management
+- Keyboard shortcuts for all major tools; Enter places the chosen tool's item, or selects and then edits the focused one; ARIA roles/labels; skip-nav; focus management
 
 ---
 

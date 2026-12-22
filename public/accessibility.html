@@ -46,7 +46,7 @@
   <main>
     <!-- ENGLISH -->
     <div class="lc lc-en">
-      <p class="updated">Last updated: June 2026</p>
+      <p class="updated">Last updated: December 2026</p>
       <h2>Accessibility Statement</h2>
       <p class="status-badge">Partially conformant — WCAG 2.1 AA</p>
       <p>We are committed to making PDFturbo accessible to as many users as possible, including those using assistive technologies. Our target is WCAG 2.1 Level AA conformance.</p>
@@ -57,14 +57,15 @@
         <li>All modal dialogs use <code>role="dialog"</code>, <code>aria-modal="true"</code>, and <code>aria-labelledby</code>.</li>
         <li>Focus is trapped inside open modals (Tab / Shift+Tab cycles within) and returns to the trigger on close.</li>
         <li>The find-bar result count is announced via <code>aria-live="polite"</code>.</li>
-        <li>The app supports keyboard-only navigation (all tools accessible via keyboard shortcuts).</li>
+        <li>Menus, dialogs and buttons work with the keyboard, and most tools have a shortcut (press <kbd>?</kbd> for the list). With the keyboard alone you can place a text box, note, image, code, signature image, arrow, rectangle, circle, highlight or redaction box: turn the tool on and press <kbd>Enter</kbd>, and it appears in the middle of the visible page. <kbd>Tab</kbd> moves to an item, <kbd>Enter</kbd> selects it, the arrow keys move it, <kbd>Enter</kbd> again edits its text, and <kbd>Delete</kbd> removes it.</li>
         <li>The UI supports right-to-left layouts for Arabic.</li>
         <li>Color contrast meets WCAG AA for all interactive controls.</li>
         <li>PDF text is selectable and copyable via the text layer (active in Select mode). Hyperlinks in PDFs are clickable.</li>
       </ul>
       <h3>Known limitations</h3>
       <ul>
-        <li>The drawing canvas for signatures and freehand drawing is not fully accessible to screen-reader users.</li>
+        <li>These need a mouse, a pen or a finger: drawing freehand or drawing a signature (you can import a picture of it instead), the eraser, the fill bucket, resizing or turning an item, choosing the text of the PDF to edit, and marking where a certificate signature is shown. A box placed with the keyboard has a fixed size, so a redaction box may not cover all of what you want to hide: check it before you export.</li>
+        <li>The page itself is a picture with a text layer over it. A screen reader can read that text but is not told about the drawings and images of the page.</li>
       </ul>
       <h3>Feedback and contact</h3>
       <p>If you encounter accessibility barriers, please contact us at: <a href="mailto:takieddine.messaoudi.official@gmail.com">takieddine.messaoudi.official@gmail.com</a></p>
@@ -73,7 +74,7 @@
 
     <!-- FRENCH -->
     <div class="lc lc-fr" style="display:none">
-      <p class="updated">Dernière mise à jour : juin 2026</p>
+      <p class="updated">Dernière mise à jour : décembre 2026</p>
       <h2>Déclaration d'accessibilité</h2>
       <p class="status-badge">Partiellement conforme — WCAG 2.1 AA</p>
       <p>Nous nous engageons à rendre PDFturbo accessible au plus grand nombre, y compris aux utilisateurs ayant recours à des technologies d'assistance. Notre objectif est la conformité WCAG 2.1 Niveau AA.</p>
@@ -84,14 +85,15 @@
         <li>Toutes les boîtes de dialogue utilisent <code>role="dialog"</code>, <code>aria-modal="true"</code> et <code>aria-labelledby</code>.</li>
         <li>Le focus est piégé dans les modales ouvertes (Tab / Maj+Tab cycles interne) et retourne au déclencheur à la fermeture.</li>
         <li>Le nombre de résultats de recherche est annoncé via <code>aria-live="polite"</code>.</li>
-        <li>L'application supporte la navigation au clavier uniquement.</li>
+        <li>Les menus, les boîtes de dialogue et les boutons s'utilisent au clavier, et la plupart des outils ont un raccourci (appuyez sur <kbd>?</kbd> pour la liste). Au clavier seul, vous pouvez placer une zone de texte, une note, une image, un code, une image de signature, une flèche, un rectangle, un cercle, un surlignage ou un cadre de caviardage : activez l'outil et appuyez sur <kbd>Entrée</kbd>, l'élément apparaît au milieu de la page visible. <kbd>Tab</kbd> mène à un élément, <kbd>Entrée</kbd> le sélectionne, les flèches le déplacent, <kbd>Entrée</kbd> à nouveau modifie son texte et <kbd>Suppr</kbd> le supprime.</li>
         <li>L'interface supporte les mises en page de droite à gauche (arabe).</li>
         <li>Le contraste des couleurs respecte le niveau AA pour tous les contrôles interactifs.</li>
         <li>Le texte des PDF est sélectionnable et copiable via la couche de texte (active en mode Sélection). Les hyperliens dans les PDF sont cliquables.</li>
       </ul>
       <h3>Limitations connues</h3>
       <ul>
-        <li>Le canvas de dessin (signatures et tracé libre) n'est pas entièrement accessible aux utilisateurs de lecteurs d'écran.</li>
+        <li>Il faut une souris, un stylet ou le doigt pour : dessiner à main levée ou dessiner une signature (vous pouvez en importer une image), la gomme, le seau de remplissage, redimensionner ou tourner un élément, choisir le texte du PDF à modifier et marquer l'endroit où s'affiche une signature par certificat. Un cadre placé au clavier a une taille fixe : un cadre de caviardage peut ne pas couvrir tout ce que vous voulez masquer, vérifiez-le avant d'exporter.</li>
+        <li>La page elle-même est une image avec une couche de texte par-dessus. Un lecteur d'écran peut lire ce texte, mais les dessins et les images de la page ne lui sont pas décrits.</li>
       </ul>
       <h3>Retours et contact</h3>
       <p>Si vous rencontrez des obstacles à l'accessibilité, contactez-nous à : <a href="mailto:takieddine.messaoudi.official@gmail.com">takieddine.messaoudi.official@gmail.com</a></p>
@@ -100,7 +102,7 @@
 
     <!-- ARABIC -->
     <div class="lc lc-ar" dir="rtl" style="display:none">
-      <p class="updated">آخر تحديث: يونيو 2026</p>
+      <p class="updated">آخر تحديث: ديسمبر 2026</p>
       <h2>بيان إمكانية الوصول</h2>
       <p class="status-badge">مطابقة جزئية — WCAG 2.1 AA</p>
       <p>نلتزم بجعل PDFturbo في متناول أكبر عدد ممكن من المستخدمين، بمن فيهم من يستخدمون التقنيات المساعدة. هدفنا هو الامتثال لمعيار WCAG 2.1 المستوى AA.</p>
@@ -111,14 +113,15 @@
         <li>جميع مربعات الحوار تستخدم <code>role="dialog"</code> و<code>aria-modal="true"</code> و<code>aria-labelledby</code>.</li>
         <li>يُحبس التركيز داخل مربعات الحوار المفتوحة ويعود إلى العنصر المُشغِّل عند الإغلاق.</li>
         <li>عدد نتائج البحث يُعلَن عبر <code>aria-live="polite"</code>.</li>
-        <li>التطبيق يدعم التنقل بالكيبورد فقط.</li>
+        <li>تعمل القوائم ومربعات الحوار والأزرار بلوحة المفاتيح، ولمعظم الأدوات اختصار (اضغط <kbd>?</kbd> لعرض القائمة). بلوحة المفاتيح وحدها يمكنك وضع مربع نص أو ملاحظة أو صورة أو رمز أو صورة توقيع أو سهم أو مستطيل أو دائرة أو تمييز أو مربع حجب: فعّل الأداة واضغط <kbd>Enter</kbd> فيظهر العنصر في وسط الجزء المرئي من الصفحة. ينقلك <kbd>Tab</kbd> إلى العنصر، ويحدده <kbd>Enter</kbd>، وتحركه الأسهم، ويفتح <kbd>Enter</kbd> مرة أخرى نصه للتعديل، ويحذفه <kbd>Delete</kbd>.</li>
         <li>الواجهة تدعم تخطيطات من اليمين إلى اليسار للغة العربية.</li>
         <li>تباين الألوان يلبي مستوى AA لجميع عناصر التحكم التفاعلية.</li>
         <li>يمكن تحديد نص PDF ونسخه عبر طبقة النص (نشطة في وضع التحديد). الروابط التشعبية في ملفات PDF قابلة للنقر.</li>
       </ul>
       <h3>القيود المعروفة</h3>
       <ul>
-        <li>لوحة الرسم (التوقيعات والرسم الحر) ليست متاحة بالكامل لمستخدمي قارئات الشاشة.</li>
+        <li>تحتاج هذه إلى فأرة أو قلم أو إصبع: الرسم الحر أو رسم التوقيع (يمكنك استيراد صورة له بدلاً من ذلك)، والممحاة، وأداة التعبئة، وتغيير حجم عنصر أو تدويره، واختيار نص ملف PDF لتعديله، وتحديد مكان ظهور التوقيع بالشهادة. للمربع الموضوع بلوحة المفاتيح حجم ثابت، فقد لا يغطي مربع الحجب كل ما تريد إخفاءه: تحقق منه قبل التصدير.</li>
+        <li>الصفحة نفسها صورة فوقها طبقة نص. يستطيع قارئ الشاشة قراءة هذا النص، لكن رسوم الصفحة وصورها غير موصوفة له.</li>
       </ul>
       <h3>التعليقات والتواصل</h3>
       <p>إذا واجهت عوائق في إمكانية الوصول، يرجى التواصل معنا على: <a href="mailto:takieddine.messaoudi.official@gmail.com">takieddine.messaoudi.official@gmail.com</a></p>

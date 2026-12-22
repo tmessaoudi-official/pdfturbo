@@ -20,6 +20,10 @@ All notable changes to PDFturbo are documented here. This project follows
   to zoom the whole app, so the buttons left the screen.
 
 ### Changed
+- **Annotations can be placed and edited with the keyboard.** With a tool on, Enter places its item in the middle of the visible page.
+  Tab goes to an item, Enter selects it, the arrows move it, Enter again edits its text, Delete removes it. The
+  accessibility page said the app worked with the keyboard alone, and nothing could be placed; it now says what does and what
+  needs a pointer.
 - **A PDF that was locked can be exported.** It opened and could be annotated, and then every export failed. The copy is saved
   without the password, and the app says so; Lock PDF gives it a new one. Its pages can be inserted into another document
   too. What the browser stores of it stays locked.

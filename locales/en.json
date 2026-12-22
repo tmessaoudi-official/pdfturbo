@@ -341,6 +341,7 @@
         "Esc": "Select mode / cancel / close modal",
         "Del": "Remove selected element",
         "Arrows": "Nudge selected 1px",
+        "Enter": "Place the chosen item in the middle of the page; select the focused item, then edit it",
         "ShiftArrows": "Nudge selected 10px",
         "CtrlZ": "Undo",
         "CtrlY": "Redo",

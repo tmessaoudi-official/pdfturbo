@@ -341,6 +341,7 @@
         "Esc": "Mode sélection / annuler / fermer le modal",
         "Del": "Supprimer l'élément sélectionné",
         "Arrows": "Déplacer de 1px",
+        "Enter": "Placer l'élément choisi au milieu de la page ; sélectionner l'élément qui a le focus, puis le modifier",
         "ShiftArrows": "Déplacer de 10px",
         "CtrlZ": "Annuler",
         "CtrlY": "Rétablir",

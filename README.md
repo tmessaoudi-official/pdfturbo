@@ -85,7 +85,7 @@ A GitHub Actions workflow (`.github/workflows/deploy.yml`) handles deployment au
 - **Export options** — full PDF, single page PDF, page as PNG image
 - **Export preview** — see annotation positions before downloading
 - Pinch-to-zoom on mobile; Ctrl+Wheel on desktop
-- Keyboard shortcuts for all major tools
+- Keyboard shortcuts for all major tools; annotations can be placed, moved, edited and deleted without a pointer
 - PWA: installable, works offline for the app shell. Files only some documents need — the Arabic font,
   the OCR engine and languages, pdf.js's CJK CMaps, image decoders and colour profile, the QR scanner — are cached
   the first time they are used once the app has been opened before (not on the very first visit), so each needs one such
