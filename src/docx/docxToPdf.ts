@@ -18,6 +18,7 @@
  * export (docx-preview) is the documented future Approach B.
  */
 
+import { drawOrientedImage, jpegOrientation, orientationSwapsSides } from '../utils/jpegOrientation';
 import { PDFDocument, StandardFonts, rgb, type Color, type PDFFont, type PDFPage } from '@cantoo/pdf-lib';
 import { isDocTable, isDocImageBlock, type DocModel, type DocBlock, type DocParagraph, type DocTable, type DocCell } from './docModel';
 import { embedPngTolerant } from '../utils/pngEmbed';
@@ -522,9 +523,11 @@ export async function docModelToPdfBytes(
   /** Embed + draw one inline image, scaled to fit the content width, paginated like a tall line. */
   const drawImage = async (img: { dataB64: string; mime: 'image/png' | 'image/jpeg'; widthPt: number; heightPt: number }): Promise<void> => {
     let embedded;
+    let orientation = 1;
     try {
       const data = _b64ToBytes(img.dataB64);
       embedded = img.mime === 'image/png' ? await embedPngTolerant(doc, data) : await doc.embedJpg(data);
+      if (img.mime === 'image/jpeg') orientation = jpegOrientation(data);
     } catch {
       // Never fatal to the export — but COUNTED, so the editor can say an image is missing. This
       // `return` used to be silent, which pdf-lib 2.11.0's strict PNG decoder made reachable for
@@ -532,13 +535,15 @@ export async function docModelToPdfBytes(
       skippedImages++;
       return;
     }
-    let w = img.widthPt > 0 ? img.widthPt : embedded.width;
-    let h = img.heightPt > 0 ? img.heightPt : embedded.height;
+    // The editor's <img> turns a phone photo upright; a PDF reader does not.
+    const [ownW, ownH] = orientationSwapsSides(orientation) ? [embedded.height, embedded.width] : [embedded.width, embedded.height];
+    let w = img.widthPt > 0 ? img.widthPt : ownW;
+    let h = img.heightPt > 0 ? img.heightPt : ownH;
     if (w > contentW) { h *= contentW / w; w = contentW; } // never overflow the text column
     const maxH = pageHeight - 2 * margin;
     if (h > maxH) { w *= maxH / h; h = maxH; }
     if (y - h < margin) newPage();
-    page.drawImage(embedded, { x: margin, y: y - h, width: w, height: h });
+    drawOrientedImage(page, embedded, orientation, { x: margin, y: y - h, width: w, height: h });
     y -= h + paraGap;
   };
 

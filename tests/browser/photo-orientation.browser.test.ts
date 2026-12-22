@@ -9,6 +9,7 @@ import pdfjsWorkerShimUrl from '../../src/utils/pdf-worker-shim?worker&url';
 import { PDFDocument, rgb, StandardFonts, degrees } from '@cantoo/pdf-lib';
 import { renderElementToPdfLib } from '../../src/export/pdfElementRenderer';
 import { ImageElement } from '../../src/elements/imageElement';
+import { docModelToPdfBytes } from '../../src/docx/docxToPdf';
 import { DocumentLoader } from '../../src/ui/documentLoader';
 import { dataUrlToUint8Array } from '../../src/utils/binaryUtils';
 
@@ -98,5 +99,16 @@ describe('a photo with an EXIF orientation is exported as it is shown', () => {
     const c = await raster(bytes);
     expect([c.width, c.height]).toEqual([s.w, s.h]);
     expect(quadrants(c, 0, 0, s.w, s.h)).toEqual(s.quads);
+  });
+
+  it.each([1, 3, 6, 8])('in a Word document exported to PDF, orientation %i', async (o) => {
+    const src = toDataUrl(tagged(photo(), o));
+    const s = await shown(src);
+    // The size the editor shows, then none at all: the picture's own upright size.
+    for (const [widthPt, heightPt] of [[s.w, s.h], [0, 0]]) {
+      const image = { dataB64: src.split(',')[1], mime: 'image/jpeg' as const, widthPt, heightPt };
+      const { bytes } = await docModelToPdfBytes({ paragraphs: [], blocks: [{ kind: 'image', image, anchorId: 0 }] });
+      expect(quadrants(await raster(bytes), 72, 72, s.w, s.h)).toEqual(s.quads);
+    }
   });
 });
