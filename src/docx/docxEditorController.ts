@@ -40,6 +40,8 @@ export interface DocxEditorControllerOptions {
   download?: (bytes: Uint8Array, filename: string) => void;
   /** User-facing notice seam (e.g. app.reportError.info / .warn / .error). Optional. */
   notify?: (key: string, kind: 'info' | 'warn' | 'error') => void;
+  /** Ask before closing with unsaved changes; resolves true to close. Defaults to the browser's own dialog. */
+  confirmClose?: (messageKey: string) => Promise<boolean>;
 }
 
 export interface DocxEditorController {
@@ -47,7 +49,7 @@ export interface DocxEditorController {
   open(): void;
   /** Load bytes directly (file picker, drag-drop, or tests). */
   loadBytes(bytes: Uint8Array, filename: string): Promise<void>;
-  /** Close the editor + hide the modal (keeps the controller reusable). */
+  /** Close the editor + hide the modal without asking (keeps the controller reusable). */
   close(): void;
   /** Remove every DOM node the controller created. */
   destroy(): void;
@@ -92,6 +94,7 @@ export function createDocxEditorController(options: DocxEditorControllerOptions 
   const loadEditor = options.loadEditor ?? defaultLoadEditor;
   const download = options.download ?? anchorDownload;
   const notify = options.notify ?? (() => {});
+  const confirmClose = options.confirmClose ?? ((key: string): Promise<boolean> => Promise.resolve(window.confirm(t(key))));
 
   const input = document.createElement('input');
   input.type = 'file';
@@ -103,6 +106,7 @@ export function createDocxEditorController(options: DocxEditorControllerOptions 
   modal.className = 'docx-editor-modal';
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('aria-labelledby', 'docxEditorTitle');
   modal.style.display = 'none';
 
   const panel = document.createElement('div');
@@ -111,23 +115,29 @@ export function createDocxEditorController(options: DocxEditorControllerOptions 
   const header = document.createElement('div');
   header.className = 'docx-editor-header';
 
+  // The dialog outlives a language switch, so its strings carry their keys for applyTranslations.
   const title = document.createElement('span');
+  title.id = 'docxEditorTitle';
   title.className = 'docx-editor-title';
+  title.dataset.i18n = 'docxEditor.title';
   title.textContent = t('docxEditor.title');
 
   const exportPdfBtn = document.createElement('button');
   exportPdfBtn.type = 'button';
   exportPdfBtn.className = 'docx-editor-export-pdf btn';
+  exportPdfBtn.dataset.i18n = 'docxEditor.exportPdf';
   exportPdfBtn.textContent = t('docxEditor.exportPdf');
 
   const saveBtn = document.createElement('button');
   saveBtn.type = 'button';
   saveBtn.className = 'docx-editor-save btn';
+  saveBtn.dataset.i18n = 'docxEditor.save';
   saveBtn.textContent = t('docxEditor.save');
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'docx-editor-close btn';
+  closeBtn.dataset.i18nAria = 'docxEditor.close';
   closeBtn.setAttribute('aria-label', t('docxEditor.close'));
   closeBtn.textContent = '✕';
 
@@ -211,18 +221,35 @@ export function createDocxEditorController(options: DocxEditorControllerOptions 
       .catch(() => notify('docxEditor.pdfFailed', 'error'));
   };
 
-  const onClose = (): void => { close(); };
-  // #QA-2026-06-23 P1-3 — Esc closes; clicking the backdrop (outside the panel) closes.
-  const onModalKeydown = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape' && modal.style.display !== 'none') { e.stopPropagation(); close(); }
+  // Every way the user closes the dialog comes here: with unsaved changes they are asked first.
+  let asking = false;
+  const requestClose = async (): Promise<void> => {
+    if (!handle?.isDirty?.()) { close(); return; }
+    if (asking) return;
+    asking = true;
+    const ok = await confirmClose('docxEditor.confirmClose');
+    asking = false;
+    if (ok) close();
   };
-  const onModalClick = (e: MouseEvent): void => { if (e.target === modal) close(); };
+  const onClose = (): void => { void requestClose(); };
+  // #QA-2026-06-23 P1-3 — Esc closes; clicking the backdrop (outside the panel) closes. A press that
+  // began inside the panel (selecting text and letting go outside) is not a click on the backdrop.
+  let pressedInside = false;
+  const onModalPress = (e: MouseEvent): void => { pressedInside = e.target !== modal; };
+  const onModalKeydown = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && modal.style.display !== 'none') { e.stopPropagation(); void requestClose(); }
+  };
+  const onModalClick = (e: MouseEvent): void => {
+    if (e.target === modal && !pressedInside) void requestClose();
+    pressedInside = false;
+  };
 
   input.addEventListener('change', onInputChange);
   exportPdfBtn.addEventListener('click', onExportPdf);
   saveBtn.addEventListener('click', onSave);
   closeBtn.addEventListener('click', onClose);
   modal.addEventListener('keydown', onModalKeydown);
+  modal.addEventListener('mousedown', onModalPress, true); // capture: some controls stop the event
   modal.addEventListener('click', onModalClick);
 
   function close(): void {
@@ -243,6 +270,7 @@ export function createDocxEditorController(options: DocxEditorControllerOptions 
       saveBtn.removeEventListener('click', onSave);
       closeBtn.removeEventListener('click', onClose);
       modal.removeEventListener('keydown', onModalKeydown);
+      modal.removeEventListener('mousedown', onModalPress, true);
       modal.removeEventListener('click', onModalClick);
       releaseFocusTrap?.();
       releaseFocusTrap = null;

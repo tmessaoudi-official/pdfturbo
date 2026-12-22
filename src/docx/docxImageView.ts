@@ -16,6 +16,7 @@ export function createDocxImageView(node: PMNode, view: EditorView, getPos: () =
 
   const img = document.createElement('img');
   img.setAttribute('data-docx-image', '1');
+  img.alt = t('docxEditor.image');
   const apply = (nn: PMNode): void => {
     img.src = `data:${nn.attrs.mime as string};base64,${nn.attrs.dataB64 as string}`;
     const w = nn.attrs.widthPt as number;

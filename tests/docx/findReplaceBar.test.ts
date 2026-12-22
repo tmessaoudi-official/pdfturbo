@@ -102,3 +102,15 @@ describe('findReplaceBar', () => {
     expect(caseBtn.classList.contains('active')).toBe(true);
   });
 });
+
+describe('Escape in the bar', () => {
+  it.each(['.fr-find', '.fr-replace', '.fr-next'])('on %s closes the bar and goes no further', sel => {
+    mount('hello');
+    let reached = 0;
+    document.body.addEventListener('keydown', () => { reached += 1; }, { once: true });
+    bar.open(true);
+    q<HTMLElement>(sel).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(bar.isOpen()).toBe(false);
+    expect(reached).toBe(0);
+  });
+});

@@ -10,6 +10,8 @@ import { createDocxEditorController } from '../../src/docx/docxEditorController'
 import type { DocxEditorHandle } from '../../src/docx/docxProseMirror';
 import { parseDocModel, paragraphText } from '../../src/docx/docModel';
 import { openOpc, getDocumentXml } from '../../src/docx/opcEdit';
+import { initI18n, changeLanguage } from '../../src/utils/i18n';
+import fr from '../../locales/fr.json';
 
 async function makeDocx(text: string): Promise<Uint8Array> {
   const doc = new Document({ sections: [{ children: [new Paragraph({ children: [new TextRun({ text })] })] }] });
@@ -243,5 +245,100 @@ describe('createDocxEditorController', () => {
     c.destroy();
     expect(document.querySelector('input[data-docx-editor-input]')).toBeNull();
     expect(document.querySelector('.docx-editor-modal')).toBeNull();
+  });
+});
+
+describe('closing with unsaved changes', () => {
+  const modal = (): HTMLElement => document.querySelector('.docx-editor-modal') as HTMLElement;
+  const isOpen = (): boolean => modal().style.display !== 'none';
+  const escape = (): KeyboardEvent => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  /** The real editor on a one-paragraph document, and what the user answers when asked. */
+  async function openReal(answer: boolean) {
+    let handle: DocxEditorHandle | undefined;
+    const confirmClose = vi.fn(() => Promise.resolve(answer));
+    const c = createDocxEditorController({
+      confirmClose,
+      download: vi.fn(),
+      loadEditor: async (host, bytes) => (handle = (await import('../../src/docx/docxProseMirror')).mountDocxEditor(host, bytes)),
+    });
+    await c.loadBytes(await makeDocx('Hello'), 'a.docx');
+    if (!handle) throw new Error('not mounted');
+    const view = handle.view;
+    return { c, confirmClose, type: () => view.dispatch(view.state.tr.insertText('typed ', 1)), text: () => view.state.doc.textContent };
+  }
+
+  it.each([
+    ['Escape', () => { modal().dispatchEvent(escape()); }],
+    ['the backdrop', () => { modal().dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); modal().click(); }],
+    ['the close button', () => { document.querySelector<HTMLButtonElement>('.docx-editor-close')?.click(); }],
+  ])('%s asks first, and keeps the document when the answer is no', async (_name, gesture) => {
+    const e = await openReal(false);
+    try {
+      e.type();
+      gesture();
+      expect(e.confirmClose).toHaveBeenCalledExactlyOnceWith('docxEditor.confirmClose');
+      await Promise.resolve();
+      expect(isOpen()).toBe(true);
+      expect(e.text()).toBe('typed Hello');
+    } finally { e.c.destroy(); }
+  });
+  it('closes when the answer is yes', async () => {
+    const e = await openReal(true);
+    try {
+      e.type();
+      modal().dispatchEvent(escape());
+      await vi.waitFor(() => expect(isOpen()).toBe(false));
+    } finally { e.c.destroy(); }
+  });
+  it('does not ask when nothing changed, nor after a save', async () => {
+    const e = await openReal(false);
+    try {
+      e.type();
+      document.querySelector<HTMLButtonElement>('.docx-editor-save')?.click();
+      modal().dispatchEvent(escape());
+      expect(isOpen()).toBe(false);
+      expect(e.confirmClose).not.toHaveBeenCalled();
+    } finally { e.c.destroy(); }
+  });
+  it('Escape in the find bar or the link field leaves the editor open and asks nothing', async () => {
+    const e = await openReal(true);
+    try {
+      e.type();
+      for (const sel of ['.fr-find', '.docx-tb-linkinput']) document.querySelector(sel)?.dispatchEvent(escape());
+      expect(isOpen()).toBe(true);
+      expect(e.confirmClose).not.toHaveBeenCalled();
+    } finally { e.c.destroy(); }
+  });
+  it('letting go of the mouse outside after pressing inside does not close', async () => {
+    const e = await openReal(true);
+    try {
+      document.querySelector('.docx-editor-mount')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      modal().click(); // the browser sends the click to the common ancestor
+      expect(isOpen()).toBe(true);
+      modal().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      modal().click();
+      expect(isOpen()).toBe(false);
+    } finally { e.c.destroy(); }
+  });
+});
+
+describe('the dialog\u2019s name and language', () => {
+  it('is named by its title, and follows a language switch', async () => {
+    await initI18n();
+    const c = createDocxEditorController();
+    try {
+      const modal = document.querySelector('.docx-editor-modal');
+      const title = document.getElementById(modal?.getAttribute('aria-labelledby') ?? '');
+      expect(title?.textContent).toBe('Edit Word document');
+      await changeLanguage('fr');
+      expect(title?.textContent).toBe(fr.docxEditor.title);
+      expect(document.querySelector('.docx-editor-save')?.textContent).toBe(fr.docxEditor.save);
+      expect(document.querySelector('.docx-editor-export-pdf')?.textContent).toBe(fr.docxEditor.exportPdf);
+      expect(document.querySelector('.docx-editor-close')?.getAttribute('aria-label')).toBe(fr.docxEditor.close);
+      expect(document.querySelector('.docx-editor-close')?.textContent).toBe('✕');
+    } finally {
+      await changeLanguage('en');
+      c.destroy();
+    }
   });
 });

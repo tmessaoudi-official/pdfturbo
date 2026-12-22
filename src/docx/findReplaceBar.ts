@@ -47,11 +47,13 @@ export function buildFindReplaceBar(view: EditorView): FindReplaceBar {
   findInput.type = 'text';
   findInput.className = 'fr-find';
   findInput.placeholder = t('findReplace.find');
+  findInput.setAttribute('aria-label', t('findReplace.find'));
 
   const replaceInput = document.createElement('input');
   replaceInput.type = 'text';
   replaceInput.className = 'fr-replace';
   replaceInput.placeholder = t('findReplace.replace');
+  replaceInput.setAttribute('aria-label', t('findReplace.replace'));
 
   const run = (cmd: Command): void => {
     cmd(view.state, view.dispatch.bind(view), view);
@@ -116,9 +118,6 @@ export function buildFindReplaceBar(view: EditorView): FindReplaceBar {
     if (e.key === 'Enter') {
       e.preventDefault();
       run(e.shiftKey ? findPrev() : findNext());
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      close();
     }
   });
   replaceInput.addEventListener('input', () => run(setReplacement(replaceInput.value)));
@@ -126,10 +125,14 @@ export function buildFindReplaceBar(view: EditorView): FindReplaceBar {
     if (e.key === 'Enter') {
       e.preventDefault();
       run(replaceCurrent());
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      close();
     }
+  });
+  // Escape anywhere in the bar closes the bar, and only the bar: the dialog around it listens for Escape too.
+  dom.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
   });
 
   findRow.append(findInput, caseBtn, wordBtn, regexBtn, counter, prevBtn, nextBtn, closeBtn);

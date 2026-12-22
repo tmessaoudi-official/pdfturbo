@@ -5,6 +5,7 @@ import { PDFTurboApp } from './core/pdfTurboApp';
 import { LogBuffer } from './core/logBuffer';
 import { installGlobalErrorBoundary } from './core/globalErrorBoundary';
 import { initI18n, changeLanguage, onLanguageChanged, t, getCurrentLang } from './utils/i18n';
+import { confirmDestructive } from './ui/confirmDialog';
 import { padUrlFor } from './ui/signatureSources';
 import { applyPhonePadFlag } from './ui/phonePadGate';
 import { registerSW } from 'virtual:pwa-register';
@@ -166,6 +167,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!docxController) {
         const { createDocxEditorController } = await import('./docx/docxEditorController');
         docxController = createDocxEditorController({
+          confirmClose: messageKey => confirmDestructive({ messageKey }),
           notify: (key, kind) =>
             kind === 'error'
               ? app.reportError.error(key)
