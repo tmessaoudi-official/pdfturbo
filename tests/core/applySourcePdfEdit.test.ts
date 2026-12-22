@@ -22,6 +22,7 @@ type FakeApp = {
   documentModel: { sourcePdfs: Map<string, SourcePdf> };
   historyManager: HistoryManager;
   _thumbnailPanel: undefined;
+  _textSearch: { clearCache: Mock };
   reportError: { info: Mock; warn: Mock; error: Mock; silent: Mock };
   autosave: Mock;
   _renderCurrentPage: Mock;
@@ -36,6 +37,7 @@ function makeApp(): { app: FakeApp; src: SourcePdf } {
     documentModel: { sourcePdfs: new Map([['s1', src]]) },
     historyManager: new HistoryManager(50, () => {}),
     _thumbnailPanel: undefined,
+    _textSearch: { clearCache: vi.fn() },
     reportError: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), silent: vi.fn() },
     autosave: vi.fn(),
     _renderCurrentPage: vi.fn().mockResolvedValue(undefined),
@@ -65,6 +67,17 @@ describe('_applySourcePdfEdit — TOCTOU / identity guard (M0 #5)', () => {
     expect((src as unknown as { doc: unknown }).doc).toBe(newDoc);
     expect(app.historyManager.canUndo()).toBe(true);
     expect(app._renderCurrentPage).toHaveBeenCalled();
+  });
+
+  it('Find reads the new text after an edit, its undo and its redo (trueedit-15, core-13)', async () => {
+    const { app, src } = makeApp();
+    (pdfjsLib.getDocument as unknown as Mock).mockReturnValue({ promise: Promise.resolve({ loadingTask: { destroy: vi.fn() } }) });
+    await run(app, src, new Uint8Array([9, 9]));
+    expect(app._textSearch.clearCache).toHaveBeenCalledTimes(1);
+    app.historyManager.undo();
+    expect(app._textSearch.clearCache).toHaveBeenCalledTimes(2);
+    app.historyManager.redo();
+    expect(app._textSearch.clearCache).toHaveBeenCalledTimes(3);
   });
 
   it('discards the edit when the source is removed mid-parse', async () => {

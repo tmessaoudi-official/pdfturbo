@@ -610,6 +610,7 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
     // The edit was computed from a parse of `before.bytes` that passed the viewer check (WS8).
     inheritViewerVerdict(before.bytes, newBytes);
     const onUpdate = () => {
+      this._textSearch.clearCache(); // Find must read the page's new text, after an undo or a redo too
       this._thumbnailPanel?.invalidateThumb(pageId);
       void this._thumbnailPanel?.render();
       this.autosave();
