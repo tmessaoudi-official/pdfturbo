@@ -5,6 +5,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { TextSelection } from 'prosemirror-state';
 import type { Node as PMNode } from 'prosemirror-model';
+import { CellSelection, mergeCells, splitCell } from 'prosemirror-tables';
 import { docModelToPdfBytes } from '../../src/docx/docxToPdf';
 import { mountDocxEditor, type DocxEditorHandle } from '../../src/docx/docxProseMirror';
 import { makeDocx, bodyBlocks, part, parts, P, R, L, TC, TR, TBL, SECT, DRAWING } from './docxPackage';
@@ -478,5 +479,29 @@ describe('a picture of the body', () => {
     expect(part(h.save())).toBe(part(bytes));
     h.view.dispatch(h.view.state.tr.insertText('+', find(h, 'end') + 3));
     expect(part(h.save())).toBe(part(bytes).replace('end<', 'end+<'));
+  });
+});
+
+describe('splitting an empty merged cell', () => {
+  /** Every cell of the saved file, by the tags of its children. */
+  const cells = (bytes: Uint8Array) => Array.from(new DOMParser().parseFromString(part(bytes, 'word/document.xml'), 'application/xml')
+    .getElementsByTagName('w:tc')).map(tc => Array.from(tc.children).map(e => e.tagName).filter(tag => tag !== 'w:tcPr'));
+
+  it('writes a paragraph in both cells: without one, Word calls the file damaged', () => {
+    const h = edit(makeDocx(TBL(2, TR(TC('<w:p/>', '<w:gridSpan w:val="2"/>')) + TR(TC(P('a')) + TC(P('b')))) + P('end') + SECT));
+    select(h, find(h, n => n.type.name === 'table_cell') + 2);
+    expect(splitCell(h.view.state, h.view.dispatch)).toBe(true);
+    expect(cells(h.save())).toEqual([['w:p'], ['w:p'], ['w:p'], ['w:p']]);
+  });
+
+  it('merged in the editor and split again', () => {
+    const h = edit(makeDocx(TBL(2, TR(TC('<w:p/>') + TC('<w:p/>'))) + P('end') + SECT));
+    const at: number[] = [];
+    h.view.state.doc.descendants((n, pos) => { if (n.type.name === 'table_cell') at.push(pos); });
+    h.view.dispatch(h.view.state.tr.setSelection(CellSelection.create(h.view.state.doc, at[0], at[1])));
+    expect(mergeCells(h.view.state, h.view.dispatch)).toBe(true);
+    h.save();
+    expect(splitCell(h.view.state, h.view.dispatch)).toBe(true);
+    expect(cells(h.save())).toEqual([['w:p'], ['w:p']]);
   });
 });

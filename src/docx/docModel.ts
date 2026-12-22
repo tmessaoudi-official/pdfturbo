@@ -1051,12 +1051,15 @@ class SavePass {
           continue;
         }
         const at = col;
-        const tc = take(this.ix.elOf(cell.src, 'w:tc'))
+        const own = take(this.ix.elOf(cell.src, 'w:tc'));
+        const tc = own
           ?? newCell(this.ix.elOf(homes?.get(cell)?.cell, 'w:tc')
             ?? likeRow.find(c => c.col === at && c.vMerge !== 'continue')?.tc ?? out[out.length - 1]);
         // An unused restart (a merge of one row) in the source is left alone.
         put(tc, span, deep > 1 ? 'restart' : cellVMerge(tc) === 'restart' && spans(this.baseCells.get(cell.src ?? '') ?? cell) === spans(cell) ? 'restart' : null);
-        this.cell(tc, cell);
+        // Two cells split from one carry its identity: the second is new, and empty until it is written.
+        if (own) this.cell(tc, cell);
+        else this.container(tc, cell.blocks);
         if (deep > 1) for (let k = at; k < at + span && k < width; k++) { down[k] = deep - 1; downSpan[k] = span; }
       }
       if (out.length === 0) { // only skipped columns are left, and a row must have a cell
