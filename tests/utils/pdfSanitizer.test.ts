@@ -117,6 +117,10 @@ describe('sanitizePdf', () => {
       associatedFiles: true,
       pieceInfo: true,
       documentId: true,
+      // No picture and no remote address in the fixture either; tests/utils/jpegMetadata.test.ts and
+      // pdfSanitizerActions.test.ts turn these two on.
+      imageMetadata: false,
+      externalReferences: false,
     });
   });
 

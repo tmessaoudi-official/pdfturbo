@@ -4,7 +4,7 @@
  * No new dependency; pdf-lib is dynamically imported like the rest of the export
  * layer so it stays out of the initial bundle.
  *
- * What it removes:
+ * What it removes (an action, wherever it sits; metadata, on any object):
  *  - /Info document-information dictionary (Title/Author/Subject/Keywords/
  *    Producer/Creator/CreationDate/ModDate) — incl. pdf-lib's own producer stamp.
  *  - XMP /Metadata streams on EVERY object — catalog, pages, form and image XObjects, fonts
@@ -24,9 +24,17 @@
  *    executes script (/S /JavaScript, /S /Rendition carrying /JS) or reaches OUTSIDE the
  *    document without one: /S /SubmitForm (posts form data to a URL), /S /Launch (starts an
  *    external application), /S /GoToR and /S /GoToE (open another document), /S /ImportData
- *    (reads a file into the form) [developer ruling, 2026-09-05]. A continuation chained
- *    behind a removed action is promoted into its place, so hyperlink /A actions
- *    (/S /URI, /S /GoTo, /S /Named) SURVIVE even when a script preceded them.
+ *    (reads a file into the form) [developer ruling, 2026-09-05], /S /Thread naming a file. A
+ *    continuation chained behind a removed action is promoted into its place, so hyperlink /A
+ *    actions (/S /URI, /S /GoTo, /S /Named) SURVIVE even when a script preceded them.
+ *  - The same actions under ANY other key or in any array: a page navigation node's /NA and /PA
+ *    (/PresSteps), a link's /PA, a key no specification names. The every-dictionary pass knows an
+ *    action by its /S, not by where it hangs.
+ *  - Remote addresses in what stays: the /F of a stream whose data lives in another file, and the
+ *    URL or network-share name of a media clip, a movie or any other file specification.
+ *  - What a photo carries beside its pixels, in every JPEG stream: EXIF (position, owner, device),
+ *    XMP, Photoshop/IPTC blocks, comments and pictures appended after the image ends. The JPEG is
+ *    not re-encoded, and its EXIF Orientation goes without turning it: PDF readers never apply it.
  *  - /FileAttachment ("paperclip") annotations, together with their /Popup (on whichever page
  *    it is listed) and the /FS→/EF file they carry, so the attached bytes leave the FILE and not
  *    only the annotation list — including a paperclip listed on no page and reached only through
@@ -46,11 +54,13 @@
  *    (attached files) name trees; other Names sub-trees (e.g. /Dests) survive.
  *  - The trailer /ID (a privacy/tracking document identifier).
  *
- * It does NOT touch page content streams, AcroForm field values, hyperlink actions, or
- * annotations' visual appearance — only metadata, active-content and egress vectors. Not
- * stripped, and deliberately: /S /Rendition WITHOUT /JS, /Sound, /Movie, /GoTo3DView and
- * /RichMediaExecute are media playback inside the document, and stripping them would delete
- * legitimate content. They are NOT inert, and an earlier version of this comment said pdf.js runs
+ * It does NOT touch page content streams (a picture written INLINE in one keeps its bytes, EXIF
+ * included), a JPEG 2000 picture's own metadata boxes, AcroForm field values, hyperlink actions,
+ * a comment's author, dates and text, or annotations' visual appearance — only metadata,
+ * active-content and egress vectors. Not stripped, and deliberately: /S /Rendition WITHOUT /JS,
+ * /Sound, /Movie, /GoTo3DView and /RichMediaExecute are media playback inside the document, and
+ * stripping them would delete legitimate content; the media files they play stay with them (a
+ * clip's /EF, a RichMedia annotation's /Assets), and a clip may still NAME a local file. They are NOT inert, and an earlier version of this comment said pdf.js runs
  * none of them: pdf.js's `MediaAnnotationElement` loads and plays a clip when its button is
  * clicked (`pdf.mjs`, `#load` on "click"). What they cannot do is reach outside the document on
  * their own — the reason they are kept is that playback needs a click and stays in-document, not
@@ -67,6 +77,7 @@
 import type { PDFDict as PDFDictT, PDFArray as PDFArrayT } from '@cantoo/pdf-lib';
 import { sweepUnreachableObjects } from './pdfObjectGc';
 import { loadPdfDocument } from './pdfLoadGuard';
+import { stripJpegMetadata } from './jpegMetadata';
 
 export interface SanitizeReport {
   /** /Info dictionary had ≥1 entry and was cleared. */
@@ -93,7 +104,8 @@ export interface SanitizeReport {
   annotActions: boolean;
   /**
    * A non-JavaScript EGRESS action removed from an annotation, form field or bookmark:
-   * /SubmitForm, /Launch, /GoToR, /GoToE or /ImportData [developer ruling, 2026-09-05].
+   * /SubmitForm, /Launch, /GoToR, /GoToE, /ImportData [developer ruling, 2026-09-05], or a /Thread
+   * that names another file.
    * Counted separately from `annotActions` so the toast's artifact count says which it found.
    */
   externalActions: boolean;
@@ -115,6 +127,10 @@ export interface SanitizeReport {
   pieceInfo: boolean;
   /** Trailer /ID document identifier cleared. */
   documentId: boolean;
+  /** EXIF, XMP, Photoshop or other metadata blocks taken out of ≥1 JPEG picture. */
+  imageMetadata: boolean;
+  /** A remote address cut from something that stays: a stream's external file, a media clip's or movie's URL. */
+  externalReferences: boolean;
 }
 
 export interface SanitizeResult {
@@ -138,7 +154,9 @@ export function anyRemoved(r: SanitizeReport): boolean {
     r.pageMetadata ||
     r.associatedFiles ||
     r.pieceInfo ||
-    r.documentId
+    r.documentId ||
+    r.imageMetadata ||
+    r.externalReferences
   );
 }
 
@@ -157,7 +175,10 @@ export class SanitizeRefusedError extends Error {
 }
 
 export async function sanitizePdf(input: Uint8Array): Promise<SanitizeResult> {
-  const { PDFName, PDFDict, PDFArray, PDFRef, PDFStream, PDFInvalidObject } = await import('@cantoo/pdf-lib');
+  const {
+    PDFName, PDFDict, PDFArray, PDFRef, PDFStream, PDFRawStream, PDFString, PDFHexString, PDFNull, PDFInvalidObject,
+    decodePDFRawStream,
+  } = await import('@cantoo/pdf-lib');
   // updateMetadata:false — otherwise pdf-lib re-stamps Producer + ModDate into
   // /Info at load time, re-injecting the very identifying metadata we strip.
   const doc = await loadPdfDocument(input, { updateMetadata: false, viewerCheck: false });
@@ -179,6 +200,8 @@ export async function sanitizePdf(input: Uint8Array): Promise<SanitizeResult> {
     associatedFiles: false,
     pieceInfo: false,
     documentId: false,
+    imageMetadata: false,
+    externalReferences: false,
   };
 
   const NAME_A = PDFName.of('A');
@@ -203,6 +226,9 @@ export async function sanitizePdf(input: Uint8Array): Promise<SanitizeResult> {
   const NAME_TYPE = PDFName.of('Type');
   const NAME_ANNOT = PDFName.of('Annot');
   const NAME_RECT = PDFName.of('Rect');
+  const NAME_F = PDFName.of('F');
+  const NAME_FILTER = PDFName.of('Filter');
+  const NAME_DECODE_PARMS = PDFName.of('DecodeParms');
   let associatedFiles = false;
   let fileAttachments = false;
   let pieceInfo = false;
@@ -290,9 +316,12 @@ export async function sanitizePdf(input: Uint8Array): Promise<SanitizeResult> {
     return s === NAME_RENDITION && v.get(NAME_JS_ENTRY) !== undefined;
   };
 
-  /** Does this action reach outside the document? `/S` resolved, same as above. */
-  const isEgressAction = (v: unknown): boolean =>
-    v instanceof PDFDict && EGRESS_SUBTYPES.has(ctx.lookup(v.get(NAME_S)) as never);
+  /** Does this action reach outside the document? `/S` resolved, same as above. A /Thread does when it names a file. */
+  const isEgressAction = (v: unknown): boolean => {
+    if (!(v instanceof PDFDict)) return false;
+    const s = ctx.lookup(v.get(NAME_S));
+    return EGRESS_SUBTYPES.has(s as never) || (s === PDFName.of('Thread') && v.has(NAME_F));
+  };
 
   /** Script or egress: the whole set the splice removes. */
   const isStrippedAction = (v: unknown): boolean => isScriptAction(v) || isEgressAction(v);
@@ -335,6 +364,7 @@ export async function sanitizePdf(input: Uint8Array): Promise<SanitizeResult> {
     // private `context`), so the walk goes through `object | undefined` and the type-only aliases
     // the rest of this module already uses — the same dodge as the /Outlines walk below.
     const resolved = ctx.lookup(value as never) as object | undefined;
+    if (resolved === PDFNull) return []; // what the every-dictionary pass leaves where an array held an action
     if (resolved instanceof PDFArray) {
       // Arrays are memoised, not merely marked: `seen` recorded dicts only, so an array that
       // contained ITSELF recursed until `RangeError` (fail-closed, but the CHANGELOG said cycles
@@ -556,11 +586,73 @@ export async function sanitizePdf(input: Uint8Array): Promise<SanitizeResult> {
   // after sanitize with every flag false [WS7 round 9, both P1]. XMP, /PieceInfo and /AF are
   // likewise legal on objects no walk visits (XObjects, fonts). One pass over every dictionary in
   // the file closes the CLASS, for the keys whose meaning is the same wherever they appear; /A is
-  // not among them (a structure element's /A is an attribute dictionary), so the action splice
-  // runs only on annotation-shaped dicts. Direct dicts nested inside an indirect object are
-  // visited too; references are not followed, because every indirect object is enumerated.
+  // not among them (a structure element's /A is an attribute dictionary), so there and under every
+  // other key the VALUE decides: `cutActions` takes out what is an action by its own /S. Direct
+  // dicts nested inside an indirect object are visited too; references are not followed, because
+  // every indirect object is enumerated.
   const isAnnotation = (d: PDFDictT): boolean =>
     ctx.lookup(d.get(NAME_TYPE)) === NAME_ANNOT || (d.has(NAME_RECT) && d.has(NAME_SUBTYPE));
+  /** A structure element's /S is its tag, which the author may have called anything, /Launch included. */
+  const isStructElem = (d: PDFDictT): boolean =>
+    ctx.lookup(d.get(NAME_TYPE)) === PDFName.of('StructElem')
+    || (!d.has(NAME_TYPE) && d.has(PDFName.of('P')) && (d.has(PDFName.of('K')) || d.has(PDFName.of('Pg'))));
+  /** Keys that hold an action and never a structure element, so nothing under them can pass for one. */
+  const ACTION_KEYS = new Set([NAME_A, NAME_NEXT, PDFName.of('PA'), PDFName.of('NA')]);
+  const isLooseAction = (value: unknown, key?: typeof NAME_A): boolean => {
+    const target = ctx.lookup(value as never) as object | undefined;
+    return isStrippedAction(target)
+      && ((key !== undefined && ACTION_KEYS.has(key)) || !isStructElem(target as unknown as PDFDictT));
+  };
+  const looseSeen = new Set<unknown>();
+  const looseMemo = new Map<object, unknown[] | null>();
+  const survivorsOf = (value: unknown): unknown[] => {
+    const state = { hit: false };
+    const kept = spliceActions(value, looseSeen, state, looseMemo);
+    if (state.hit) annotActions = true;
+    return kept;
+  };
+  /** Take every stripped action out of a dictionary's values; an action's /Next is a chain, spliced as one. */
+  const cutActions = (d: PDFDictT): void => {
+    for (const [key, value] of d.entries()) {
+      if (!isLooseAction(value, key) && !(key === NAME_NEXT && d.has(NAME_S))) continue;
+      const kept = survivorsOf(value);
+      if (!(kept.length === 1 && kept[0] === value)) setActions(d, key, kept);
+    }
+  };
+  /** The same in an array, one slot for one slot: the other entries may be read by their place. */
+  const cutActionsInArray = (arr: PDFArrayT): void => {
+    arr.asArray().forEach((value, i) => {
+      if (!isLooseAction(value)) return;
+      const kept = survivorsOf(value);
+      arr.set(i, kept.length === 0 ? PDFNull : kept.length === 1 ? kept[0] as never : ctx.obj(kept as never[]));
+    });
+  };
+
+  /** A name that leads off this machine: a URL, or a network share (written either way round). */
+  const REMOTE = /^\s*(?:[a-z][a-z\d+.-]*:\/\/|\\\\|\/\/)/i;
+  const FILE_NAME_KEYS = ['F', 'UF', 'DOS', 'Mac', 'Unix'].map(k => PDFName.of(k));
+  const isText = (v: unknown): v is InstanceType<typeof PDFHexString> => v instanceof PDFString || v instanceof PDFHexString;
+  const cutRemoteNames = (d: PDFDictT): void => {
+    // An action's /F was judged with the action itself; everything else holding a file name is a file specification or
+    // a movie, and a clip's /D may be the bare name.
+    const keys = !d.has(NAME_S) ? FILE_NAME_KEYS : ctx.lookup(d.get(NAME_S)) === PDFName.of('MCD') ? [PDFName.of('D')] : [];
+    const isUrlSpec = ctx.lookup(d.get(NAME_FS)) === PDFName.of('URL');
+    for (const key of keys) {
+      const name = ctx.lookup(d.get(key)) as object | undefined;
+      if (isText(name) && (isUrlSpec || REMOTE.test(name.decodeText()))) {
+        d.delete(key);
+        report.externalReferences = true;
+      }
+    }
+  };
+  /** A stream may say its data is in another file; a reader then goes there and ignores the bytes it has. */
+  const cutExternalData = (d: PDFDictT): void => {
+    const f = ctx.lookup(d.get(NAME_F)) as object | undefined;
+    if (!isText(f) && !(f instanceof PDFDict)) return; // a name or an array of names is a tolerated short form of /Filter
+    for (const key of ['F', 'FFilter', 'FDecodeParms']) d.delete(PDFName.of(key));
+    report.externalReferences = true;
+  };
+
   const stripEverywhere = (d: PDFDictT): void => {
     if (d.delete(NAME_AA)) aa = true;
     if (d.delete(NAME_METADATA)) pageMetadata = true;
@@ -568,10 +660,18 @@ export async function sanitizePdf(input: Uint8Array): Promise<SanitizeResult> {
     if (d.delete(NAME_ON_INSTANTIATE)) annotActions = true;
     if (cutAssociatedFiles(d)) associatedFiles = true;
     if ((isPaperclip(d) || isAnnotation(d)) && stripNodeActions(d)) annotActions = true;
+    cutActions(d);
+    cutRemoteNames(d);
   };
   const visitEveryDict = (value: unknown): void => {
-    if (value instanceof PDFStream) { visitEveryDict((value as unknown as { dict: unknown }).dict); return; }
+    if (value instanceof PDFStream) {
+      const { dict } = value as unknown as { dict: PDFDictT };
+      cutExternalData(dict);
+      visitEveryDict(dict);
+      return;
+    }
     if (value instanceof PDFArray) {
+      cutActionsInArray(value as unknown as PDFArrayT);
       for (const el of (value as unknown as PDFArrayT).asArray()) visitEveryDict(el);
       return;
     }
@@ -621,6 +721,51 @@ export async function sanitizePdf(input: Uint8Array): Promise<SanitizeResult> {
   const opaque = ctx.enumerateIndirectObjects()
     .filter(([, obj]) => obj instanceof PDFInvalidObject)
     .map(([ref]) => ref.toString());
+
+  // ── A photo carries its own metadata, inside the JPEG ───────────────────────────────────────
+  // A placed or opened photo is embedded byte for byte, so its GPS position and its owner's name
+  // were in the sanitized copy in plain text. Only the last filter can be the JPEG; whatever wraps
+  // it is undone, and a wrapping that will not open is one more object that cannot be inspected.
+  const JPEG_FILTERS = new Set([PDFName.of('DCTDecode'), PDFName.of('DCT')]);
+  const listOf = (v: unknown): unknown[] => {
+    const resolved = ctx.lookup(v as never) as object | undefined;
+    if (resolved === undefined) return [];
+    return resolved instanceof PDFArray ? (resolved as unknown as PDFArrayT).asArray().map(el => ctx.lookup(el)) : [resolved];
+  };
+  for (const [ref, obj] of ctx.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFRawStream)) continue;
+    const filters = listOf(obj.dict.get(NAME_FILTER) ?? obj.dict.get(NAME_F));
+    if (!JPEG_FILTERS.has(filters.at(-1) as never)) continue;
+    const parms = listOf(obj.dict.get(NAME_DECODE_PARMS));
+    const wrapped = filters.length > 1;
+    let jpeg = obj.contents;
+    if (wrapped || obj.transform) {
+      const outer = ctx.obj({}) as unknown as PDFDictT;
+      if (wrapped) {
+        outer.set(NAME_FILTER, ctx.obj(filters.slice(0, -1) as never[]));
+        outer.set(NAME_DECODE_PARMS, ctx.obj(filters.slice(0, -1).map((_, i) => parms[i] ?? PDFNull) as never[]));
+      }
+      const predicted = parms.slice(0, -1).some(p => p instanceof PDFDict && p.has(PDFName.of('Predictor')));
+      try {
+        if (predicted) throw new Error('a predictor over a JPEG'); // pdf-lib's decoder ignores predictors
+        jpeg = decodePDFRawStream(PDFRawStream.of(outer as never, obj.contents, obj.transform)).decode();
+      } catch {
+        opaque.push(ref.toString()); // reported below: the sanitize is refused
+        continue;
+      }
+    }
+    const clean = stripJpegMetadata(jpeg);
+    if (clean === jpeg) continue;
+    if (wrapped) {
+      obj.dict.delete(NAME_F); // the short form of /Filter, if that is what named the filters
+      obj.dict.set(NAME_FILTER, PDFName.of('DCTDecode'));
+      const own = parms[filters.length - 1];
+      if (own instanceof PDFDict) obj.dict.set(NAME_DECODE_PARMS, own as never);
+      else obj.dict.delete(NAME_DECODE_PARMS);
+    }
+    ctx.assign(ref, PDFRawStream.of(obj.dict, clean));
+    report.imageMetadata = true;
+  }
   if (opaque.length > 0) throw new SanitizeRefusedError(opaque);
 
   const bytes = await doc.save({ useObjectStreams: false });
