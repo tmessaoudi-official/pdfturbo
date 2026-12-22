@@ -50,6 +50,18 @@ async function editing(text: string): Promise<HTMLInputElement> {
   await until(`the editor on "${text}"`, () => editor()?.value === text);
   return editor() as HTMLInputElement;
 }
+const ids = (): string[] => app.documentModel.pages.map(p => p.id);
+/** The text page and two blank ones, with an edit of the first line still open. */
+async function threePages(): Promise<string[]> {
+  app._insertBlankPage();
+  app._insertBlankPage();
+  await until('three pages', () => app.documentModel.pageCount === 3);
+  await app._goToPageIndex(0);
+  app.setMode('editText');
+  clickAt(70, 703);
+  (await editing('First line')).value = 'First ONE';
+  return ids();
+}
 const texts = async (): Promise<string[]> => (await shownText([...app.documentModel.sourcePdfs.values()][0].bytes)).map(i => i.str);
 
 describe('a text edit that is still being written', () => {
@@ -164,6 +176,40 @@ describe('a text edit that is still being written', () => {
     await new Promise(r => { setTimeout(r, 300); });
     expect(app.documentModel.pageCount).toBe(2);
     expect(await texts()).toEqual(['First ONE', 'Second line']);
+  });
+
+  it('comes before two page moves made at once, and both happen', async () => {
+    const [first, b, c] = await threePages();
+    // As the page list builds them: the order it shows at that moment, with one page moved.
+    app._reorderPages([b, c, first]);
+    app._reorderPages([first, c, b]);
+    await app.finishTextEdit();
+    expect(ids()).toEqual([c, b, first]);
+  });
+
+  it('comes before a page is deleted and another moved: both happen, and each is one Undo', async () => {
+    const [first, b, c] = await threePages();
+    app._deletePage(c);
+    app._reorderPages([b, first, c]);
+    await app.finishTextEdit();
+    expect(ids()).toEqual([b, first]);
+    app.undo();
+    expect(ids()).toEqual([first, b]);
+    app.undo();
+    expect(ids()).toEqual([first, b, c]);
+  });
+
+  it('is dropped with a document closed meanwhile, and so is what waited for it; a download says so', async () => {
+    await threePages();
+    const said: string[] = [];
+    app.reportError.warn = key => { said.push(key); };
+    let exported = 0;
+    (app as unknown as { _exportService: { downloadPDF: () => Promise<void> } })._exportService.downloadPDF = () => { exported++; return Promise.resolve(); };
+    app._insertBlankPage();
+    const saving = app.downloadPDF();
+    app._closeDocument();
+    await saving;
+    expect([app.documentModel.pageCount, exported, said]).toEqual([0, 0, ['toast.exportFailed']]);
   });
 
   it('does not open the next editor once another tool is chosen', async () => {

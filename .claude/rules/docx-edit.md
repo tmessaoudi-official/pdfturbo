@@ -538,4 +538,5 @@ Live eyes-on: `qa-shots/b-drag/{dragging,drop-indicator}.png`.
   nearest kept cell, in source order. The removed cells are judged TOGETHER, so what lies inside them goes with them.
 - `nextPicture` is read once, before the save changes anything: a picture on its way elsewhere is in no container.
 - Search folds case one character at a time (`lowerInPlace`): `'İ'.toLowerCase()` is two characters and shifted every later match.
+  One at a time, Σ never becomes the ς of a word end, so ς is folded to σ on both sides; without it "οδος" missed "ΟΔΟΣ".
 - Guard: tests/docx/docxEditSafety.test.ts.

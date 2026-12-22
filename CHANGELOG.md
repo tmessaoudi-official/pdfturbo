@@ -60,9 +60,9 @@ All notable changes to PDFturbo are documented here. This project follows
   cut and pasted inside the editor keeps its colour and its phone or file links, and cells can be pasted next to
   merged ones. The PDF made from a Word file now has its table of contents and the pictures in table cells.
 - After you edit text, the exported page keeps its pictures and fonts, also when the file stores them for all pages together.
-  Page actions wait for an edit still being written. A long note is exported whole when its box holds it.
+  Page actions wait for an edit still being written, and all of them happen. A long note is exported whole when its box holds it.
 - In the Word editor, undo no longer removes the wrong text after an edit in a table with a short row, find and replace is
-  exact after a capital İ, and deleting a table row or column keeps fields, comments and bookmarks that go on elsewhere.
+  exact after a capital İ and finds Greek words ending in ς or Σ alike, and deleting a table row or column keeps fields, comments and bookmarks that go on elsewhere.
 - **Editing text on the page** keeps the word in its place, at its size and colour, and the rest of its line and its
   columns too; a click opens the line you clicked; the text is shown with its real spaces, quotes and dashes; bold, italic,
   size, font and colour work during the edit, on a phone too; and the replacement box lands on the text on cropped and

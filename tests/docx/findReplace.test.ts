@@ -120,6 +120,10 @@ describe('findReplace — expandReplacement', () => {
 });
 
 describe('a letter whose small form is longer', () => {
+  it.each([['ΟΔΟΣ ΝΕΑ', 'οδος'], ['οδος', 'ΟΔΟΣ'], ['Οδός, οδοσ', 'οδός'], ['İ ΟΔΟΣ', 'οδος']])('Greek ς is the small Σ of a word end: %s has %s', (text, query) => {
+    expect(matchesOf(doc(para(s.text(text))), query, PLAIN)).toHaveLength(1);
+  });
+
   it('İ before a match does not move it', () => {
     const d = doc(para(s.text('İzmir and Ankara today')));
     const r = findMatches(d, 'ankara', PLAIN);

@@ -349,4 +349,6 @@ content-stream tokenizer (`consumeNumberBody`) now keeps `1e-3`/`2.5E+2` as ONE 
 - An ExtGState or a font named in a form is looked up in that form's resources (`getStreamResources`).
 - Every page action (delete, move, rotate, crop, insert, export) waits for a text edit still being written (`_afterEdit`). The
   pages are resolved to ids BEFORE the wait and back to indices after it: an index read first can name another page by then.
+  A page order is built from the pages shown at the click, so one that waited is applied as a move (`moveInto`), or it undoes
+  the move before it. What waited for a document closed meanwhile does not run; an export says it failed.
 - After each wait, `textEditHandler` checks that the mode is still `editText` before it opens the next box.

@@ -43,6 +43,17 @@ export interface WatermarkSettings {
   density?: number; // 1 (sparse) to 5 (dense), default 3
 }
 
+/** `wanted` is `from` with one page moved. The same move in `now`, an order that changed since: behind the page it was put behind. */
+export function moveInto(now: string[], from: string[], wanted: string[]): string[] {
+  const without = (ids: string[], id: string): string[] => ids.filter(i => i !== id);
+  const moved = from.find(id => without(from, id).join() === without(wanted, id).join());
+  if (moved === undefined || !now.includes(moved)) return now;
+  const order = without(now, moved);
+  const behind = wanted.slice(0, wanted.indexOf(moved)).reverse().find(id => order.includes(id));
+  order.splice(behind === undefined ? 0 : order.indexOf(behind) + 1, 0, moved);
+  return order;
+}
+
 export class DocumentModel {
   sourcePdfs: Map<string, SourcePdf> = new Map();
   /**

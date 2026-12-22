@@ -18,6 +18,13 @@ weekly usage limit (it resets on 2026-12-26, 11:00 Paris). The round-2 fixes, co
 `fix(docx)` and `fix(ui)` just before "docs: log panel round 3", are therefore covered by tests but by no independent
 reviewer.
 
+**Author's own second look at those four commits (2026-12-22, asked for by the developer).** Not a substitute for round 3:
+the reader wrote the code. It ran 30 new probes and found three small faults, now fixed with tests that were red first: Word's
+search missed Greek words ending in ς (caused by the İ fix), a page move made while a text edit was still being written
+undid the move before it, and an action still waiting ran after its document was closed, a download without a word. Form
+fields turned on a page, on turned pages, turned by their own Matrix, larger than their box, with swapped corners, and a
+tick box listed by two pages all export where the editor shows them.
+
 **Next steps**
 1. Panel round 3 (cap 5) on those four commits, three lenses. Look first at: page actions and exports that now wait for a
    text edit being written (undo order when a page is turned or deleted meanwhile), form fields drawn through their
@@ -55,6 +62,7 @@ a picture and words shows and exports only its first picture.
 - [2026-12-22 02:56] ASSUMED (review): quotations and code pasted into the Word editor are saved as plain paragraphs (flowdocx-14) — because their text was silently lost on save, and this is the smallest form that keeps it; easy to change later. Alternatives: write real Quote and Code styles, or refuse them on paste
 - [2026-12-22 03:35] ASSUMED (review): A click, an undo and every export wait for a text edit still being written (finishEdit) - because the panel reproduced a lost second edit and my test a saved file without the edit; advisor() agreed the design. Alternatives: rebase the second edit on the new bytes; only warn.
 - [2026-12-22 04:34] ASSUMED (review): Panel round 3 (4 reviewers on opus) reviews the round-2 fixes on a frozen commit - because the certification schedule asks for a clean round after a finding. Alternatives: stop at round 2.
+- [2026-12-22 06:08] AGREED: The author re-reads the four round-2 fix commits now, without separate reviewers; panel round 3 still follows after the usage limit resets.
 
 ## Formal Plan
 

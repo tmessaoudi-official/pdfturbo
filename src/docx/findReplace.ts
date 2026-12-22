@@ -50,9 +50,10 @@ interface BlockHit {
   groups?: string[];
 }
 
-/** `text` in small letters with every character in its place: one whose small form is longer (İ) stays as it is. */
+/** `text` in small letters with every character in its place: one whose small form is longer (İ) stays as it is. The two
+ * small forms of Σ (ς ends a word) count as one, since a character alone does not say where its word ends. */
 function lowerInPlace(text: string): string {
-  return text.replace(/./gsu, ch => { const low = ch.toLowerCase(); return low.length === ch.length ? low : ch; });
+  return text.replace(/./gsu, ch => { const low = ch.toLowerCase(); return low.length === ch.length ? low : ch; }).replace(/ς/g, 'σ');
 }
 
 /**

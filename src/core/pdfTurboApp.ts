@@ -22,7 +22,7 @@ import { xfdfAnnotToElements, xfdfPageFrame } from '../export/xfdfMapping';
 import { collectFormWidgets, fillsFromXfdf } from '../export/xfdfFields';
 import { InkLayer } from '../infra/inkLayer';
 import { InkLayerHandler } from '../handlers/inkLayerHandler';
-import { DocumentModel, type SourcePdf, type PageCrop, type DocumentPage } from './documentModel';
+import { DocumentModel, moveInto, type SourcePdf, type PageCrop, type DocumentPage } from './documentModel';
 import { PageThumbnailPanel } from '../ui/pageThumbnailPanel';
 import { FormFieldOverlay } from '../utils/formFieldOverlay';
 import { TextLayerManager } from '../utils/textLayer';
@@ -503,7 +503,7 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
   closeSignersPanel(): void { this._signersPanel.close(); }
   _signersDraw(): void { this._signersPanel.draw(); }
   /** ICompressContext: run the compress + download with the chosen options. */
-  compress(opts: CompressOptions): void { void this._afterEdit(() => this._exportService.compressAndDownload(opts)); }
+  compress(opts: CompressOptions): void { void this._exportAfterEdit(() => this._exportService.compressAndDownload(opts)); }
 
   // ── Text options popover ─────────────────────────────────────────────────
   closeTextOptions(): void {
@@ -560,14 +560,21 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
    // ── PDF page management — delegate to PageService ──────────────────────
   _handleAddPdfUpload(e: Event): Promise<void> { return this._pageService.addPages(e); }
   _deletePage(pageId: string): void { this._stepAfterEdit(() => this._pageService.deletePage(pageId)); }
-  _reorderPages(newOrder: string[]): void { this._stepAfterEdit(() => this._pageService.reorderPages(newOrder)); }
+  _reorderPages(newOrder: string[]): void {
+    const order = (): string[] => this.documentModel.pages.map(p => p.id);
+    const from = order();
+    this._stepAfterEdit(() => {
+      const now = order();
+      this._pageService.reorderPages(now.join() === from.join() ? newOrder : moveInto(now, from, newOrder));
+    });
+  }
   _rotatePage(pageId: string, delta: number): Promise<void> { return this._afterEdit(() => this._pageService.rotatePage(pageId, delta)); }
   cropPage(pageId: string, displayRect: PageCrop | null, applyToAll: boolean): Promise<void> { return this._afterEdit(() => this._pageService.cropPage(pageId, displayRect, applyToAll)); }
   cropPageByMargins(
     pageId: string,
     margins: { top: number; right: number; bottom: number; left: number },
     applyToAll = false,
-  ): Promise<void> { return this._afterEdit(() => this._pageService.cropPageByMargins(pageId, margins, applyToAll)); }
+  ): Promise<void> { return this._afterEdit(() => this._pageService.cropPageByMargins(pageId, margins, applyToAll), () => Promise.resolve()); }
 
 
   _onPageStructureChange(): Promise<void> { return this._pageNavController.onPageStructureChange(); }
@@ -577,7 +584,9 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
   redo(): void { this._stepAfterEdit(() => this._undoRedoController.redo()); }
   private _stepAfterEdit(step: () => void): void {
     const writing = this._textEditHandler.finishEdit();
-    if (writing) void writing.then(step); else step();
+    if (!writing) { step(); return; }
+    const model = this.documentModel;
+    void writing.then(() => { if (this.documentModel === model) step(); }); // else the document was closed meanwhile
   }
 
   // ── True text edit: swap a source PDF's bytes after content-stream surgery ──
@@ -1073,9 +1082,14 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
   /** Leave an open text edit; what is still being written, or null. */
   finishTextEdit(): Promise<void> | null { return this._textEditHandler.finishEdit(); }
   /** A text edit still being typed or written belongs in the file made now, and is the step an undo made now takes back. */
-  private _afterEdit<T>(run: () => Promise<T>): Promise<T> {
+  private _afterEdit<T>(run: () => Promise<T>, closedMeanwhile = run): Promise<T> {
     const writing = this._textEditHandler.finishEdit();
-    return writing ? writing.then(run) : run();
+    if (!writing) return run();
+    const model = this.documentModel;
+    return writing.then(() => (this.documentModel === model ? run() : closedMeanwhile()));
+  }
+  private _exportAfterEdit(run: () => Promise<void>): Promise<void> {
+    return this._afterEdit(run, () => { this.reportError.warn('toast.exportFailed'); return Promise.resolve(); });
   }
   /** `_afterEdit` for an export of chosen pages: those chosen now, wherever they are once the edit is written. */
   private _pagesAfterEdit(indices: number[], run: (indices: number[]) => Promise<void>): Promise<void> {
@@ -1092,17 +1106,17 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
   private _pageAfterEdit(pageIdx: number | undefined, run: (pageIdx: number) => Promise<void>): Promise<void> {
     return this._pagesAfterEdit([pageIdx ?? this.documentModel.currentPageIndex], ([i]) => run(i));
   }
-  downloadPDF(): Promise<void> { return this._afterEdit(() => this._exportService.downloadPDF()); }
+  downloadPDF(): Promise<void> { return this._exportAfterEdit(() => this._exportService.downloadPDF()); }
   downloadPage(pageIdx: number): Promise<void> { return this._pageAfterEdit(pageIdx, i => this._exportService.downloadPage(i)); }
   downloadPageRange(indices: number[]): Promise<void> { return this._pagesAfterEdit(indices, now => this._exportService.downloadPageRange(now)); }
   exportTableCsv(pageIdx?: number): Promise<void> { return this._pageAfterEdit(pageIdx, i => this._exportService.exportTableCsv(i)); }
   exportTableXlsx(pageIdx?: number): Promise<void> { return this._pageAfterEdit(pageIdx, i => this._exportService.exportTableXlsx(i)); }
   downloadPageAsImage(pageIdx?: number, opts?: ImageExportOptions): Promise<void> { return this._pageAfterEdit(pageIdx, i => this._exportService.downloadPageAsImage(i, opts)); }
-  exportAsDocx(): Promise<void> { return this._afterEdit(() => this._exportService.exportAsDocx()); }
-  exportAsMarkdown(): Promise<void> { return this._afterEdit(() => this._exportService.exportAsMarkdown()); }
-  sanitizeAndDownload(): Promise<void> { return this._afterEdit(() => this._exportService.sanitizeAndDownload()); }
-  downloadFlattened(): Promise<void> { return this._afterEdit(() => this._exportService.downloadFlattened()); }
-  exportXfdf(): Promise<void> { return this._afterEdit(() => this._exportService.exportXfdf()); }
+  exportAsDocx(): Promise<void> { return this._exportAfterEdit(() => this._exportService.exportAsDocx()); }
+  exportAsMarkdown(): Promise<void> { return this._exportAfterEdit(() => this._exportService.exportAsMarkdown()); }
+  sanitizeAndDownload(): Promise<void> { return this._exportAfterEdit(() => this._exportService.sanitizeAndDownload()); }
+  downloadFlattened(): Promise<void> { return this._exportAfterEdit(() => this._exportService.downloadFlattened()); }
+  exportXfdf(): Promise<void> { return this._exportAfterEdit(() => this._exportService.exportXfdf()); }
 
   /**
    * Import annotations from an Adobe XFDF file (#57): parse it, convert each
