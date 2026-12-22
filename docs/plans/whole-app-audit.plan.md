@@ -7,10 +7,42 @@ auditors read the code at `ef60a34`; independent refuters then tried to prove ea
 stands at 3 of 5; one per P2/P3). 114 of 116 stand: 8 P0, 40 P1, 45 P2, 21 P3. The register below is the work list.
 Rows marked `ask` need a ruling.
 
-**State 2026-12-22:** the fixes were written by eight owners on their own branches, each reviewed by a different agent and
-repaired, then merged one after another. Every row is `fixed` except the ten marked `ask` and `evidence-15` (partial).
-Two rows once listed as unconfirmed (`trueedit-12`, `-13`) turned out real and are fixed too. Next: the full gate, one
-three-lens panel on a frozen commit (cap 5 rounds), and the developer's answers on the `ask` rows.
+**State 2026-12-22, at the close of the cloud session:** the fixes were written by eight owners on their own branches, each
+reviewed by a different agent and repaired, then merged one after another. Every row is `fixed` except the nine marked
+`ask` and `evidence-15` (partial). `trueedit-12` and `-13`, once listed as unconfirmed, turned out real and are fixed too.
+Panel rounds 1 and 2 are done and all their findings fixed, each with a test that was red before the fix. The full deploy
+gate passed on the last code change, and CI on the branch.
+
+**Certification is NOT complete: panel round 3 never ran.** The reviewers were stopped at their start by the account's
+weekly usage limit (it resets on 2026-12-26, 11:00 Paris). The round-2 fixes, commits `fix(export)`, `fix(editor)`,
+`fix(docx)` and `fix(ui)` just before "docs: log panel round 3", are therefore covered by tests but by no independent
+reviewer.
+
+**Next steps**
+1. Panel round 3 (cap 5) on those four commits, three lenses. Look first at: page actions and exports that now wait for a
+   text edit being written (undo order when a page is turned or deleted meanwhile), form fields drawn through their
+   appearance's own coordinates, Word tables whose short rows get a filler cell on open.
+2. The browser suite in real Google Chrome with sub-pixel text on the final code (the gate used the pinned Chromium).
+3. The developer's answers below, then a release (1.2.0 is not cut).
+
+**Decisions for the developer** (recommendation first)
+- `export-4`: wrap long text-box lines in the export as the editor does. Related: the box for an edited Arabic line is only
+  4 pt wider than the text.
+- `privacy-2`: keep a PDF's password in memory so its export works; never store decrypted bytes.
+- `core-16` / `evidence-5`: may the eraser remove annotations and redaction boxes? The README says it does not.
+- `core-19`: two tabs share one saved session; hold a Web Lock and warn in the second.
+- `export-11`: bookmarks and page labels are lost on download; warn and document it.
+- `evidence-8`, `evidence-13`: wording of the accessibility statement and of "cached the first time".
+- `privacy-11`: file names and error text show HTML entities; turn off the escaping where text is set as text.
+- Not in the register: a normal Save keeps a photo's EXIF and GPS (strip them on export); the watermark lies under pictures
+  in the editor and over them in the PDF; pasted quotations and code are saved in Word as plain paragraphs; the stale
+  `setRunsOn` line in `.claude/agents/export-fidelity-reviewer.md`; ask-first rows 14, 21 and 34 of
+  `review-remediation.plan.md`; file handlers and share target for the installed app.
+
+**Never checked by execution:** a real phone, Safari, Firefox, an on-screen keyboard, a screen reader, Microsoft Word,
+Acrobat, an external signature validator (pyHanko) in CI. The French and 202 pending Arabic messages need a native reader.
+Some dependencies were hours to a day old when taken (docx, oxlint, vite, i18next). Known open: a Word paragraph holding
+a picture and words shows and exports only its first picture.
 
 ## Decisions Log
 - [2026-12-22 00:27] AGREED: Developer order 2026-12-21: certify everything implemented; findings are fixed as part of it.
