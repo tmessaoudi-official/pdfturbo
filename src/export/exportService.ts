@@ -540,7 +540,7 @@ export class ExportService {
       const assembled = await this.assemblePdfBytes(opts.mode === 'lossy' ? { rasterOnly: true } : undefined);
       const onStep = (d: number, t: number) => _prog.setFraction(t ? d / t : null);
       const out = opts.mode === 'lossy'
-        ? await this._compressLossy(assembled, lock, opts, onStep)
+        ? await this._compressLossy(assembled, opts, onStep, lock)
         : await this._compressLossless(assembled, lock, opts.mode === 'images' ? opts : undefined, onStep);
       _prog.setFraction(null);
       await this._saveOrDownload(target, out, filename, 'application/pdf');
@@ -595,9 +595,9 @@ export class ExportService {
    */
   private async _compressLossy(
     assembled: Uint8Array,
-    lock: IExportContext['exportPassword'],
     opts: CompressOptions,
     onPage: (done: number, total: number) => void,
+    lock: IExportContext['exportPassword'],
   ): Promise<Uint8Array> {
     const { PDFDocument, PDFName, PDFNumber } = await import('@cantoo/pdf-lib');
     const scale = dpiToScale(opts.dpi ?? COMPRESS_DPI_DEFAULT);
