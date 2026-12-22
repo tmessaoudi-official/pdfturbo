@@ -3,8 +3,9 @@ import { TextEditHandler, clusterBaselineRun } from '../../src/handlers/textEdit
 
 // ── Module mocks ──────────────────────────────────────────────────────────────
 
-const { mockFindTextOpAt, mockReplaceTextAt, mockDeleteTextAt, mockGetEditableTextAt, mockAddDecorationAt } = vi.hoisted(() => ({
+const { mockFindTextOpAt, mockFindTextOpUnder, mockReplaceTextAt, mockDeleteTextAt, mockGetEditableTextAt, mockAddDecorationAt } = vi.hoisted(() => ({
   mockFindTextOpAt: vi.fn(),
+  mockFindTextOpUnder: vi.fn(),
   mockReplaceTextAt: vi.fn(),
   mockDeleteTextAt: vi.fn(),
   mockGetEditableTextAt: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock('../../src/utils/pdfLoadGuard', () => ({
 }));
 vi.mock('../../src/utils/contentStreamEditor', () => ({
   findTextOpAt:     mockFindTextOpAt,
+  findTextOpUnder:  mockFindTextOpUnder,
   deleteTextAt:     mockDeleteTextAt,
   replaceTextAt:    mockReplaceTextAt,
   changeSizeAt:     vi.fn(),
@@ -73,11 +75,19 @@ function makeFakePage(items: FakeItem[], pageHeight = 841, rotation = 0, pageWid
       default:  return [x, pageHeight - y];
     }
   };
+  const convertToViewportPoint = (x: number, y: number): [number, number] => {
+    switch (norm) {
+      case 90:  return [y, x];
+      case 180: return [pageWidth - x, y];
+      case 270: return [pageHeight - y, pageWidth - x];
+      default:  return [x, pageHeight - y];
+    }
+  };
   const vpW = norm % 180 === 0 ? pageWidth : pageHeight;
   const vpH = norm % 180 === 0 ? pageHeight : pageWidth;
   return {
     rotate: 0,
-    getViewport: vi.fn(() => ({ width: vpW, height: vpH, convertToPdfPoint })),
+    getViewport: vi.fn(() => ({ width: vpW, height: vpH, convertToPdfPoint, convertToViewportPoint })),
     getTextContent: vi.fn(() => Promise.resolve({ items, styles: {} })),
   };
 }
@@ -105,6 +115,8 @@ function makeApp(canvas: HTMLCanvasElement, fakePage: ReturnType<typeof makeFake
     fontSizeInput: Object.assign(document.createElement('input'),  { disabled: false }),
     fontFamily:    Object.assign(document.createElement('select'), { disabled: false }),
     colorInput:    Object.assign(document.createElement('input'),  { value: '#000000' }),
+    colorEyedropperBtn: document.createElement('button'),
+    colorSwatchRow: document.createElement('span'),
     container:     document.createElement('div'),
   };
   return {
@@ -136,6 +148,7 @@ describe('TextEditHandler — multi-candidate true-edit fallback', () => {
   beforeEach(() => {
     handler = new TextEditHandler();
     mockFindTextOpAt.mockReset();
+    mockFindTextOpUnder.mockReset().mockReturnValue(null);
     mockReplaceTextAt.mockReset();
     mockDeleteTextAt.mockReset();
     // Default: no decoded op text → handler keeps best.str (pre-G8 behaviour).
@@ -148,28 +161,28 @@ describe('TextEditHandler — multi-candidate true-edit fallback', () => {
     document.body.querySelectorAll('.true-edit-input').forEach(el => el.remove());
   });
 
-  it('activates true-edit using a nearby fallback item when the best item has no content-stream match', async () => {
+  it('edits the op whose baseline runs under the click when the clicked item has no op at its own origin', async () => {
     // Layout (PDF coords, pageH=841):
     //   click at canvas (160, 384) → pdfY = 841 - 384 = 457
-    //   itemA "de"          at (157, 453) — closer to click center, no CS match
-    //   itemB "Attestation" at (161, 457) — slightly farther,       HAS CS match
+    //   item "de" at (157, 453), a word pdf.js split out of the show that starts at (100, 453)
     const pageH = 841;
     const itemA = makeItem('de',          157, 453);
-    const itemB = makeItem('Attestation', 161, 457);
+    const itemB = makeItem('Attestation', 161, 477);
 
-    mockFindTextOpAt.mockImplementation((_doc: unknown, _idx: unknown, origin: { x: number; y: number }) => {
-      if (Math.abs(origin.x - 161) < 1 && Math.abs(origin.y - 457) < 1) {
-        return { fontKey: 'F1', fontSize: 14, fillColor: undefined };
-      }
-      return null;
+    mockFindTextOpAt.mockReturnValue(null);
+    mockFindTextOpUnder.mockReturnValue({
+      fontKey: 'F1', fontSize: 14, fillColor: undefined, span: { from: { x: 100, y: 453 }, to: { x: 220, y: 453 } },
     });
+    mockGetEditableTextAt.mockReturnValue('Attestation de travail');
 
     const canvas = makeCanvas();
     const app = makeApp(canvas, makeFakePage([itemA, itemB], pageH));
     await handler.handleCanvasClick(click(160, 384), app as unknown as Parameters<typeof handler.handleCanvasClick>[1]);
 
-    // True-edit input must have been appended
-    expect(document.body.querySelector('.true-edit-input')).not.toBeNull();
+    expect(document.body.querySelector<HTMLInputElement>('.true-edit-input')?.value).toBe('Attestation de travail');
+    // Looked up on the clicked item's own baseline, and read at the op's own start.
+    expect(mockFindTextOpUnder.mock.calls[0][2]).toEqual({ x: 160, y: 453 });
+    expect(mockGetEditableTextAt.mock.calls[0][2]).toEqual({ x: 100, y: 453 });
     // Overlay path must NOT have fired
     expect((app.historyManager.execute as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(0);
   });
@@ -301,7 +314,7 @@ describe('TextEditHandler — multi-candidate true-edit fallback', () => {
   });
 
   it('falls back to overlay when no nearby item matches the content stream', async () => {
-    mockFindTextOpAt.mockResolvedValue(null);
+    mockFindTextOpAt.mockReturnValue(null);
 
     const item = makeItem('hello', 100, 400);
     const canvas = makeCanvas();
@@ -806,6 +819,7 @@ describe('TextEditHandler — G7 Arabic clustered overlay', () => {
   beforeEach(() => {
     handler = new TextEditHandler();
     mockFindTextOpAt.mockReset();
+    mockFindTextOpUnder.mockReset().mockReturnValue(null);
     mockReplaceTextAt.mockReset();
     mockDeleteTextAt.mockReset();
   });

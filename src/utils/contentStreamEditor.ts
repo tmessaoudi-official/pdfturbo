@@ -2018,11 +2018,32 @@ function getStreamResources(doc: PDFDocument, pageIndex: number, xObjectName?: s
   return own instanceof PDFDict ? own : page;
 }
 
+/** How far a text op is from a point on the page. */
+type TextDistance = (t: TextOpInfo, toPage: Matrix, point: { x: number; y: number }) => number;
+
+const distanceToOrigin: TextDistance = (t, toPage, point) => {
+  const o = applyMatrixToPoint(toPage, t.origin.x, t.origin.y);
+  return Math.hypot(o.x - point.x, o.y - point.y);
+};
+
+/** The distance to the stretch of baseline the op covers; out of reach when its end is unknown. */
+const distanceToBaseline: TextDistance = (t, toPage, point) => {
+  const { span } = withSpan(t, toPage);
+  if (!span) return Infinity;
+  const [dx, dy] = [span.to.x - span.from.x, span.to.y - span.from.y];
+  const [px, py] = [point.x - span.from.x, point.y - span.from.y];
+  const length = Math.hypot(dx, dy);
+  if (!(length > 0)) return Infinity;
+  const along = (px * dx + py * dy) / length;
+  return Math.hypot(Math.max(-along, 0, along - length), (px * dy - py * dx) / length);
+};
+
 function findTarget(
   doc: PDFDocument,
   pageIndex: number,
   point: { x: number; y: number },
-  tolerance: number
+  tolerance: number,
+  distance: TextDistance = distanceToOrigin
 ): EditTarget | null {
   const pageContent = getPageContent(doc, pageIndex);
   if (!pageContent) return null;
@@ -2041,7 +2062,7 @@ function findTarget(
     // text on top of each other" bug). An empty op shows nothing, so it is never
     // a legitimate edit target regardless.
     if (t.unplaced || showOpPayload(pageOps[t.opIndex]).trim() === '') continue;
-    const dist = Math.hypot(t.origin.x - point.x, t.origin.y - point.y);
+    const dist = distance(t, IDENTITY, point);
     if (dist <= tolerance && dist < bestDist) { bestDist = dist; best = t; }
   }
   if (best) {
@@ -2071,8 +2092,7 @@ function findTarget(
     const toPage = multiplyMatrix(getFormXObjectMatrix(doc, pageIndex, raw), ctm);
     for (const t of xTextOps) {
       if (t.unplaced || showOpPayload(xOps[t.opIndex]).trim() === '') continue; // skip blanked ghosts
-      const ps = applyMatrixToPoint(toPage, t.origin.x, t.origin.y);
-      const dist = Math.hypot(ps.x - point.x, ps.y - point.y);
+      const dist = distance(t, toPage, point);
       if (dist <= tolerance && dist < (bestX?.dist ?? Infinity)) {
         // Flag the target as XObject-sourced so callers (textEditHandler) can
         // treat it as not-truly-editable and fall back to an overlay (A1).
@@ -2104,6 +2124,19 @@ export function findTextOpAt(
   tolerance = 5
 ): TextOpInfo | null {
   return findTarget(doc, pageIndex, point, tolerance)?.target ?? null;
+}
+
+/**
+ * Locate the text-show op whose baseline runs under `point`, at most `tolerance` away from it: the op that draws what
+ * was clicked, wherever its own origin is. Its `span.from` is the point the other calls of this API take.
+ */
+export function findTextOpUnder(
+  doc: PDFDocument,
+  pageIndex: number,
+  point: { x: number; y: number },
+  tolerance: number
+): TextOpInfo | null {
+  return findTarget(doc, pageIndex, point, tolerance, distanceToBaseline)?.target ?? null;
 }
 
 /**

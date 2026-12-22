@@ -4,7 +4,7 @@ import { loadPdfDocument } from '../utils/pdfLoadGuard';
 import { RedactionElement } from '../elements/redactionElement';
 import { TextElement } from '../elements/textElement';
 import { AddElementCmd, MacroCmd } from '../core/historyManager';
-import { findTextOpAt, deleteTextAt, replaceTextAt, changeSizeAt, changeColorAt, addDecorationAt, fillColorToHex, getPageFontBaseName, getEditableTextAt, isPath3OnlyTarget, type TextStyle } from '../utils/contentStreamEditor';
+import { findTextOpAt, findTextOpUnder, deleteTextAt, replaceTextAt, changeSizeAt, changeColorAt, addDecorationAt, fillColorToHex, getPageFontBaseName, getEditableTextAt, isPath3OnlyTarget, type TextStyle, type TextOpInfo } from '../utils/contentStreamEditor';
 import { extractPsName, isArabicText, needsWordSpace, orderLineWords } from '../utils/flowDoc';
 import { rowIsRtl } from '../shared-kernel/text/script';
 import { t } from '../utils/i18n';
@@ -13,6 +13,9 @@ import type { IAppContext } from '../core/appContext';
 import type { SourcePdf } from '../core/documentModel';
 import { pointViewport } from '../utils/pointViewport';
 import { canvasRatio } from '../utils/pageCanvas';
+
+/** Extra reach (PDF pts) around a text item, so a click just beside a small word still finds it. */
+const CLICK_REACH = 12;
 
 /** Max distance (PDF pts) between a pdf.js item origin and a content-stream show op. */
 const TRUE_EDIT_TOLERANCE = 3;
@@ -24,11 +27,7 @@ const TRUE_EDIT_TOLERANCE = 3;
  * the commit-time true-edit-failure fallback) so the overlay can be emitted
  * later without re-reading the canvas.
  */
-interface OverlayContext {
-  annX: number;
-  annY: number;
-  w: number;
-  h: number;
+interface OverlayContext extends DisplayBox {
   pageId: string;
   bgColor: string;
   textColor: string;
@@ -38,6 +37,9 @@ interface OverlayContext {
   italic: boolean;
   text: string;
 }
+
+/** A text box as the editor's elements hold one: display space, top-left origin, turned by `rotation` about its centre. */
+interface DisplayBox { annX: number; annY: number; w: number; h: number; rotation: number }
 
 /** Convert a #RRGGBB hex string to a [0,1]-range RGB object, or null on failure. */
 function hexToRgb01(hex: string): { r: number; g: number; b: number } | null {
@@ -66,6 +68,66 @@ interface PdfTextItem {
   fontName: string;
   /** pdf.js's direction for the item ('ltr' | 'rtl' | 'ttb'); absent on older fixtures. */
   dir?: string;
+}
+
+type Point = { x: number; y: number };
+
+/** The directions of an item's baseline and of its up side, as unit vectors in PDF space. Level and upright by default. */
+function itemAxes(transform: number[]): { along: Point; up: Point } {
+  const unit = (x: number, y: number, fallback: Point): Point => {
+    const n = Math.hypot(x, y);
+    return n > 0 ? { x: x / n, y: y / n } : fallback;
+  };
+  const along = unit(transform[0], transform[1], { x: 1, y: 0 });
+  return { along, up: unit(transform[2], transform[3], { x: -along.y, y: along.x }) };
+}
+
+/** A point in an item's own frame: how far along its baseline, and how far above it. */
+function inItemFrame(it: PdfTextItem, p: Point): Point {
+  const { along, up } = itemAxes(it.transform);
+  const dx = p.x - it.transform[4], dy = p.y - it.transform[5];
+  return { x: dx * along.x + dy * along.y, y: dx * up.x + dy * up.y };
+}
+
+/**
+ * The text item a click means: the one whose own box it is in, or nearest to. Ranking by the distance to the box's
+ * CENTRE chose the short word of the line above over the long line the click was on, whose centre is far away.
+ */
+export function pickTextItem<T extends PdfTextItem>(items: T[], click: Point): T | null {
+  let best: T | null = null;
+  let bestRank = [Infinity, Infinity];
+  for (const it of items) {
+    if (!it.str.trim()) continue;
+    const { x, y } = inItemFrame(it, click);
+    const w = Math.abs(it.width);
+    const h = Math.abs(it.height);
+    if (x < -CLICK_REACH || x > Math.max(w, 20) + CLICK_REACH || y < -CLICK_REACH || y > Math.max(h, 8) + CLICK_REACH) continue;
+    // Glyphs reach from the descenders to the caps, not from the baseline to the full height.
+    const outside = Math.hypot(Math.max(-x, 0, x - w), Math.max(-0.2 * h - y, 0, y - 0.8 * h));
+    const toCentre = Math.hypot(x - w / 2, y - 0.3 * h);
+    if (outside < bestRank[0] || (outside === bestRank[0] && toCentre < bestRank[1])) {
+      best = it;
+      bestRank = [outside, toCentre];
+    }
+  }
+  return best;
+}
+
+/**
+ * Where a box of text that stands on a baseline is DISPLAYED: through the viewport, so the page rotation and a crop
+ * origin count. The element is level at the box's centre and turned to the baseline, as the text is.
+ */
+function displayBox(
+  viewport: { convertToViewportPoint(x: number, y: number): number[] },
+  origin: Point, transform: number[], w: number, h: number,
+): DisplayBox {
+  const { along, up } = itemAxes(transform);
+  const show = (s: number, t: number): number[] =>
+    viewport.convertToViewportPoint(origin.x + along.x * s + up.x * t, origin.y + along.y * s + up.y * t);
+  const [x0, y0] = show(0, h / 2);
+  const [x1, y1] = show(w, h / 2);
+  const rotation = Math.round(Math.atan2(y1 - y0, x1 - x0) * (180 / Math.PI) * 100) / 100;
+  return { annX: (x0 + x1) / 2 - w / 2, annY: (y0 + y1) / 2 - h / 2, w, h, rotation: rotation || 0 };
 }
 
 /** A contiguous same-baseline run, in pdf.js item space (x = transform[4], y = baseline transform[5]). */
@@ -174,7 +236,8 @@ export function clusterBaselineRun(items: PdfTextItem[], best: PdfTextItem): Bas
 }
 
 export class TextEditHandler {
-  private _activeEditor: HTMLInputElement | null = null;
+  /** Commits the inline editor that is open, if one is. */
+  private _leaveEditor: (() => void) | null = null;
 
   async handleCanvasClick(e: MouseEvent, app: IAppContext): Promise<void> {
     const docPage = app.documentModel.currentPage;
@@ -189,7 +252,6 @@ export class TextEditHandler {
     const userRot = docPage.rotation ?? 0;
     const page = await src.doc.getPage(docPage.sourcePageNum);
     const viewport = pointViewport(page, { scale: 1, rotation: (page.rotate + userRot) % 360 });
-    const pageH = viewport.height;
 
     // Map the click from displayed (viewport, top-left) space to PDF content
     // coords (bottom-left origin). viewport.convertToPdfPoint applies the page
@@ -201,28 +263,10 @@ export class TextEditHandler {
     const [pdfX, pdfY] = viewport.convertToPdfPoint(canvasX, canvasY);
 
     const content = await page.getTextContent();
-    const items = content.items as { str: string; transform: number[]; width: number; height: number; fontName: string }[];
+    const items = content.items as PdfTextItem[];
     const styles = content.styles as Record<string, { fontFamily: string }>;
 
-    const TOLERANCE = 12;
-    let best: (typeof items)[0] | null = null;
-    let bestDist = Infinity;
-
-    for (const it of items) {
-      if (!it.str.trim()) continue;
-      const tx = it.transform[4];
-      const ty = it.transform[5];
-      const w  = Math.max(Math.abs(it.width),  20);
-      const h  = Math.max(Math.abs(it.height), 8);
-
-      if (
-        pdfX >= tx - TOLERANCE && pdfX <= tx + w + TOLERANCE &&
-        pdfY >= ty - TOLERANCE && pdfY <= ty + h + TOLERANCE
-      ) {
-        const dist = Math.hypot(pdfX - (tx + w / 2), pdfY - (ty + h / 2));
-        if (dist < bestDist) { bestDist = dist; best = it; }
-      }
-    }
+    const best = pickTextItem(items, { x: pdfX, y: pdfY });
 
     // editText edits EXISTING source text ONLY: a click that lands on text
     // true-edits it (below). A blank-area click does NOT create a box — that was
@@ -240,7 +284,11 @@ export class TextEditHandler {
     // Latin), so `best` alone is ~one character. The run drives the OVERLAY text +
     // cover only — the in-place true-edit path below still uses the single `best`
     // item (re-clustering it would corrupt the position-matched stream edit; G8).
-    const run = clusterBaselineRun(items, best);
+    // The clustering reads x and y as along and up, so an item turned in its page stands for itself.
+    const origin = { x: best.transform[4], y: best.transform[5] };
+    const run = itemAxes(best.transform).along.x > 0.99
+      ? clusterBaselineRun(items, best)
+      : { text: best.str, ...origin, width: Math.abs(best.width), height: Math.abs(best.height) };
 
     // G7 Arabic pre-route (the user's exact #1 case): clicking Arabic source text
     // would open the inline editor pre-filled with ONE glyph, then refuse Arabic
@@ -251,10 +299,7 @@ export class TextEditHandler {
     if (isArabicText(run.text)) {
       const arH = Math.max(run.height, 10);
       const arCtx = this._buildOverlayContext(app, {
-        annX: run.x,
-        annY: pageH - run.y - arH,
-        w: run.width,
-        h: arH,
+        ...displayBox(viewport, run, best.transform, run.width, arH),
         pageId: docPage.id,
         fontName: best.fontName,
         pdfjsFontFamily: styles[best.fontName]?.fontFamily ?? '',
@@ -271,36 +316,27 @@ export class TextEditHandler {
       const baseBytes = src.bytes;
       const libDoc = await loadPdfDocument(baseBytes, { viewerCheck: 'source' });
 
-      // pdfjs splits a single Tj string at word boundaries, so the clicked item
-      // may be a sub-word whose transform[4,5] doesn't match the Tm origin in the
-      // content stream. Try the best (clicked) item first; if it misses, fall back
-      // to other nearby items sorted by distance — one of them will typically have
-      // a transform matching the actual Tm start position.
-      const FALLBACK_RADIUS = 50;
-      const fallbackCandidates = items.filter(it =>
-        it !== best &&
-        it.str.trim() &&
-        Math.hypot(it.transform[4] - pdfX, it.transform[5] - pdfY) < FALLBACK_RADIUS,
-      ).sort((a, b) =>
-        Math.hypot(a.transform[4] - pdfX, a.transform[5] - pdfY) -
-        Math.hypot(b.transform[4] - pdfX, b.transform[5] - pdfY),
-      );
+      const pageIndex = docPage.sourcePageNum - 1;
 
-      let target = null;
-      let matchedOrigin = { x: best.transform[4], y: best.transform[5] };
-      for (const candidate of [best, ...fallbackCandidates]) {
-        const o = { x: candidate.transform[4], y: candidate.transform[5] };
-        const hit = await findTextOpAt(libDoc, docPage.sourcePageNum - 1, o, TRUE_EDIT_TOLERANCE);
-        // A3a: text inside a Form XObject IS editable in place when the edit is
-        // Path-1/2-safe (the engine writes the XObject stream via writeBack). Only a
-        // Path-3-only XObject font is treated as a MISS → overlay (Path-3-in-XObject
-        // is refused until A3b). A page-stream hit is always accepted (as before).
-        const editableHit = hit && (
-          !hit.inXObject ||
-          !isPath3OnlyTarget(libDoc, docPage.sourcePageNum - 1, hit.fontKey, hit.xObjectName)
-        );
-        if (hit && editableHit) { target = hit; matchedOrigin = o; break; }
-      }
+      // The op that starts where the clicked item does — unless it is known to end before the click: pdf.js joins
+      // several shows into one item, and splits one show into several items. The op the click is over is then found by
+      // the stretch of baseline it covers, never by being the nearest one: a neighbour would be edited in its place.
+      const clicked = inItemFrame(best, { x: pdfX, y: pdfY });
+      const { along } = itemAxes(best.transform);
+      const onBaseline = Math.min(Math.max(clicked.x, 0), Math.abs(best.width));
+      const under = { x: origin.x + along.x * onBaseline, y: origin.y + along.y * onBaseline };
+      const size = Math.hypot(best.transform[2], best.transform[3]) || Math.abs(best.height) || 12;
+      const lengthOf = (span: NonNullable<TextOpInfo['span']>): number => Math.hypot(span.to.x - span.from.x, span.to.y - span.from.y);
+
+      const atOrigin = findTextOpAt(libDoc, pageIndex, origin, TRUE_EDIT_TOLERANCE);
+      const reaches = atOrigin && (!atOrigin.span || lengthOf(atOrigin.span) >= onBaseline);
+      const hit = reaches ? atOrigin : findTextOpUnder(libDoc, pageIndex, under, 0.3 * size);
+      const matchedOrigin = hit && hit !== atOrigin && hit.span ? hit.span.from : origin;
+      // A3a: text inside a Form XObject IS editable in place when the edit is
+      // Path-1/2-safe (the engine writes the XObject stream via writeBack). Only a
+      // Path-3-only XObject font is treated as a MISS → overlay (Path-3-in-XObject
+      // is refused until A3b). A page-stream hit is always accepted (as before).
+      const target = hit && (!hit.inXObject || !isPath3OnlyTarget(libDoc, pageIndex, hit.fontKey, hit.xObjectName)) ? hit : null;
 
       // #28 kill-switch: with true-edit disabled, treat a hit as a miss → overlay.
       if (target && isEnabled('trueEdit')) {
@@ -309,28 +345,33 @@ export class TextEditHandler {
         // — NOT `best.str`. pdf.js splits a single Tj/TJ word into one item per
         // glyph, so `best.str` is often one character while the matched op holds
         // the whole word; prefilling `best.str` then in-place-editing the whole op
-        // corrupted the word down to that glyph. On any uncertainty
-        // getEditableTextAt returns null and we keep `best.str` (always safe).
-        const editable = getEditableTextAt(libDoc, docPage.sourcePageNum - 1, matchedOrigin, TRUE_EDIT_TOLERANCE);
-        this._openTrueEditInput(e, app, {
-          libDoc,
-          baseBytes,
-          src,
-          pageId: docPage.id,
-          pageIndex: docPage.sourcePageNum - 1,
-          origin: matchedOrigin,
-          fontName: best.fontName,
-          fontKey: target.fontKey,
-          pdfjsFontFamily: styles[best.fontName]?.fontFamily ?? '',
-          originalText: editable && editable.length > 0 ? editable : best.str,
-          fontSize: Math.hypot(best.transform[0], best.transform[1]) || target.fontSize || 12,
-          itemHeight: Math.max(Math.abs(best.height), 10),
-          itemWidth: Math.max(Math.abs(best.width), 40),
-          pageH,
-          rotated: (page.rotate + userRot) % 360 !== 0,
-          fillColor: target.fillColor,
-        });
-        return;
+        // corrupted the word down to that glyph. When the op cannot be read
+        // (null) the item's own text stands in for it only if the op draws that
+        // item and no more; otherwise the click gets the overlay below.
+        const editable = getEditableTextAt(libDoc, pageIndex, matchedOrigin, TRUE_EDIT_TOLERANCE);
+        const sameText = matchedOrigin === origin &&
+          (!target.span || Math.abs(lengthOf(target.span) - Math.abs(best.width)) <= 0.5 * size);
+        const originalText = editable || (sameText ? best.str : null);
+        if (originalText !== null) {
+          const itemHeight = Math.max(Math.abs(best.height), 10);
+          const itemWidth = Math.max(target.span ? lengthOf(target.span) : Math.abs(best.width), 40);
+          this._openTrueEditInput(e, app, {
+            libDoc,
+            baseBytes,
+            src,
+            pageId: docPage.id,
+            pageIndex,
+            origin: matchedOrigin,
+            fontName: best.fontName,
+            fontKey: target.fontKey,
+            pdfjsFontFamily: styles[best.fontName]?.fontFamily ?? '',
+            originalText,
+            fontSize: Math.hypot(best.transform[0], best.transform[1]) || target.fontSize || 12,
+            box: displayBox(viewport, matchedOrigin, best.transform, itemWidth, itemHeight),
+            target,
+          });
+          return;
+        }
       }
     } catch {
       // Encrypted or unparseable source PDF — overlay fallback below.
@@ -341,10 +382,6 @@ export class TextEditHandler {
     // word-wide cover with a one-glyph box; the run gives the true word extent.
     const w  = Math.max(run.width, 40);
     const h  = Math.max(run.height, 10);
-    // Canvas-space position: top-left origin, derived from the run bbox the same
-    // way the single-item path did (annX = x, annY = pageH − baseline − height).
-    const annX = run.x;
-    const annY = pageH - run.y - h;
 
     const detectedFontSize = Math.round(Math.hypot(best.transform[0], best.transform[1]));
     const fontSize = detectedFontSize >= 6 && detectedFontSize <= 144
@@ -352,7 +389,7 @@ export class TextEditHandler {
       : Math.max(8, Math.round(h * 0.82));
 
     const overlayCtx = this._buildOverlayContext(app, {
-      annX, annY, w, h,
+      ...displayBox(viewport, run, best.transform, w, h),
       pageId: docPage.id,
       fontName: best.fontName,
       pdfjsFontFamily: styles[best.fontName]?.fontFamily ?? '',
@@ -371,13 +408,12 @@ export class TextEditHandler {
    */
   private _buildOverlayContext(
     app: IAppContext,
-    o: {
-      annX: number; annY: number; w: number; h: number;
+    o: DisplayBox & {
       pageId: string; fontName: string; pdfjsFontFamily: string;
       fontSize: number; text: string;
     },
   ): OverlayContext {
-    const { annX, annY, w, h } = o;
+    const { annX, annY, w, h, rotation } = o;
 
     // Sample background + foreground colors from the canvas in one pass.
     let bgColor = '#ffffff';
@@ -389,12 +425,14 @@ export class TextEditHandler {
       const s = app.zoomScale;
       const px = canvasRatio(app.ui.canvas); // the samples are at positions on screen, the canvas may hold more pixels
       const INSET = 2;
-      const corners = [
-        { x: Math.round(annX * s) + INSET,       y: Math.round(annY * s) + INSET },
-        { x: Math.round((annX + w) * s) - INSET,  y: Math.round(annY * s) + INSET },
-        { x: Math.round(annX * s) + INSET,       y: Math.round((annY + h) * s) - INSET },
-        { x: Math.round((annX + w) * s) - INSET,  y: Math.round((annY + h) * s) - INSET },
-      ];
+      // Canvas pixel at a distance from the box's centre, along its own sides.
+      const angle = rotation * (Math.PI / 180);
+      const pixel = (right: number, down: number): Point => ({
+        x: Math.round((annX + w / 2) * s + right * Math.cos(angle) - down * Math.sin(angle)),
+        y: Math.round((annY + h / 2) * s + right * Math.sin(angle) + down * Math.cos(angle)),
+      });
+      const [halfW, halfH] = [(w * s) / 2 - INSET, (h * s) / 2 - INSET];
+      const corners = [pixel(-halfW, -halfH), pixel(halfW, -halfH), pixel(-halfW, halfH), pixel(halfW, halfH)];
       let bgBrightness = -1;
       let bestRgb = { r: 255, g: 255, b: 255 };
       for (const pt of corners) {
@@ -404,8 +442,7 @@ export class TextEditHandler {
         if (brightness > bgBrightness) { bgBrightness = brightness; bestRgb = { r: d[0], g: d[1], b: d[2] }; }
       }
       bgColor = `#${bestRgb.r.toString(16).padStart(2, '0')}${bestRgb.g.toString(16).padStart(2, '0')}${bestRgb.b.toString(16).padStart(2, '0')}`;
-      const cx = Math.round((annX + w / 2) * s);
-      const cy = Math.round((annY + h / 2) * s);
+      const { x: cx, y: cy } = pixel(0, 0);
       const SAMPLE_R = 2;
       let darkestBrightness = 255 * 3 + 1;
       let darkestRgb = { r: 0, g: 0, b: 0 };
@@ -446,7 +483,7 @@ export class TextEditHandler {
     const italic = /italic|oblique/i.test(overlayCheck);
 
     return {
-      annX, annY, w, h,
+      annX, annY, w, h, rotation,
       pageId: o.pageId,
       bgColor, textColor, fontFamily,
       fontSize: o.fontSize,
@@ -461,7 +498,10 @@ export class TextEditHandler {
    */
   private _emitOverlay(app: IAppContext, ctx: OverlayContext): void {
     const cover = new RedactionElement(ctx.annX - 2, ctx.annY - 2, ctx.w + 4, ctx.h + 4, ctx.pageId, ctx.bgColor);
-    const textEl = new TextElement(ctx.annX, ctx.annY, ctx.pageId, {
+    // The text box is 4 larger than the text; its own corner, not its centre, stays on the text's corner when turned.
+    const angle = ctx.rotation * (Math.PI / 180);
+    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    const textEl = new TextElement(ctx.annX + 2 * (cos - sin) - 2, ctx.annY + 2 * (sin + cos) - 2, ctx.pageId, {
       width: ctx.w + 4,
       height: ctx.h + 4,
       fontSize: ctx.fontSize,
@@ -473,6 +513,8 @@ export class TextEditHandler {
       align: rowIsRtl([...ctx.text]) ? 'right' : 'left',
     });
     textEl.text = ctx.text;
+    cover.rotation = ctx.rotation;
+    textEl.rotation = ctx.rotation;
 
     app.historyManager.execute(new MacroCmd([
       new AddElementCmd(app.elements, cover),
@@ -516,14 +558,12 @@ export class TextEditHandler {
       pdfjsFontFamily: string;
       originalText: string;
       fontSize: number;
-      itemHeight: number;
-      itemWidth: number;
-      pageH: number;
-      rotated: boolean;
-      fillColor?: string;
+      /** Where the edited text is displayed. */
+      box: DisplayBox;
+      target: TextOpInfo;
     }
   ): void {
-    this._activeEditor?.remove();
+    this._leaveEditor?.();
 
     const input = document.createElement('input');
     input.type = 'text';
@@ -549,12 +589,8 @@ export class TextEditHandler {
     // — e.g. Type3 / invisible / vertical fonts that only A5 detects after the
     // editor opened), commit() falls back to this overlay instead of silently
     // discarding the user's typed change.
-    const overlayH = Math.max(opts.itemHeight, 10);
     const overlayContext = this._buildOverlayContext(app, {
-      annX: opts.origin.x,
-      annY: opts.pageH - opts.origin.y - overlayH,
-      w: opts.itemWidth,
-      h: overlayH,
+      ...opts.box,
       pageId: opts.pageId,
       fontName: opts.fontName,
       pdfjsFontFamily: opts.pdfjsFontFamily,
@@ -595,14 +631,14 @@ export class TextEditHandler {
     const originalItalic     = italic;
     const originalFontFamily = familyToSelect[fontFamily] ?? 'Arial';
     const originalFontSize   = Math.round(opts.fontSize);
-    const detectedColorHex   = opts.fillColor ? (fillColorToHex(opts.fillColor) ?? '') : '';
+    const detectedColorHex   = opts.target.fillColor ? (fillColorToHex(opts.target.fillColor) ?? '') : '';
     const originalColorHex   = detectedColorHex ? `#${detectedColorHex.toLowerCase()}` : '';
     if (originalColorHex) ui.colorInput.value = originalColorHex;
 
     const rect = app.ui.canvas.getBoundingClientRect();
-    if (!opts.rotated) {
-      input.style.left = `${rect.left + opts.origin.x * zoom}px`;
-      input.style.top = `${rect.top + (opts.pageH - opts.origin.y - opts.itemHeight) * zoom - 4}px`;
+    if (opts.box.rotation === 0) {
+      input.style.left = `${rect.left + opts.box.annX * zoom}px`;
+      input.style.top = `${rect.top + opts.box.annY * zoom - 4}px`;
     } else {
       input.style.left = `${e.clientX}px`;
       input.style.top = `${e.clientY - fontPx}px`;
@@ -652,7 +688,6 @@ export class TextEditHandler {
     const close = () => {
       done = true;
       input.remove();
-      if (this._activeEditor === input) this._activeEditor = null;
       resetToolbar();
     };
 
@@ -804,7 +839,7 @@ export class TextEditHandler {
     input.addEventListener('blur', () => void commit());
 
     document.body.appendChild(input);
-    this._activeEditor = input;
+    this._leaveEditor = () => void commit();
     input.focus();
     input.select();
   }
