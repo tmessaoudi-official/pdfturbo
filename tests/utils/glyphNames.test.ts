@@ -5,9 +5,10 @@
  * package so a hand edit or a package change cannot drift it silently. WIN_ANSI_NAMES is PDF 32000 Annex D's
  * WinAnsiEncoding, which is not cp1252 — the deltas are pinned one by one.
  */
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { Encodings } from '@cantoo/pdf-lib/standard-fonts';
-import { glyphNameToUnicode, GLYPH_NAME_TABLE, WIN_ANSI_NAMES } from '../../src/utils/glyphNames';
+import { glyphNameToUnicode, GLYPH_NAME_TABLE, MAC_ROMAN_NAMES, STANDARD_NAMES, WIN_ANSI_NAMES } from '../../src/utils/glyphNames';
 
 describe('glyph names (limits row 39)', () => {
   it('matches every name the WinAnsi and Symbol encodings of the package use', () => {
@@ -43,5 +44,14 @@ describe('glyph names (limits row 39)', () => {
     expect(WIN_ANSI_NAMES[0xad]).toBe('hyphen');
     for (const undefinedCode of [0x7f, 0x81, 0x8d, 0x8f, 0x90, 0x9d]) expect(WIN_ANSI_NAMES[undefinedCode]).toBe('');
     for (let c = 0; c < 0x20; c++) expect(WIN_ANSI_NAMES[c]).toBe('');
+  });
+
+  it.each([['MacRomanEncoding', MAC_ROMAN_NAMES], ['StandardEncoding', STANDARD_NAMES]])('is pdf.js’s %s by code, every name readable', (name, table) => {
+    const worker = readFileSync('node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs', 'utf8');
+    const source = new RegExp(`const ${name} = (\\[.*?\\]);`, 's').exec(worker)?.[1];
+    if (!source) throw new Error(`${name} not found in the worker`);
+    expect(table).toEqual(JSON.parse(source));
+    // The Apple logo has no Unicode character.
+    expect(table.filter(n => n && n !== 'apple' && glyphNameToUnicode(n) === null)).toEqual([]);
   });
 });

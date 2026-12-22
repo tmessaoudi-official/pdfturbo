@@ -28,6 +28,8 @@ export interface CsOp {
    *  Used by the hybrid byte-splice write-back to replace exactly this op's bytes. */
   byteStart?: number;
   byteEnd?: number;
+  /** Set by an edit: operators written right after this one. */
+  after?: string;
 }
 
 export interface TextOpInfo {
@@ -117,6 +119,12 @@ export interface TextOpInfo {
   dashPattern?: string;
   lineCap?: number;
   lineJoin?: number;
+  /** Length along the baseline in the stream's user space (spacing and kerning included), when the font's widths are known. */
+  length?: number;
+  /** Where the baseline of the run starts and ends on the PAGE (a form's placement included), when `length` is known. */
+  span?: { from: { x: number; y: number }; to: { x: number; y: number } };
+  /** The op follows, with no positioning operator between, one whose length is unknown: `origin` is not where it draws. */
+  unplaced?: true;
 }
 
 /**

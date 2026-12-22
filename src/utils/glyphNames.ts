@@ -106,6 +106,36 @@ export const WIN_ANSI_NAMES: readonly string[] = [
   "eth", "ntilde", "ograve", "oacute", "ocircumflex", "otilde", "odieresis", "divide", "oslash", "ugrave", "uacute", "ucircumflex", "udieresis", "yacute", "thorn", "ydieresis",
 ];
 
+/** Codes 0x80 to 0xFF of an encoding, one glyph name per code, `-` where the encoding defines none. */
+const upperHalf = (names: string): string[] => names.trim().split(/\s+/).map(n => (n === '-' ? '' : n));
+
+/** MacRomanEncoding and StandardEncoding by code, from pdf.js (Apache-2.0) — `tests/utils/glyphNames.test.ts` compares them. */
+export const MAC_ROMAN_NAMES: readonly string[] = [...WIN_ANSI_NAMES.slice(0, 128), ...upperHalf(`
+ Adieresis Aring Ccedilla Eacute Ntilde Odieresis Udieresis aacute agrave acircumflex adieresis atilde aring
+ ccedilla eacute egrave ecircumflex edieresis iacute igrave icircumflex idieresis ntilde oacute ograve ocircumflex
+ odieresis otilde uacute ugrave ucircumflex udieresis dagger degree cent sterling section bullet paragraph
+ germandbls registered copyright trademark acute dieresis notequal AE Oslash infinity plusminus lessequal
+ greaterequal yen mu partialdiff summation product pi integral ordfeminine ordmasculine Omega ae oslash
+ questiondown exclamdown logicalnot radical florin approxequal Delta guillemotleft guillemotright ellipsis space
+ Agrave Atilde Otilde OE oe endash emdash quotedblleft quotedblright quoteleft quoteright divide lozenge ydieresis
+ Ydieresis fraction currency guilsinglleft guilsinglright fi fl daggerdbl periodcentered quotesinglbase
+ quotedblbase perthousand Acircumflex Ecircumflex Aacute Edieresis Egrave Iacute Icircumflex Idieresis Igrave
+ Oacute Ocircumflex apple Ograve Uacute Ucircumflex Ugrave dotlessi circumflex tilde macron breve dotaccent ring
+ cedilla hungarumlaut ogonek caron
+`)];
+
+/** Its lower half is WinAnsi's but for two codes: 0x27 draws a right quote, 0x60 a left one. */
+export const STANDARD_NAMES: readonly string[] = [
+  ...WIN_ANSI_NAMES.slice(0, 0x27), 'quoteright', ...WIN_ANSI_NAMES.slice(0x28, 0x60), 'quoteleft', ...WIN_ANSI_NAMES.slice(0x61, 128),
+  ...upperHalf(`
+ - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - exclamdown cent sterling fraction yen florin
+ section currency quotesingle quotedblleft guillemotleft guilsinglleft guilsinglright fi fl - endash dagger
+ daggerdbl periodcentered - paragraph bullet quotesinglbase quotedblbase quotedblright guillemotright ellipsis
+ perthousand - questiondown - grave acute circumflex tilde macron breve dotaccent dieresis - ring cedilla -
+ hungarumlaut ogonek caron emdash - - - - - - - - - - - - - - - - AE - ordfeminine - - - - Lslash Oslash OE
+ ordmasculine - - - - - ae - - - dotlessi - - lslash oslash oe germandbls - - - -
+`)];
+
 function component(name: string): string | null {
   if (name in LIGATURES) return LIGATURES[name];
   const known = NAMES[name] ?? EXTRA_NAMES[name];

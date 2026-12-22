@@ -4,7 +4,9 @@
  * /ActualText. Every position and string comes from pdf.js (`shownText`), never from the engine under test.
  */
 import { describe, it, expect } from 'vitest';
-import { replaceTextAt, addDecorationAt, findTextOpAt, locateTextOps, groupOps, tokenizeContentStream } from '../../src/utils/contentStreamEditor';
+import {
+  replaceTextAt, deleteTextAt, addDecorationAt, getEditableTextAt, findTextOpAt, locateTextOps, groupOps, tokenizeContentStream,
+} from '../../src/utils/contentStreamEditor';
 import { loadContentPdf, shownText, pageStream } from './_contentPdfFixture';
 
 const at = (x: number, y: number) => ({ x, y });
@@ -78,6 +80,75 @@ describe('a redraw at the end of a stream that leaves its graphics state on (tru
     const deco = await loadContentPdf(src.replace('0.2 w\n', ''));
     await addDecorationAt(deco, 0, at(72, 700), 'underline');
     expect(pageStream(deco).startsWith(before)).toBe(true);
+  });
+});
+
+describe('the rest of a line drawn as several shows (trueedit-6)', () => {
+  const LINE = 'BT /F1 12 Tf 72 700 Td (Total: ) Tj /F2 12 Tf (42 euros) Tj /F1 12 Tf ( only) Tj ET';
+
+  it('stays to the right of a redrawn first run, whatever its new length', async () => {
+    for (const text of ['Somme totale : ', 'T: ']) {
+      const doc = await loadContentPdf(LINE);
+      expect(await replaceTextAt(doc, 0, at(72, 700), text, 5, REDRAW)).toBe(true);
+      const shown = (await shownText(doc)).sort((a, b) => a.x - b.x);
+      expect(shown.map(t => t.str.trim())).toEqual([text.trim(), '42 euros', 'only']);
+      for (let i = 1; i < shown.length; i++) expect(shown[i].x).toBeGreaterThanOrEqual(shown[i - 1].x + shown[i - 1].width - 0.2);
+      expect(shown[1].x - (shown[0].x + shown[0].width)).toBeLessThan(4); // and right after it, not a gap away
+    }
+  });
+
+  it('follows a second redraw of the same run', async () => {
+    const doc = await loadContentPdf(LINE);
+    await replaceTextAt(doc, 0, at(72, 700), 'T: ', 5, REDRAW);
+    await replaceTextAt(doc, 0, at(72, 700), 'Somme totale : ', 5, REDRAW);
+    const shown = (await shownText(doc)).sort((a, b) => a.x - b.x);
+    expect(shown.map(t => t.str.trim())).toEqual(['Somme totale :', '42 euros', 'only']);
+    expect(shown[1].x).toBeGreaterThanOrEqual(shown[0].x + shown[0].width - 0.2);
+  });
+
+  it.each([["'", "'"], ['"', '2 1 (Total: ) "']])('keeps the line advance of a redrawn %s', async (op, show) => {
+    const doc = await loadContentPdf(`BT /F1 12 Tf 14 TL 72 714 Td ${show === "'" ? "(Total: ) '" : show} /F2 12 Tf (42) Tj ET`);
+    expect((await shownText(doc))[0]).toMatchObject({ x: 72, y: 700 });
+    expect(await replaceTextAt(doc, 0, at(72, 700), 'Sum: ', 5, REDRAW)).toBe(true);
+    const shown = (await shownText(doc)).sort((a, b) => a.x - b.x);
+    expect(shown.map(t => [t.str.replace(/\s/g, ''), t.y])).toEqual([['Sum:', 700], ['42', 700]]);
+    expect(shown[1].x).toBeGreaterThanOrEqual(shown[0].x + shown[0].width - 1);
+    expect(op).toBeTruthy();
+  });
+
+  it('a later run is found where pdf.js draws it, and edited there', async () => {
+    const doc = await loadContentPdf(LINE);
+    const second = (await shownText(doc)).find(t => t.str.includes('42'));
+    if (!second) throw new Error('fixture');
+    expect(second.x).toBeGreaterThan(100);
+    expect(getEditableTextAt(doc, 0, at(second.x, 700), 1)).toBe('42 euros');
+    expect(await replaceTextAt(doc, 0, at(second.x, 700), '43 euros', 1)).toBe(true);
+    expect((await shownText(doc)).map(t => t.str.trim())).toEqual(['Total:', '43 euros', 'only']);
+  });
+
+  it('reads the advance from /Widths, Tc, Tw, Tz and the TJ numbers', async () => {
+    const fonts = { F3: { Type: 'Font', Subtype: 'TrueType', BaseFont: 'Arial', Encoding: 'WinAnsiEncoding', FirstChar: 32, LastChar: 122, Widths: Array.from({ length: 91 }, (_, i) => 300 + i * 5) } };
+    const doc = await loadContentPdf('BT /F3 10 Tf 1.5 Tc 3 Tw 80 Tz 72 700 Td [(a b) -700 (c)] TJ /F2 10 Tf (next) Tj ET', { fonts });
+    const next = (await shownText(doc)).find(t => t.str.replace(/\s/g, '') === 'next');
+    if (!next) throw new Error('fixture');
+    expect(findTextOpAt(doc, 0, at(next.x, 700), 0.2)?.fontKey).toBe('/F2');
+  });
+
+  // The widths of an embedded font without /Widths are unknown, so what follows it has no known place.
+  it('a run whose place is unknown is not a target, instead of answering at the previous origin', async () => {
+    const fonts = { F3: { Type: 'Font', Subtype: 'Type0', BaseFont: 'Mystery', Encoding: 'UniJIS-UTF16-H' } };
+    const doc = await loadContentPdf('BT /F3 10 Tf 72 700 Td <0041> Tj /F1 10 Tf (next) Tj T* (line) Tj ET', { fonts });
+    expect(locateTextOps(groupOps(tokenizeContentStream(pageStream(doc))))).toHaveLength(3);
+    expect(findTextOpAt(doc, 0, at(72, 700), 5)?.fontKey).toBe('/F3');
+    await deleteTextAt(doc, 0, at(72, 700));
+    // With the unknown run emptied, the next one does start there.
+    expect(findTextOpAt(doc, 0, at(72, 700), 5)?.fontKey).toBe('/F1');
+  });
+
+  it('control: a run followed by a positioned one is blanked in place, with no advance', async () => {
+    const doc = await loadContentPdf('BT /F1 12 Tf 72 700 Td (Hello) Tj 0 -14 Td (World) Tj ET');
+    await replaceTextAt(doc, 0, at(72, 700), 'Howdy', 5, REDRAW);
+    expect(pageStream(doc)).toContain('72 700 Td () Tj 0 -14 Td (World) Tj');
   });
 });
 

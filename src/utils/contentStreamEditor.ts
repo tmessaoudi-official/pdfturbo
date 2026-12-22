@@ -25,6 +25,7 @@ import {
   PDFObject,
   PDFRawStream,
   PDFRef,
+  StandardFontEmbedder,
   StandardFonts,
   decodePDFRawStream,
 } from '@cantoo/pdf-lib';
@@ -33,7 +34,7 @@ import type { CsToken, CsOp, TextOpInfo, DecorationRule } from '../types/content
 import { isArabicText, classifyRuleAsUnderline } from './flowDoc';
 import { applyMatrixToPoint, multiplyMatrix, type Matrix } from '../shared-kernel/geometry/matrix';
 export { applyMatrixToPoint, multiplyMatrix, type Matrix } from '../shared-kernel/geometry/matrix';
-import { glyphNameToUnicode, WIN_ANSI_NAMES } from './glyphNames';
+import { glyphNameToUnicode, MAC_ROMAN_NAMES, STANDARD_NAMES, WIN_ANSI_NAMES } from './glyphNames';
 export type { CsToken, CsOp, TextOpInfo, DecorationRule } from '../types/contentStream';
 
 /**
@@ -934,9 +935,10 @@ export function scanNamedOps(src: string, wanted: ReadonlySet<string>, opts: Sca
 
 /** Serialize a single grouped op back to a content-stream fragment. */
 export function serializeOp(op: CsOp): string {
-  return op.operator === 'INLINE_IMAGE'
+  const own = op.operator === 'INLINE_IMAGE'
     ? op.operands[0].raw
     : [...op.operands.map(t => t.raw), op.operator].join(' ');
+  return op.after === undefined ? own : `${own} ${op.after}`;
 }
 
 /** Serialize a grouped ops list back to a content stream string. */
@@ -958,6 +960,8 @@ function translateMatrix(tx: number, ty: number, m: Matrix): Matrix {
 }
 
 const SHOW_OPS = new Set(['Tj', 'TJ', "'", '"']);
+/** Operators that set the text position without regard to what was shown before them. */
+const POSITIONING_OPS = new Set(['BT', 'Td', 'TD', 'Tm', 'T*', "'", '"']);
 
 /** The graphics state `q` saves and `Q` restores, as far as an edit needs it. */
 interface GraphicsState {
@@ -990,19 +994,26 @@ const INITIAL_STATE: GraphicsState = {
 /** What a stream leaves behind it: the state after its last op, the `q`s still open, the `Q`s that had none to close. */
 interface StreamEnd { state: GraphicsState; openQ: number; strayQ: number[] }
 
+/** How far a show op moves the text position, in text space, or null when the font's widths cannot be read. */
+type AdvanceReader = (op: CsOp, s: Pick<GraphicsState, 'fontKey' | 'fontSize' | 'charSpacing' | 'wordSpacing' | 'hScale'>) => number | null;
+
 /**
  * Walk ops tracking PDF text state (including CTM via q/Q/cm).
  * Returns every text-showing op with its origin and fill color.
  * Origin is reported in page user space (CTM-transformed).
+ * Without a document there are no glyph widths, so a show that follows another with no positioning operator between
+ * them is reported at the FIRST one's origin; the edit API reads the widths (`fontAdvances`) and places it.
  */
 export function locateTextOps(ops: CsOp[]): TextOpInfo[] {
   return walkTextOps(ops).found;
 }
 
-function walkTextOps(ops: CsOp[]): { found: TextOpInfo[]; end: StreamEnd } {
+function walkTextOps(ops: CsOp[], advanceOf?: AdvanceReader): { found: TextOpInfo[]; end: StreamEnd } {
   const found: TextOpInfo[] = [];
   let textMatrix: Matrix = [...IDENTITY];
   let lineMatrix: Matrix = [...IDENTITY];
+  // False after a show whose advance is unknown, until an operator sets the text position again.
+  let placed = true;
   // The whole state is saved and restored, not the CTM alone: a grey `g` inside a closed `q … Q` box is not the colour
   // of the text after it. Every write below replaces a field, so a shallow copy is a full save.
   let st: GraphicsState = { ...INITIAL_STATE };
@@ -1013,6 +1024,7 @@ function walkTextOps(ops: CsOp[]): { found: TextOpInfo[]; end: StreamEnd } {
   const rawOp = (op: CsOp): string => [...op.operands.map(t => t.raw), op.operator].join(' ');
 
   ops.forEach((op, opIndex) => {
+    if (POSITIONING_OPS.has(op.operator)) placed = true;
     switch (op.operator) {
       case 'q':
         stack.push({ ...st });
@@ -1154,6 +1166,7 @@ function walkTextOps(ops: CsOp[]): { found: TextOpInfo[]; end: StreamEnd } {
       const matrixIsIdentity =
         Math.abs(trm[0] - 1) < 1e-3 && Math.abs(trm[1]) < 1e-3 &&
         Math.abs(trm[2]) < 1e-3 && Math.abs(trm[3] - 1) < 1e-3;
+      const tx = placed && advanceOf ? advanceOf(op, st) : null;
       found.push({
         opIndex,
         operator: op.operator,
@@ -1178,7 +1191,11 @@ function walkTextOps(ops: CsOp[]): { found: TextOpInfo[]; end: StreamEnd } {
         ...(st.dashPattern !== undefined ? { dashPattern: st.dashPattern } : {}),
         ...(st.lineCap !== undefined ? { lineCap: st.lineCap } : {}),
         ...(st.lineJoin !== undefined ? { lineJoin: st.lineJoin } : {}),
+        ...(tx !== null ? { length: tx * sxRaw } : {}),
+        ...(placed ? {} : { unplaced: true as const }),
       });
+      if (tx !== null) textMatrix = translateMatrix(tx, 0, textMatrix);
+      else if (advanceOf) placed = false;
     }
   });
 
@@ -1696,19 +1713,15 @@ function showOpPayload(op: CsOp): string {
  * Blank only the show ops that are genuine shadow/outline DUPLICATES of the
  * target: within SHADOW_RADIUS of `primaryOrigin` AND sharing the target's font
  * key, font size, and shown-text payload. Proximity alone is NOT enough — a
- * distinct neighbour word sharing the origin must survive (BUG A4). The op at
- * `excludeOpIndex` is skipped (handled separately by the caller).
+ * distinct neighbour word sharing the origin must survive (BUG A4). The target op itself
+ * is skipped (handled separately by the caller). `newLength` is the length of the text the
+ * edit leaves there (null when it is not known, or when the text is deleted).
  */
-function blankAllNearby(
-  ops: CsOp[],
-  textOps: TextOpInfo[],
-  target: TextOpInfo,
-  excludeOpIndex: number,
-  targetPayload: string
-): void {
+function blankAllNearby(found: EditTarget, targetPayload: string, newLength: number | null): void {
+  const { ops, textOps, target } = found;
   const primaryOrigin = target.origin;
   for (const t of textOps) {
-    if (t.opIndex === excludeOpIndex) continue;
+    if (t.opIndex === target.opIndex || t.unplaced) continue;
     const dist = Math.hypot(t.origin.x - primaryOrigin.x, t.origin.y - primaryOrigin.y);
     if (dist > SHADOW_RADIUS) continue;
     // Same logical text only: a true shadow repeats the identical glyph payload
@@ -1717,6 +1730,47 @@ function blankAllNearby(
     if (Math.abs(t.fontSize - target.fontSize) > 0.01) continue;
     if (showOpPayload(ops[t.opIndex]) !== targetPayload) continue;
     blankShowOp(ops[t.opIndex]);
+    if (newLength !== null) holdPlace(ops, t, newLength);
+  }
+}
+
+/** The index of the show op that starts where the one at `from` ends, or -1 when the line is positioned anew or over. */
+function nextOnSameLine(ops: CsOp[], from: number): number {
+  for (let i = from + 1; i < ops.length; i++) {
+    const { operator } = ops[i];
+    if (operator === 'ET' || POSITIONING_OPS.has(operator)) return -1;
+    if (SHOW_OPS.has(operator) && showOpPayload(ops[i]) !== '') return i;
+  }
+  return -1;
+}
+
+/**
+ * After a show op was blanked because its text is now drawn elsewhere: keep the shows that follow it on the line where
+ * the new text ends, with a TJ that draws nothing and moves by `length` (stream user space). Nothing is added when no
+ * show follows, so the usual `() Tj` stays as it was.
+ */
+function holdPlace(ops: CsOp[], info: TextOpInfo, length: number): void {
+  const m = info.textMatrix;
+  const unit = (info.baseFontSize ?? 0) * ((info.hScale ?? 100) / 100) * (m ? Math.hypot(m[0], m[1]) : 1);
+  if (!unit || nextOnSameLine(ops, info.opIndex) < 0) return;
+  ops[info.opIndex].after = `[${fmtNum((-length * 1000) / unit)}] TJ`;
+}
+
+/**
+ * When the edited text is itself such a redraw, the TJ that holds its place in the original line must follow its new
+ * length. It is told by its shape and its origin: one number, no text, and the line goes on with something other than
+ * the target.
+ */
+function updateHeldPlace({ ops, textOps, target }: EditTarget, length: number): void {
+  for (const t of textOps) {
+    const op = ops[t.opIndex];
+    const items = op.operator === 'TJ' ? op.operands[0]?.items : undefined;
+    if (t.unplaced || items?.length !== 1 || items[0].type !== 'number') continue;
+    if (Math.hypot(t.origin.x - target.origin.x, t.origin.y - target.origin.y) > 0.05) continue;
+    const next = nextOnSameLine(ops, t.opIndex);
+    if (next < 0 || next === target.opIndex) continue;
+    holdPlace(ops, t, length);
+    op.operands[0].raw = '[]';
   }
 }
 
@@ -1732,6 +1786,29 @@ interface EditTarget {
   source: string;
   /** serializeOp(op) for each op, captured BEFORE any mutation — the diff baseline. */
   origSerialized: string[];
+  /** The widths of this stream's fonts, to measure the target again once its string changed. */
+  advanceOf?: AdvanceReader;
+}
+
+/** The length of the target as its op reads now, in the stream's user space; null when its widths are unknown. */
+function currentLength({ ops, target, advanceOf }: EditTarget): number | null {
+  const m = target.textMatrix;
+  const tx = advanceOf?.(ops[target.opIndex], {
+    fontKey: target.fontKey, fontSize: target.baseFontSize ?? 0,
+    charSpacing: target.charSpacing ?? 0, wordSpacing: target.wordSpacing ?? 0, hScale: target.hScale ?? 100,
+  }) ?? null;
+  return tx === null ? null : tx * (m ? Math.hypot(m[0], m[1]) : 1);
+}
+
+/** The target with the stretch of baseline it covers on the page, when its length is known. */
+function withSpan(t: TextOpInfo, toPage: Matrix): TextOpInfo {
+  if (t.length === undefined) return t;
+  const [a, b] = t.textMatrix ?? [1, 0];
+  const k = t.length / (Math.hypot(a, b) || 1);
+  return { ...t, span: {
+    from: applyMatrixToPoint(toPage, t.origin.x, t.origin.y),
+    to: applyMatrixToPoint(toPage, t.origin.x + a * k, t.origin.y + b * k),
+  } };
 }
 
 /**
@@ -1800,7 +1877,8 @@ function findTarget(
   const pageContent = getPageContent(doc, pageIndex);
   if (!pageContent) return null;
   const pageOps = groupOps(tokenizeContentStream(pageContent));
-  const directTextOps = locateTextOps(pageOps);
+  const advanceOf = fontAdvances(doc, pageIndex);
+  const directTextOps = walkTextOps(pageOps, advanceOf).found;
 
   let best: TextOpInfo | null = null;
   let bestDist = Infinity;
@@ -1812,14 +1890,14 @@ function findTarget(
     // redraw untouched while the new text overlays it (the "second edit resets /
     // text on top of each other" bug). An empty op shows nothing, so it is never
     // a legitimate edit target regardless.
-    if (showOpPayload(pageOps[t.opIndex]).trim() === '') continue;
+    if (t.unplaced || showOpPayload(pageOps[t.opIndex]).trim() === '') continue;
     const dist = Math.hypot(t.origin.x - point.x, t.origin.y - point.y);
     if (dist <= tolerance && dist < bestDist) { bestDist = dist; best = t; }
   }
   if (best) {
     return {
-      ops: pageOps, target: best, textOps: directTextOps,
-      source: pageContent, origSerialized: pageOps.map(serializeOp),
+      ops: pageOps, target: withSpan(best, IDENTITY), textOps: directTextOps,
+      source: pageContent, origSerialized: pageOps.map(serializeOp), advanceOf,
     };
   }
 
@@ -1827,7 +1905,7 @@ function findTarget(
   // through its /Matrix and then the page CTM at the `Do` (limits row 48 — the CTM used to be left out, so a form
   // placed with `cm` hit-tested at its unplaced position). An edit writes the form's ONE stream, so a form drawn
   // more than once, or named by another page, is not a target: editing it would change text the user did not click.
-  interface XCandidate { dist: number; target: TextOpInfo; ops: CsOp[]; textOps: TextOpInfo[]; xObjectName: string; source: string }
+  interface XCandidate { dist: number; target: TextOpInfo; ops: CsOp[]; textOps: TextOpInfo[]; xObjectName: string; source: string; advanceOf: AdvanceReader }
   let bestX: XCandidate | null = null;
   const placements = formPlacements(pageOps);
   // Count placements by the STREAM drawn, not the name: two names for one stream are two placements.
@@ -1837,18 +1915,19 @@ function findTarget(
     if (formDrawnByAnotherPage(doc, pageIndex, raw)) continue;
     const xContent = getFormXObjectContent(doc, pageIndex, raw);
     if (!xContent) continue;
-    const xMatrix = getFormXObjectMatrix(doc, pageIndex, raw);
     const xOps = groupOps(tokenizeContentStream(xContent));
-    const xTextOps = locateTextOps(xOps);
+    const xAdvanceOf = fontAdvances(doc, pageIndex, raw);
+    const xTextOps = walkTextOps(xOps, xAdvanceOf).found;
+    const toPage = multiplyMatrix(getFormXObjectMatrix(doc, pageIndex, raw), ctm);
     for (const t of xTextOps) {
-      if (showOpPayload(xOps[t.opIndex]).trim() === '') continue; // skip blanked ghosts
-      const local = applyMatrixToPoint(xMatrix, t.origin.x, t.origin.y);
-      const ps = applyMatrixToPoint(ctm, local.x, local.y);
+      if (t.unplaced || showOpPayload(xOps[t.opIndex]).trim() === '') continue; // skip blanked ghosts
+      const ps = applyMatrixToPoint(toPage, t.origin.x, t.origin.y);
       const dist = Math.hypot(ps.x - point.x, ps.y - point.y);
       if (dist <= tolerance && dist < (bestX?.dist ?? Infinity)) {
         // Flag the target as XObject-sourced so callers (textEditHandler) can
         // treat it as not-truly-editable and fall back to an overlay (A1).
-        bestX = { dist, target: { ...t, inXObject: true, xObjectName: raw.replace(/^\//, '') }, ops: xOps, textOps: xTextOps, xObjectName: raw.replace(/^\//, ''), source: xContent };
+        const xObjectName = raw.replace(/^\//, '');
+        bestX = { dist, target: { ...withSpan(t, toPage), inXObject: true, xObjectName }, ops: xOps, textOps: xTextOps, xObjectName, source: xContent, advanceOf: xAdvanceOf };
       }
     }
   }
@@ -1856,7 +1935,7 @@ function findTarget(
     return {
       ops: bestX.ops, target: bestX.target, textOps: bestX.textOps,
       xObjectName: bestX.xObjectName, source: bestX.source,
-      origSerialized: bestX.ops.map(serializeOp),
+      origSerialized: bestX.ops.map(serializeOp), advanceOf: bestX.advanceOf,
     };
   }
 
@@ -1959,21 +2038,26 @@ function decodeShowOpText(
   return decodeToken(op.operands[op.operands.length - 1]) ?? '';
 }
 
-/** The one-byte codes a show op draws, literal and hex operands alike (a simple font — limits row 39). */
-function showOpCodes(op: CsOp): number[] {
+/** The bytes of a string token, literal or hex (an odd last hex digit is read with a 0 after it); none for any other token. */
+function tokenBytes(tok: CsToken | undefined): number[] {
+  if (tok?.type === 'string') return Array.from(decodeLiteralString(tok.raw), c => c.charCodeAt(0) & 0xff);
+  if (tok?.type !== 'hexstring') return [];
+  const clean = tok.raw.replace(/^</, '').replace(/>$/, '').replace(/\s+/g, '');
+  const bytes: number[] = [];
+  for (let i = 0; i < clean.length; i += 2) bytes.push(parseInt(clean.slice(i, i + 2).padEnd(2, '0'), 16));
+  return bytes;
+}
+
+/** The codes a show op draws, literal and hex operands alike, `size` bytes each (one for a simple font — limits row 39). */
+function showOpCodes(op: CsOp, size: 1 | 2 = 1): number[] {
   const toks = op.operator === 'TJ' ? (op.operands[0]?.items ?? []) : [op.operands[op.operands.length - 1]];
-  const codes: number[] = [];
-  for (const tok of toks) {
-    if (tok?.type === 'string') {
-      const decoded = decodeLiteralString(tok.raw);
-      for (let i = 0; i < decoded.length; i++) codes.push(decoded.charCodeAt(i) & 0xff);
-    } else if (tok?.type === 'hexstring') {
-      const clean = tok.raw.replace(/^</, '').replace(/>$/, '').replace(/\s+/g, '');
-      for (let i = 0; i + 2 <= clean.length; i += 2) codes.push(parseInt(clean.slice(i, i + 2), 16));
-      if (clean.length % 2 === 1) codes.push(parseInt(clean.slice(-1) + '0', 16));
-    }
-  }
-  return codes;
+  return toks.flatMap(tok => {
+    const bytes = tokenBytes(tok);
+    if (size === 1) return bytes;
+    const codes: number[] = [];
+    for (let i = 0; i + 2 <= bytes.length; i += 2) codes.push((bytes[i] << 8) | bytes[i + 1]);
+    return codes;
+  });
 }
 
 /**
@@ -2059,7 +2143,8 @@ export function deleteTextAt(
 
   const delPayload = showOpPayload(found.ops[found.target.opIndex]);
   blankShowOp(found.ops[found.target.opIndex]);
-  blankAllNearby(found.ops, found.textOps, found.target, found.target.opIndex, delPayload);
+  blankAllNearby(found, delPayload, null);
+  updateHeldPlace(found, 0);
   // Remove the orphaned underline/strike rule, if exactly one belongs to this text
   // (matched by its own width — no font metrics needed since we only neutralise it).
   if (opts?.adjustDecorations) removeDecorationForText(found.ops, found.target);
@@ -2523,27 +2608,27 @@ export async function addDecorationAt(
   if (target.renderMode === 3 || target.renderMode === 7) return false;
 
   // Decode the shown text so we can measure its rendered width.
-  const codeMap = getPageFontCodeMap(doc, pageIndex, target.fontKey, undefined);
+  const codeMap = getPageFontCodeMap(doc, pageIndex, target.fontKey, found.xObjectName);
   const forward = codeMap?.forward ?? null;
-  const byteSwapSafe = !isByteSwapUnsafeFont(doc, pageIndex, target.fontKey);
+  const byteSwapSafe = !isByteSwapUnsafeFont(doc, pageIndex, target.fontKey, found.xObjectName);
   const text = decodeShowOpText(ops[target.opIndex], forward, codeMap?.bytesPerCode ?? 1, byteSwapSafe, codeMap?.fromEncoding);
   if (!text) return false;
 
   const size = target.fontSize || 12;
 
-  // Measure width in the font's OWN advances when available (Path 1/2 keep the embedded
-  // font, whose metrics differ from any proxy); else fall back to a standard-font proxy.
-  let width: number | null = null;
+  // The length the page itself gives the run (its font's widths, spacing and kerning included); else measured in the
+  // font's OWN advances when available, or a standard-font proxy.
+  let width: number | null = target.length !== undefined ? target.length / ((target.hScale ?? 100) / 100) : null;
   const reverseMap = new Map<string, number>();
   if (forward) for (const [code, uni] of forward) if (!reverseMap.has(uni)) reverseMap.set(uni, code);
-  const glyphWidths = getPageFontGlyphWidths(doc, pageIndex, target.fontKey);
-  if (glyphWidths && reverseMap.size > 0) {
+  const glyphWidths = getPageFontGlyphWidths(doc, pageIndex, target.fontKey, found.xObjectName);
+  if (width === null && glyphWidths && reverseMap.size > 0) {
     const w = embeddedTextWidth(text, size, reverseMap, glyphWidths);
     if (w !== null && w > 1e-3) width = w;
   }
   if (width === null) {
-    const baseName = getPageFontBaseName(doc, pageIndex, target.fontKey).replace(/^\//, '');
-    const flags = getPageFontDescriptor(doc, pageIndex, target.fontKey)?.flags ?? 0;
+    const baseName = getPageFontBaseName(doc, pageIndex, target.fontKey, found.xObjectName).replace(/^\//, '');
+    const flags = getPageFontDescriptor(doc, pageIndex, target.fontKey, found.xObjectName)?.flags ?? 0;
     try {
       const proxy = await doc.embedFont(matchStandardFont(baseName, flags));
       width = proxy.widthOfTextAtSize(text, size);
@@ -2590,6 +2675,14 @@ export async function replaceTextAt(
   if (!found) return false;
 
   const { ops, target, textOps } = found;
+  /** The target's string is final: blank its duplicates, keep the rest of the line and the rule under it with it, write. */
+  const finishInPlace = async (): Promise<boolean> => {
+    const newLength = currentLength(found);
+    blankAllNearby(found, targetPayload, newLength);
+    if (newLength !== null) updateHeldPlace(found, newLength);
+    if (applyDeco) await applyDeco(newText, ops, newLength);
+    return writeBack(doc, pageIndex, found);
+  };
   // Capture the original shown payload BEFORE any path mutates the op, so the
   // shadow-duplicate match in blankAllNearby compares against the real text (A4).
   const targetPayload = showOpPayload(ops[target.opIndex]);
@@ -2602,9 +2695,9 @@ export async function replaceTextAt(
   //   (b) invisible text (Tr 3 / 7) — OCR layer over a scanned image.
   //   (c) vertical writing mode — a page-space horizontal redraw would misplace it.
   if (
-    isType3Font(doc, pageIndex, target.fontKey) ||
+    isType3Font(doc, pageIndex, target.fontKey, found.xObjectName) ||
     target.renderMode === 3 || target.renderMode === 7 ||
-    isVerticalWritingFont(doc, pageIndex, target.fontKey)
+    isVerticalWritingFont(doc, pageIndex, target.fontKey, found.xObjectName)
   ) {
     return false;
   }
@@ -2632,14 +2725,12 @@ export async function replaceTextAt(
   // Decoration prep (captures the ORIGINAL text width BEFORE Path 1/2 mutate the op);
   // the returned mutator resizes the matched underline/strike rule, applied just
   // before each path's writeBack so it rides the SAME atomic SourcePdf.bytes swap.
-  const applyDeco = prepareDecorationResize(doc, pageIndex, found, opts?.adjustDecorations ?? false, style?.fontSize);
+  const applyDeco = prepareDecorationResize(doc, pageIndex, found, opts?.adjustDecorations ?? false);
 
   // Path 1: ASCII literal in-stream replacement (only safe for standard,
   // non-embedded fonts where byte code == ASCII).
   if (!wantsRestyle && !byteSwapUnsafe && replaceShowOpInPlace(ops[target.opIndex], newText)) {
-    blankAllNearby(ops, textOps, target, target.opIndex, targetPayload);
-    if (applyDeco) await applyDeco(newText, ops);
-    return writeBack(doc, pageIndex, found);
+    return finishInPlace();
   }
 
   // Path 2: Subset glyph reuse via the ToUnicode CMap — or, for an embedded simple font without one, its
@@ -2659,9 +2750,7 @@ export async function replaceTextAt(
     }
     const hexEncoded = encodeWithSubset(newText, reverseMap, codeMap.bytesPerCode);
     if (hexEncoded !== null && replaceShowOpHex(ops[target.opIndex], hexEncoded)) {
-      blankAllNearby(ops, textOps, target, target.opIndex, targetPayload);
-      if (applyDeco) await applyDeco(newText, ops);
-      return writeBack(doc, pageIndex, found);
+      return finishInPlace();
     }
   }
 
@@ -2704,6 +2793,7 @@ export async function replaceTextAt(
   // emitted ops are identical to before — blank + appended redraw — so byte-output and
   // all existing Path-3 guards are unchanged.
   let redraw: string;
+  let newLength: number;
   try {
     // Color precedence: style override > parseable in-stream fill > sampled
     // fallback (scn/Separation/spot) > black.
@@ -2749,15 +2839,21 @@ export async function replaceTextAt(
       lineWidth: target.lineWidth, gsName, textMatrix: target.textMatrix,
       dashPattern: target.dashPattern, lineCap: target.lineCap, lineJoin: target.lineJoin,
     });
-    // Path 3 redraws in a STANDARD font → measure the decoration in the proxy (forceProxy).
-    if (applyDeco) await applyDeco(newText, ops, true);
+    // Measured glyph by glyph: `encodeText` writes no kerning, which `widthOfTextAtSize` counts over a whole string.
+    const glyphs = [...newText].reduce((sum, ch) => sum + font.widthOfTextAtSize(ch, size) +
+      (target.charSpacing ?? 0) + (ch === ' ' ? target.wordSpacing ?? 0 : 0), 0);
+    const m = target.textMatrix;
+    newLength = glyphs * ((target.hScale ?? 100) / 100) * (m ? Math.hypot(m[0], m[1]) : 1);
+    if (applyDeco) await applyDeco(newText, ops, newLength, true);
   } catch {
     return false; // overlay fallback — original text untouched
   }
 
   // Redraw is guaranteed; now it is safe to remove the original.
   blankShowOp(ops[target.opIndex]);
-  blankAllNearby(ops, textOps, target, target.opIndex, targetPayload);
+  holdPlace(ops, target, newLength);
+  blankAllNearby(found, targetPayload, newLength);
+  updateHeldPlace(found, newLength);
   // F3: when only the target op was blanked (no shadow duplicates) the byte-splice
   // preserves the rest of the stream verbatim and appends the redraw; if blankAllNearby
   // touched more ops, buildStreamContent falls back to serializeOps (today's output).
@@ -2855,12 +2951,7 @@ function prepareDecorationResize(
   pageIndex: number,
   found: EditTarget,
   adjust: boolean,
-  // A6b: the NEW on-page font size when the edit also changes size. The new text's
-  // width is measured at THIS size (the old text stays at the original), so a
-  // size-change Path-3 edit resizes the underline to the redrawn width. Absent → no
-  // size change → both measured at the original size (byte-identical).
-  newSize?: number,
-): null | ((newText: string, opsArr: CsOp[], forceProxy?: boolean) => Promise<void>) {
+): null | ((newText: string, opsArr: CsOp[], newLength: number | null, redrawn?: boolean) => Promise<void>) {
   if (!adjust) return null;
   const { ops, target } = found;
   if (locateDecorationRects(ops).length === 0) return null;
@@ -2880,9 +2971,9 @@ function prepareDecorationResize(
   // `tilted` flag (locateTextOps) that addDecorationAt already gates on.
   if (target.tilted) return null;
   // Decode the original text now (before any path mutates the op) to measure its width.
-  const codeMap = getPageFontCodeMap(doc, pageIndex, target.fontKey, undefined);
+  const codeMap = getPageFontCodeMap(doc, pageIndex, target.fontKey, found.xObjectName);
   const forward = codeMap?.forward ?? null;
-  const byteSwapSafe = !isByteSwapUnsafeFont(doc, pageIndex, target.fontKey);
+  const byteSwapSafe = !isByteSwapUnsafeFont(doc, pageIndex, target.fontKey, found.xObjectName);
   const oldText = decodeShowOpText(ops[target.opIndex], forward, codeMap?.bytesPerCode ?? 1, byteSwapSafe, codeMap?.fromEncoding);
   if (!oldText) return null;
 
@@ -2892,51 +2983,49 @@ function prepareDecorationResize(
   // ToUnicode map; without one (e.g. base-14 Helvetica) we keep the proxy estimate.
   const reverseMap = new Map<string, number>();
   if (forward) for (const [code, uni] of forward) if (!reverseMap.has(uni)) reverseMap.set(uni, code);
-  const glyphWidths = getPageFontGlyphWidths(doc, pageIndex, target.fontKey);
+  const glyphWidths = getPageFontGlyphWidths(doc, pageIndex, target.fontKey, found.xObjectName);
 
-  // forceProxy: Path 3 redraws the text in a STANDARD font, so the proxy IS the render
-  // font there and embedded advances would be wrong. Path 1/2 keep the embedded font.
-  return async (newText, opsArr, forceProxy = false) => {
+  // `newLength` is the text's new length in the stream's user space, null when its font's widths are unknown.
+  // `redrawn`: Path 3 drew the text in a STANDARD font, and always knows that length.
+  return async (newText, opsArr, newLength, redrawn = false) => {
     const rules = locateDecorationRects(opsArr);
     if (rules.length === 0) return;
     const size = target.fontSize || 12;
-    // A6b: the new text renders at `newSize` when the edit changed size; the old text
-    // keeps the original size. Their ratio (or the forceProxy absolute width) then
-    // reflects the redrawn extent. No size change → newMeasureSize === size.
-    const newMeasureSize = newSize ?? size;
     let oldW: number | undefined, newW: number | undefined;
-    if (!forceProxy && glyphWidths && reverseMap.size > 0) {
+    if (target.length !== undefined && target.length > 1e-3 && newLength !== null) {
+      oldW = target.length;
+      newW = newLength;
+    } else if (!redrawn && glyphWidths && reverseMap.size > 0) {
       const eo = embeddedTextWidth(oldText, size, reverseMap, glyphWidths);
-      const en = embeddedTextWidth(newText, newMeasureSize, reverseMap, glyphWidths);
+      const en = embeddedTextWidth(newText, size, reverseMap, glyphWidths);
       if (eo !== null && en !== null && eo > 1e-3) {
         oldW = eo;
         newW = en;
       }
     }
     if (oldW === undefined || newW === undefined) {
-      // Fallback: proxy standard font (exact for Path 3's redraw; an approximation for
-      // an embedded font whose metrics differ, but better than leaving the rule frozen).
-      const baseName = getPageFontBaseName(doc, pageIndex, target.fontKey).replace(/^\//, '');
-      const flags = getPageFontDescriptor(doc, pageIndex, target.fontKey)?.flags ?? 0;
+      // Fallback: proxy standard font (an approximation for an embedded font whose metrics
+      // differ, but better than leaving the rule frozen).
+      const baseName = getPageFontBaseName(doc, pageIndex, target.fontKey, found.xObjectName).replace(/^\//, '');
+      const flags = getPageFontDescriptor(doc, pageIndex, target.fontKey, found.xObjectName)?.flags ?? 0;
       const proxy = await doc.embedFont(matchStandardFont(baseName, flags));
       try {
         oldW = proxy.widthOfTextAtSize(oldText, size);
-        newW = proxy.widthOfTextAtSize(newText, newMeasureSize);
+        newW = proxy.widthOfTextAtSize(newText, size);
       } catch {
         return; // proxy can't encode the text → leave the decoration unchanged
       }
     }
     const match = matchDecorationForText(rules, target, oldW);
     if (!match) return;
-    // forceProxy ⇒ Path 3 redrew the WHOLE run in the proxy/standard font, starting at
+    // redrawn ⇒ Path 3 redrew the WHOLE run in the proxy/standard font, starting at
     // the original left edge, so the underline must span the REDRAWN width — anchor to
-    // the measured new width directly (× the Tz horizontal scale that the redraw also
-    // applies). Scaling R_old by the ratio OVERSHOOTS here: R_old came from the ORIGINAL
+    // the measured new length directly. Scaling R_old by the ratio OVERSHOOTS here: R_old came from the ORIGINAL
     // EMBEDDED font (R_old ≠ proxyWidth(oldText)), so R_old × proxyNew/proxyOld ≠ proxyNew
     // — the real-file trailing-underline bug on no-ToUnicode CID fonts. Path 1/2 keep the
     // embedded font (R_old = embedded oldW), where the ratio is correct, so leave them be.
-    const newUserWidth = forceProxy
-      ? newW * ((target.hScale ?? 100) / 100)
+    const newUserWidth = redrawn
+      ? newLength
       : adjustedRuleWidth(match.rule.width, oldW, newW);
     if (newUserWidth === null) return;
     // Local segment length = user-space width divided out by the CTM x-scale.
@@ -3137,8 +3226,8 @@ export interface GlyphWidths {
  *   • Type0/CID: DescendantFonts[0] /W (+ /DW default 1000), Identity-H/V only.
  *   • Simple font: /Widths indexed by (code − /FirstChar).
  */
-export function getPageFontGlyphWidths(doc: PDFDocument, pageIndex: number, fontKey: string): GlyphWidths | null {
-  const entry = getPageFontEntry(doc, pageIndex, fontKey);
+export function getPageFontGlyphWidths(doc: PDFDocument, pageIndex: number, fontKey: string, xObjectName?: string): GlyphWidths | null {
+  const entry = getPageFontEntry(doc, pageIndex, fontKey, xObjectName);
   if (!entry?.get) return null;
   const ctx = doc.context;
   try {
@@ -3174,6 +3263,91 @@ export function getPageFontGlyphWidths(doc: PDFDocument, pageIndex: number, font
   } catch {
     return null;
   }
+}
+
+/** The base-14 families under the names producers give them. A name outside this list has no metrics we can vouch for. */
+const BASE_14_NAME = /^(Helvetica|Arial(MT)?|Times(NewRoman)?(PS)?(MT)?|Courier(New)?(PS)?(MT)?)([-,](Roman|Bold|Italic|Oblique|BoldItalic|BoldOblique)(MT)?)?$/;
+
+/**
+ * The glyph names a NON-embedded simple font's codes draw when it has no /Differences, chosen as pdf.js chooses them:
+ * the named encoding, else MacRoman for a symbolic font, WinAnsi for a TrueType not flagged nonsymbolic, else
+ * Standard. A font without a descriptor counts as nonsymbolic. A name the resources lack reads as WinAnsi.
+ */
+function plainEncodingNames(doc: PDFDocument, font: PDFDict | null): readonly string[] {
+  if (!font) return WIN_ANSI_NAMES;
+  const ctx = doc.context;
+  const enc = ctx.lookup(font.get(PDFName.of('Encoding')));
+  const base = enc instanceof PDFDict ? ctx.lookup(enc.get(PDFName.of('BaseEncoding'))) : enc;
+  const named = base instanceof PDFName ? base.asString() : '';
+  if (named === '/WinAnsiEncoding') return WIN_ANSI_NAMES;
+  if (named === '/MacRomanEncoding') return MAC_ROMAN_NAMES;
+  if (named === '/StandardEncoding') return STANDARD_NAMES;
+  const desc = ctx.lookup(font.get(PDFName.of('FontDescriptor')));
+  const flagsRaw = desc instanceof PDFDict ? ctx.lookup(desc.get(PDFName.of('Flags'))) : undefined;
+  const flags = desc instanceof PDFDict ? (flagsRaw instanceof PDFNumber ? flagsRaw.asNumber() : 0) : 32;
+  if (flags & 4) return MAC_ROMAN_NAMES;
+  const sub = ctx.lookup(font.get(PDFName.of('Subtype')));
+  return sub instanceof PDFName && sub.asString() === '/TrueType' && !(flags & 32) ? WIN_ANSI_NAMES : STANDARD_NAMES;
+}
+
+/** A font's code size and glyph advances (in text space for a size of 1), as a viewer reads them. */
+interface FontMetrics { size: 1 | 2; width: (code: number) => number | null }
+
+/**
+ * The metrics of a page's (or form's) font, or null when the file does not carry them: vertical writing, a CMap other
+ * than Identity, an embedded font without /Widths, a non-embedded one that is not a base-14 face.
+ */
+function getFontMetrics(doc: PDFDocument, pageIndex: number, fontKey: string, xObjectName?: string): FontMetrics | null {
+  const font = getPageFontEntry(doc, pageIndex, fontKey, xObjectName);
+  if (!(font instanceof PDFDict) || isVerticalWritingFont(doc, pageIndex, fontKey, xObjectName)) return null;
+  const ctx = doc.context;
+  const lookupIn = (d: PDFDict, key: string): PDFObject | undefined => ctx.lookup(d.get(PDFName.of(key)));
+  const table = getPageFontGlyphWidths(doc, pageIndex, fontKey, xObjectName);
+  if (isType0Font(doc, pageIndex, fontKey, xObjectName)) {
+    if (table) return { size: 2, width: code => table.get(code) / 1000 };
+    // Identity codes with no /W: every glyph has the default width.
+    const enc = lookupIn(font, 'Encoding');
+    const kids = lookupIn(font, 'DescendantFonts');
+    const cid = kids instanceof PDFArray ? ctx.lookup(kids.get(0)) : undefined;
+    if (!(enc instanceof PDFName) || !/Identity/.test(enc.asString()) || !(cid instanceof PDFDict) || lookupIn(cid, 'W')) return null;
+    const dw = lookupIn(cid, 'DW');
+    const width = dw instanceof PDFNumber ? dw.asNumber() / 1000 : 1;
+    return { size: 2, width: () => width };
+  }
+  if (table) {
+    const matrix = isType3Font(doc, pageIndex, fontKey, xObjectName) ? lookupIn(font, 'FontMatrix') : undefined;
+    const sx = matrix instanceof PDFArray ? ctx.lookup(matrix.get(0)) : undefined;
+    const unit = sx instanceof PDFNumber ? sx.asNumber() : 1 / 1000;
+    return { size: 1, width: code => table.get(code) * unit };
+  }
+  const desc = lookupIn(font, 'FontDescriptor');
+  const name = getPageFontBaseName(doc, pageIndex, fontKey, xObjectName).replace(/^\//, '');
+  if (lookupIn(font, 'Widths') || descriptorHasFontFile(desc) || !BASE_14_NAME.test(name)) return null;
+  const enc = lookupIn(font, 'Encoding');
+  if (enc instanceof PDFDict && enc.get(PDFName.of('Differences'))) return null;
+  const names = plainEncodingNames(doc, font);
+  const face = StandardFontEmbedder.for(matchStandardFont(name, 0) as unknown as Parameters<typeof StandardFontEmbedder.for>[0]).font;
+  return { size: 1, width: code => {
+    const w = names[code] ? face.getWidthOfGlyph(names[code]) : undefined;
+    return w === undefined ? null : w / 1000;
+  } };
+}
+
+/** The advance of every show op of a page's stream, or of a form's (PDF 32000 §9.4.4). Fonts are read once each. */
+function fontAdvances(doc: PDFDocument, pageIndex: number, xObjectName?: string): AdvanceReader {
+  const fonts = new Map<string, FontMetrics | null>();
+  return (op, s) => {
+    let font = fonts.get(s.fontKey);
+    if (font === undefined) fonts.set(s.fontKey, font = getFontMetrics(doc, pageIndex, s.fontKey, xObjectName));
+    let tx = 0;
+    for (const code of showOpCodes(op, font?.size)) {
+      const w = font?.width(code) ?? null;
+      if (!font || w === null) return null;
+      tx += w * s.fontSize + s.charSpacing + (code === 32 && font.size === 1 ? s.wordSpacing : 0);
+    }
+    if (op.operator === 'TJ') for (const t of op.operands[0]?.items ?? []) if (t.type === 'number') tx -= ((t.value ?? 0) / 1000) * s.fontSize;
+    return tx * (s.hScale / 100);
+  };
 }
 
 /** Parse a CIDFont /W array (both `c [w …]` and `cFirst cLast w` forms) → CID→width map. */
@@ -3266,8 +3440,8 @@ export function isByteSwapUnsafeFont(doc: PDFDocument, pageIndex: number, fontKe
  * byte-swap nor a standard-font redraw can faithfully edit them — the engine
  * must refuse a true edit and let the caller fall back to an overlay (A5).
  */
-export function isType3Font(doc: PDFDocument, pageIndex: number, fontKey: string): boolean {
-  const entry = getPageFontEntry(doc, pageIndex, fontKey);
+export function isType3Font(doc: PDFDocument, pageIndex: number, fontKey: string, xObjectName?: string): boolean {
+  const entry = getPageFontEntry(doc, pageIndex, fontKey, xObjectName);
   if (!entry?.get) return false;
   return (entry.get(PDFName.of('Subtype'))?.toString() ?? '') === '/Type3';
 }
@@ -3279,8 +3453,8 @@ export function isType3Font(doc: PDFDocument, pageIndex: number, fontKey: string
  * vertical text, so such ops are refused (A5). Conservative: only true on clear
  * evidence (a named vertical CMap); embedded-stream CMaps are not inspected.
  */
-export function isVerticalWritingFont(doc: PDFDocument, pageIndex: number, fontKey: string): boolean {
-  const entry = getPageFontEntry(doc, pageIndex, fontKey);
+export function isVerticalWritingFont(doc: PDFDocument, pageIndex: number, fontKey: string, xObjectName?: string): boolean {
+  const entry = getPageFontEntry(doc, pageIndex, fontKey, xObjectName);
   if (!entry?.get) return false;
   if ((entry.get(PDFName.of('Subtype'))?.toString() ?? '') !== '/Type0') return false;
   const enc = entry.get(PDFName.of('Encoding'));

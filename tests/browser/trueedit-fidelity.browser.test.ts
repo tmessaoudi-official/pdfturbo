@@ -53,6 +53,8 @@ const CHROME = (t: string) => `.24 0 0 -.24 0 792 cm q BT /F1 100 Tf 1 0 0 -1 40
 describe('a true edit draws what a page written with the new text draws', () => {
   it.each<[string, string, Edit, string]>([
     ['trueedit-2: a page-wide cm left open', CHROME('Hello'), replace(96, 552, 'Howdy', REDRAW), CHROME('Howdy')],
+    ['trueedit-6: a line drawn as three shows', 'BT /F1 24 Tf 72 700 Td (Total: ) Tj /F2 24 Tf (42 euros) Tj /F1 24 Tf ( only) Tj ET',
+      replace(72, 700, 'Somme totale : ', REDRAW), 'BT /F1 24 Tf 72 700 Td (Somme totale : ) Tj /F2 24 Tf (42 euros) Tj /F1 24 Tf ( only) Tj ET'],
     ['trueedit-14: black text after a grey box', 'q 0.9 g 60 680 300 50 re f Q BT /F1 24 Tf 72 700 Td (Hello world) Tj ET',
       replace(72, 700, 'Hello there', REDRAW), 'q 0.9 g 60 680 300 50 re f Q BT /F1 24 Tf 72 700 Td (Hello there) Tj ET'],
   ])('%s', async (_name, source, edit, wanted) => {
