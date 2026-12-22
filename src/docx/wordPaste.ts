@@ -9,6 +9,7 @@
  * cleaned fragment and never throws.
  */
 
+import { pictureSizePx, pxToPt, sniffImageMime } from './docxImagePaste';
 import { isAllowedUrlScheme } from '../utils/urlScheme';
 
 // CSS style declarations the schema's parseDOM rules actually read.
@@ -49,26 +50,42 @@ function _isEmptyBlock(el: Element): boolean {
   return (el.textContent ?? '').replace(/ /g, ' ').trim() === '';
 }
 
-/** ~5 MB ceiling on inline data: image payloads (a base64 char ≈ 0.75 raw bytes). */
+/** ~5 MB ceiling on inline data: image payloads from elsewhere (a base64 char ≈ 0.75 raw bytes). */
 const MAX_DATA_IMG_LEN = 5_000_000;
 
 /**
- * Whether a pasted <img> src is safe to keep (#QA-2026-06-23 P2). Remote http(s) images pass
- * (Word-like; fetched by the browser on render). For `data:` URLs only RASTER image types are
- * allowed and below a size ceiling — this rejects `data:image/svg+xml` (a script vector),
- * `data:text/html`, non-image data:, and oversized base64 payloads.
+ * Turn a pasted <img> into a picture of the editor (docx_image), or return false when the save could not
+ * write it: only a PNG or a JPEG that is in the HTML itself can be. A remote one is never fetched, not even
+ * by showing it: nothing may leave the browser, and a request tells the server who pasted.
  */
-function _imgIsUsable(el: Element): boolean {
-  const src = (el.getAttribute('src') ?? '').trim();
-  if (/^https?:/i.test(src)) return true;
-  if (!/^data:image\/(png|jpe?g|gif|webp)[;,]/i.test(src)) return false;
-  return src.length <= MAX_DATA_IMG_LEN;
+function _keepPicture(img: Element): boolean {
+  const own = img.hasAttribute('data-docx-image');
+  const b64 = /^data:image\/[^,]*;base64,(.+)$/is.exec((img.getAttribute('src') ?? '').trim())?.[1];
+  if (!b64 || (!own && b64.length > MAX_DATA_IMG_LEN)) return false;
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  } catch {
+    return false; // atob throws on what is not base64
+  }
+  const [mime, natural] = [sniffImageMime(bytes), pictureSizePx(bytes)];
+  if (!mime || !natural || natural.width === 0 || natural.height === 0) return false;
+  img.setAttribute('src', `data:${mime};base64,${b64.replace(/\s+/g, '')}`);
+  img.setAttribute('data-docx-image', '1');
+  if (!own || !/[1-9]/.test(img.getAttribute('data-docx-size') ?? '')) { // one of ours has its size, unless it was 0 0
+    const [w, h] = ['width', 'height'].map(name => Number(img.getAttribute(name) ?? NaN)); // what the page showed it at
+    const { widthPt, heightPt } = w > 0 && h > 0 ? pxToPt(w, h) : pxToPt(natural.width, natural.height);
+    img.setAttribute('data-docx-size', `${widthPt} ${heightPt}`);
+  }
+  return true;
 }
 
 /** What the cleaner has to know about the document the text goes into. */
 export interface PasteTarget {
   /** Whether the document itself gives the text of source run `run` the address `href`. */
   ownLink?: (run: string, href: string) => boolean;
+  /** Called for every picture that is not taken over. */
+  pictureLeftOut?: () => void;
 }
 
 /** A `javascript:`, `data:` or `vbscript:` address, however a browser would still read it as one. */
@@ -108,10 +125,11 @@ export function cleanWordHtml(html: string, target: PasteTarget = {}): string {
     }
   });
 
-  // Pass 2: drop unusable images; sanitize anchor href schemes; clean styles + noise attributes.
+  // Pass 2: take over or drop images; sanitize anchor href schemes; clean styles + noise attributes.
   body.querySelectorAll('*').forEach(el => {
     const tag = el.tagName.toLowerCase();
-    if (tag === 'img' && !_imgIsUsable(el)) {
+    if (tag === 'img' && !_keepPicture(el)) {
+      if (el.hasAttribute('src')) target.pictureLeftOut?.();
       el.remove();
       return;
     }

@@ -9,7 +9,7 @@
  * OOXML (tables, styles) passes through verbatim; heading/list ids are resolved from
  * the package (opcParts) only when the model actually uses them.
  */
-import { type Node as PMNode } from 'prosemirror-model';
+import { type Node as PMNode, type Slice } from 'prosemirror-model';
 import { EditorState } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
 import { createDocxImageView } from './docxImageView';
@@ -280,6 +280,9 @@ export function docToDocModel(doc: PMNode): DocModel {
   return { blocks, paragraphs };
 }
 
+/** Tells the user something: a locale key and how serious it is. */
+export type DocxNotify = (key: string, kind: 'info' | 'warn' | 'error') => void;
+
 export interface DocxEditorHandle {
   /** Serialize the current editor content back into .docx bytes (in-place save). */
   save(): Uint8Array;
@@ -335,7 +338,7 @@ function mergeImages(blocks: DocBlock[], images: Map<string | undefined, DocImag
  * mounted in `container`, and return a handle whose save() writes edits back in
  * place (whatever was not edited is not rewritten; heading/list ids resolved only when used).
  */
-export function mountDocxEditor(container: HTMLElement, bytes: Uint8Array): DocxEditorHandle {
+export function mountDocxEditor(container: HTMLElement, bytes: Uint8Array, notify: DocxNotify = () => {}): DocxEditorHandle {
   const opc = openOpc(bytes);
   const originalXml = getDocumentXml(opc);
   const linkMap = buildHyperlinkMap(opc);
@@ -402,10 +405,26 @@ export function mountDocxEditor(container: HTMLElement, bytes: Uint8Array): Docx
     }
   };
 
+  // Pictures of the HTML being pasted or dropped that were not taken over.
+  let picturesLeftOut = 0;
+  /** Say so when there were any. True when nothing else came with them: then the document stays as it is. */
+  const onlyLeftOut = (slice: Slice): boolean => {
+    if (picturesLeftOut === 0) return false;
+    picturesLeftOut = 0;
+    notify('docxEditor.pastePicturesSkipped', 'warn');
+    return slice.size === 0;
+  };
+
   const view = new EditorView(container, {
     state,
     nodeViews: { docx_image: (node, v, getPos) => createDocxImageView(node, v, getPos) },
-    transformPastedHTML: (html: string): string => cleanWordHtml(html, { ownLink: (run, href) => ownLinks.has(`${run} ${href}`) }),
+    transformPastedHTML: (html: string): string => {
+      picturesLeftOut = 0;
+      return cleanWordHtml(html, {
+        ownLink: (run, href) => ownLinks.has(`${run} ${href}`),
+        pictureLeftOut: () => { picturesLeftOut += 1; },
+      });
+    },
     // Reset every pasted docx_image's anchorId → -1 so the save mints fresh media instead of
     // tripping the dup-free anchor guard (which would bail the save to verbatim). Covers both the
     // intra-editor slice path AND the HTML-parse path (transformPasted runs on the final slice).
@@ -421,10 +440,12 @@ export function mountDocxEditor(container: HTMLElement, bytes: Uint8Array): Docx
       }
       // External image blob (OS "copy image" / screenshot) → insert as a new docx_image.
       const file = firstImageFile(event.clipboardData);
-      if (file === null) return pasteCells(v.state, slice, v.dispatch); // anything else: PM's own paste
+      if (file === null) return onlyLeftOut(slice) || pasteCells(v.state, slice, v.dispatch); // anything else: PM's own paste
+      picturesLeftOut = 0; // the <img> that came with it is this file
       void insertImageBlob(v, file);
       return true;
     },
+    handleDrop: (_v, _event, slice): boolean => onlyLeftOut(slice),
   });
   view.dom.addEventListener('keydown', _onKeydown);
   const toolbar = buildDocxToolbar(view);

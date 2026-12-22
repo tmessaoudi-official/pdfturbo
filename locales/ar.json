@@ -127,6 +127,7 @@
     "pdfExported": "تم تصدير PDF",
     "pdfUnsupportedChars": "بعض الأحرف غير مدعومة في خطوط PDF وتم استبدالها بـ «؟»",
     "pdfImagesSkipped": "تعذّر فك ترميز بعض الصور فلم تُضمَّن في ملف PDF",
+    "pastePicturesSkipped": "لم تُلصق بعض الصور. انسخ الصورة وحدها ثم الصقها، أو استخدم زر الصورة.",
     "pdfFailed": "تعذّر تصدير PDF"
   },
   "docxToolbar": {

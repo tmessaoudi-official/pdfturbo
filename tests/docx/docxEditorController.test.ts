@@ -124,6 +124,17 @@ describe('createDocxEditorController', () => {
     } finally { c.destroy(); }
   });
 
+  it('the editor can tell the user something', async () => {
+    const notify = vi.fn();
+    const c = createDocxEditorController({ notify });
+    try {
+      await c.loadBytes(await makeDocx('Start'), 'a.docx'); // the real editor
+      const clipboardData = { files: [], items: [], getData: (type: string) => (type === 'text/html' ? '<img src="https://x.test/a.png">' : '') };
+      document.querySelector('.ProseMirror')?.dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData }));
+      expect(notify).toHaveBeenCalledWith('docxEditor.pastePicturesSkipped', 'warn');
+    } finally { c.destroy(); }
+  });
+
   it('Export PDF does not warn about images when none were skipped (control)', async () => {
     const paras = [{ runs: [{ text: 'Plain' }] }];
     const handle: DocxEditorHandle = {

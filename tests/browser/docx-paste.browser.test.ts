@@ -9,7 +9,7 @@
  * — used instead of dispatching a synthetic ClipboardEvent (whose clipboardData
  * cannot be populated for untrusted synthetic events).
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Document, Packer, Paragraph, TextRun } from 'docx';
 import { mountDocxEditor } from '../../src/docx/docxProseMirror';
 import { parseDocModel } from '../../src/docx/docModel';
@@ -79,6 +79,33 @@ describe('DOCX editor — Word paste (real Chrome)', () => {
     expect(sawStrong).toBe(false);
     expect(view.state.doc.textContent).toContain('Bold');
 
+    handle.destroy();
+    host.remove();
+  });
+});
+
+describe('DOCX editor — a picture on a server in pasted or dropped HTML (real Chrome)', () => {
+  it('is never asked for, and the user is told', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const notify = vi.fn();
+    const handle = mountDocxEditor(host, await makeDocx('Start'), notify);
+    const html = (name: string): string => `<p>text <img src="${location.origin}/${name}.png"></p>`;
+    const asked = (name: string): boolean => performance.getEntriesByType('resource').some(e => e.name.includes(name));
+
+    handle.view.pasteHTML(html('remote-pasted'));
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData('text/html', html('remote-dropped'));
+    const { left, top } = handle.view.coordsAtPos(1);
+    handle.view.dom.dispatchEvent(new DragEvent('drop', { dataTransfer, clientX: left + 1, clientY: top + 1, bubbles: true, cancelable: true }));
+    expect(handle.view.state.doc.textContent.match(/text/g)).toHaveLength(2);
+    expect(notify.mock.calls).toEqual(Array(2).fill(['docxEditor.pastePicturesSkipped', 'warn']));
+
+    // The control is asked for after them: once it is seen, they would have been.
+    const control = new Image();
+    control.src = `${location.origin}/remote-control.png`;
+    await vi.waitFor(() => expect(asked('remote-control')).toBe(true));
+    expect([asked('remote-pasted'), asked('remote-dropped')]).toEqual([false, false]);
     handle.destroy();
     host.remove();
   });

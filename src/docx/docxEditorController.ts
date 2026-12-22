@@ -11,7 +11,7 @@
  * blob/anchor download — are injectable seams (`loadEditor`, `download`), letting the
  * jsdom suite drive the full open→edit→save→download flow deterministically.
  */
-import type { DocxEditorHandle } from './docxProseMirror';
+import type { DocxEditorHandle, DocxNotify } from './docxProseMirror';
 import { trapFocus } from '../utils/focusTrap';
 import { t } from '../utils/i18n';
 
@@ -19,11 +19,11 @@ const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 
 export interface DocxEditorControllerOptions {
   /** Lazy-load + mount the editor. Defaults to importing ./docxProseMirror. */
-  loadEditor?: (container: HTMLElement, bytes: Uint8Array) => Promise<DocxEditorHandle>;
+  loadEditor?: (container: HTMLElement, bytes: Uint8Array, notify: DocxNotify) => Promise<DocxEditorHandle>;
   /** Persist the edited bytes. Defaults to a blob/anchor download. */
   download?: (bytes: Uint8Array, filename: string) => void;
   /** User-facing notice seam (e.g. app.reportError.info / .warn / .error). Optional. */
-  notify?: (key: string, kind: 'info' | 'warn' | 'error') => void;
+  notify?: DocxNotify;
   /** Ask before closing with unsaved changes; resolves true to close. Defaults to the browser's own dialog. */
   confirmClose?: (messageKey: string) => Promise<boolean>;
 }
@@ -51,9 +51,9 @@ function anchorDownload(bytes: Uint8Array, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-async function defaultLoadEditor(container: HTMLElement, bytes: Uint8Array): Promise<DocxEditorHandle> {
+async function defaultLoadEditor(container: HTMLElement, bytes: Uint8Array, notify: DocxNotify): Promise<DocxEditorHandle> {
   const { mountDocxEditor } = await import('./docxProseMirror');
-  return mountDocxEditor(container, bytes);
+  return mountDocxEditor(container, bytes, notify);
 }
 
 /**
@@ -148,7 +148,7 @@ export function createDocxEditorController(options: DocxEditorControllerOptions 
     teardownHandle();
     currentName = filename || 'document.docx';
     try {
-      handle = await loadEditor(mount, bytes);
+      handle = await loadEditor(mount, bytes, notify);
       if (handle.toolbarDom) panel.insertBefore(handle.toolbarDom, mount); // toolbar above the editor
       if (handle.findReplaceBar) panel.insertBefore(handle.findReplaceBar, mount); // bar below the toolbar
       modal.style.display = 'flex';

@@ -16,7 +16,9 @@ import { t } from '../utils/i18n';
 
 // list_item content = a paragraph followed by any block (allows nested lists).
 // schema.spec.{nodes,marks} are OrderedMaps (the prosemirror-example-setup pattern).
-let nodes = addListNodes(basicSchema.spec.nodes, 'paragraph block*', 'block');
+// The basic `image` is not there: the save writes a picture only from a docx_image, and showing a remote
+// one would fetch it.
+let nodes = addListNodes(basicSchema.spec.nodes.remove('image'), 'paragraph block*', 'block');
 
 /** Identity of the source element, carried through the clipboard so a cut and pasted paragraph is still
  * itself. It holds the document's key: pasted into another document it means nothing there. */
@@ -74,12 +76,13 @@ nodes = nodes.append({
       anchorId: { default: -1 },
       src: { default: null }, // identity of the source w:p, for a picture that stood in a table cell
     },
-    // Cut&paste (B sub-slice 3): parse OUR OWN data-uri image back into a docx_image so it survives
-    // the HTML-clipboard path; anchorId -1 = treat as new (the save mints fresh media). Scoped to
-    // data:image/png|jpeg with the data-docx-image marker — an arbitrary web <img> never matches.
+    // Cut&paste (B sub-slice 3): parse a data-uri image back into a docx_image so it survives the
+    // HTML-clipboard path; anchorId -1 = treat as new (the save mints fresh media). Scoped to
+    // data:image/png|jpeg with the data-docx-image marker, which the paste cleaner puts on every picture the
+    // save can write — any other <img> never matches.
     parseDOM: [{
       tag: 'img[data-docx-image]',
-      priority: 60, // win over prosemirror-schema-basic's inline `image` rule (img[src], priority 50)
+      priority: 60,
       getAttrs(dom: HTMLElement): false | { mime: string; dataB64: string; anchorId: number; widthPt: number; heightPt: number; src: string | null } {
         const src = dom.getAttribute('src') ?? '';
         const m = /^data:(image\/(?:png|jpeg));base64,(.+)$/.exec(src);

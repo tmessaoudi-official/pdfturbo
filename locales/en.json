@@ -127,6 +127,7 @@
     "pdfExported": "PDF exported",
     "pdfUnsupportedChars": "Some characters aren’t supported by the PDF fonts and were replaced with “?”",
     "pdfImagesSkipped": "Some images couldn’t be decoded and were left out of the PDF",
+    "pastePicturesSkipped": "Some pictures were not pasted. Copy a picture on its own and paste it, or use the image button.",
     "pdfFailed": "Couldn’t export the PDF"
   },
   "docxToolbar": {

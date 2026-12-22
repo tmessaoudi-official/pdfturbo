@@ -127,6 +127,7 @@
     "pdfExported": "PDF exporté",
     "pdfUnsupportedChars": "Certains caractères ne sont pas pris en charge par les polices PDF et ont été remplacés par « ? »",
     "pdfImagesSkipped": "Certaines images n’ont pas pu être décodées et ont été omises du PDF",
+    "pastePicturesSkipped": "Certaines images n’ont pas été collées. Copiez une image seule puis collez-la, ou utilisez le bouton Image.",
     "pdfFailed": "Échec de l’export PDF"
   },
   "docxToolbar": {
