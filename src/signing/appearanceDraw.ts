@@ -3,6 +3,7 @@
  * DISPLAYED (signing-8), wrapped to the box (signing-7), in whatever script the signer typed (signing-5).
  */
 
+import { mirrorForDisplay, visualRuns } from '../shared-kernel/text/bidi';
 import { isArabicText } from '../shared-kernel/text/script';
 import { hasNonWinAnsi } from '../utils/contentStreamEditor';
 import { appearanceImageBandHeight, layoutAppearanceText, uprightFrame } from './appearance';
@@ -74,26 +75,48 @@ export async function drawSignatureAppearance(
 }
 
 /**
- * Helvetica for what it can encode; the export's Arabic pen for Arabic (shaped, bidi-ordered, still text); and a picture
- * of the line for every other script. pdf-lib writes '?' for a character its font lacks, so nothing may reach a font
- * that cannot draw it.
+ * Helvetica for what it can encode; the export's Arabic pen for the Arabic it draws right (shaped, still text); and a
+ * picture of the text for everything else. pdf-lib writes '?' for a character its font lacks, so nothing may reach a
+ * font that cannot draw it. Chosen per piece of the line: which one is right depends on where the line was wrapped.
  */
 async function penFor(pdfLib: PdfLib, doc: PDFDocument, page: PDFPage, line: string): Promise<LinePen> {
   if (!hasNonWinAnsi(line)) return helveticaPen(pdfLib, doc, page);
-  if (isArabicText(line)) {
-    const arabic = await import('../export/arabicOverlay');
-    const covered = new Set((await arabic.getArabicFont(doc)).getCharacterSet());
-    if (Array.from(line).every((ch) => covered.has(ch.codePointAt(0) ?? 0) || !hasNonWinAnsi(ch))) {
-      return {
-        measure: (text) => arabic.measureArabicLine(doc, { text, size: 1 }),
-        // `right: x` leaves no room to right-align in, so the line starts at x like the others.
-        draw: (text, x, y, size, angle) => arabic.drawArabicLine(doc, page, {
-          text, x, y, right: x, size, color: { r: INK, g: INK, b: INK }, ...(angle ? { rotate: angle } : {}),
-        }),
-      };
-    }
-  }
-  return picturePen(pdfLib, doc, page);
+  const picture = picturePen(pdfLib, doc, page);
+  const arabic = isArabicText(line) ? await arabicPen(doc, page) : null;
+  if (!arabic) return picture;
+  const pick = (text: string): LinePen => (arabic.canDraw(text) ? arabic : picture);
+  return {
+    measure: (text) => pick(text).measure(text),
+    draw: (text, x, y, size, angle) => pick(text).draw(text, x, y, size, angle),
+  };
+}
+
+/**
+ * The export's Arabic pen, or null when its font cannot be loaded: the font is not precached, so before its first online
+ * use it is out of reach offline (fetch rejects), and the picture pen draws the same line with the fonts of the device.
+ */
+async function arabicPen(doc: PDFDocument, page: PDFPage): Promise<(LinePen & { canDraw(text: string): boolean }) | null> {
+  const arabic = await import('../export/arabicOverlay');
+  const font = await arabic.getArabicFont(doc).catch(() => null);
+  if (!font) return null;
+  const covered = new Set(font.getCharacterSet());
+  return {
+    // The pen gives left-to-right runs to Helvetica (an Arabic-Indic number is one), takes the direction of each piece
+    // from its first letter while the box reads left to right, and orders a line only after mirroring its brackets.
+    canDraw: (text) => {
+      const runs = visualRuns(text);
+      const read = visualRuns(text, 'ltr');
+      return mirrorForDisplay(text) === text
+        && runs.length === read.length && runs.every((r, i) => r.rtl === read[i].rtl && r.text === read[i].text)
+        && runs.every((r) => r.rtl || !hasNonWinAnsi(r.text))
+        && Array.from(text).every((ch) => covered.has(ch.codePointAt(0) ?? 0) || !hasNonWinAnsi(ch));
+    },
+    measure: (text) => arabic.measureArabicLine(doc, { text, size: 1 }),
+    // `right: x` leaves no room to right-align in, so the line starts at x like the others.
+    draw: (text, x, y, size, angle) => arabic.drawArabicLine(doc, page, {
+      text, x, y, right: x, size, color: { r: INK, g: INK, b: INK }, ...(angle ? { rotate: angle } : {}),
+    }),
+  };
 }
 
 async function helveticaPen(pdfLib: PdfLib, doc: PDFDocument, page: PDFPage): Promise<LinePen> {

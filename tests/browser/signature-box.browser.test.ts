@@ -125,4 +125,35 @@ describe('the visible signature box', () => {
     const expected = (4 + (ctx.measureText(`Signed by: ${name}`).width * 11) / 100) * SCALE;
     expect(Math.abs(bands(s)[0].right - expected)).toBeLessThan(4 * SCALE);
   });
+
+  // The Arabic pen hands every left-to-right run to Helvetica, which has no Arabic-Indic digit, and it orders a line
+  // only after mirroring its brackets. The oracle is the browser drawing the same line on a canvas.
+  it.each([
+    'العقد رقم ٢٠٢٦', 'قرارداد ۱۴۰۵', 'أوافق (نعم)', 'العقد (الملحق ١)', 'أوافق،', 'أوافق [نعم] ١٢٫٥٪',
+  ])('%s: its numbers and brackets are drawn, and where the screen shows them', async (name) => {
+    const s = await signAndShow(0, { name });
+    expect(s.text).not.toContain('?');
+    const shown = ink(s);
+    const canvas = document.createElement('canvas');
+    canvas.width = s.w; canvas.height = s.h;
+    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, s.w, s.h);
+    ctx.fillStyle = '#000';
+    ctx.font = `${11 * SCALE}px Helvetica, Arial, sans-serif`;
+    ctx.direction = 'ltr';
+    ctx.fillText(`Signed by: ${name}`, 4 * SCALE, (4 + 11) * SCALE);
+    const screen = ink({ ...s, data: ctx.getImageData(0, 0, s.w, s.h).data });
+    const near = (px: boolean[], i: number) => [-s.w - 1, -s.w, -s.w + 1, -1, 0, 1, s.w - 1, s.w, s.w + 1].some((d) => px[i + d]);
+    const total = screen.filter(Boolean).length;
+    expect(total).toBeGreaterThan(300);
+    expect(screen.filter((v, i) => v && near(shown, i)).length / total).toBeGreaterThan(0.95);
+  });
+
+  it('a reason wrapped over several rows keeps each row in the order the whole line has', async () => {
+    const s = await signAndShow(0, { name: 'Tester', reason: 'لقد راجعت هذا العقد بالكامل وأوافق على جميع شروطه وأحكامه version ٢ (final) دون أي تحفظ ١٤٤٨' });
+    expect(s.text).not.toContain('?');
+    expect(s.text).not.toContain('٨٤٤١'); // a row the Arabic font shapes whole had its number written backwards
+    expect(s.text.normalize('NFKC')).toContain('لقد راجعت'); // plain rows stay text
+  });
 });
