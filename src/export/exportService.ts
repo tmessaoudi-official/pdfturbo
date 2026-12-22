@@ -33,6 +33,7 @@ import type { PDFElement } from '../elements/annotationElement';
 import type { TextElement } from '../elements/textElement';
 import { textDrawnFootprint, type ArabicMeasurer } from './textExtent';
 import { arabicMeasurer } from './arabicOverlay';
+import { carryOutline, hasOutline, type OutputPage } from './outline';
 import { prepareFieldAppearances } from './formAppearance';
 import { flattenShown, placeWidgets } from './formWidgets';
 import { cutNotes, undrawnChars } from './undrawn';
@@ -611,6 +612,8 @@ export class ExportService {
     const { PDFDocument, PDFName, PDFNumber } = await import('@cantoo/pdf-lib');
     const scale = dpiToScale(opts.dpi ?? COMPRESS_DPI_DEFAULT);
     const quality = clampQuality(opts.quality ?? COMPRESS_QUALITY_DEFAULT);
+    // Its bookmarks and page labels are read before pdf.js takes the bytes over.
+    const source = await loadPdfDocument(assembled, { updateMetadata: false, viewerCheck: false });
     let renderDoc: pdfjsLib.PDFDocumentProxy | undefined;
     try {
       renderDoc = await pdfjsLib.getDocument(withPdfjsAssets({ data: assembled })).promise;
@@ -636,6 +639,7 @@ export class ExportService {
         if (userUnit !== 1) p.node.set(PDFName.of('UserUnit'), PDFNumber.of(userUnit));
         onPage(i, total);
       }
+      await carryOutline(out, out.getPages().map((p, index) => ({ source, index, ref: p.ref, redrawn: true })));
       await this._applyExportPassword(out, lock);
       return out.save({ useObjectStreams: true });
     } finally {
@@ -1044,6 +1048,7 @@ export class ExportService {
       // index within a subset), so a range export still reads "page 5 of 10".
       const docTotal = snap.pages.length;
       const pageNumberOf = new Map(snap.pages.map((p, i) => [p.id, i + 1]));
+      const outputs: OutputPage[] = [];
       for (const docPage of docPages) {
         const pageElements = elements.filter(el => el.pageId === docPage.id);
         const hasRedaction = pageIsRasterised(docPage, pageElements);
@@ -1089,10 +1094,19 @@ export class ExportService {
             await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, { rgb, degrees, StandardFonts }, marks, pageNumber, docTotal);
           }
         }
+        if (pdfDoc.getPageCount() > outputs.length) {
+          outputs.push({ source: srcDocs.get(docPage.sourcePdfId), index: docPage.sourcePageNum - 1, ref: pdfDoc.getPage(outputs.length).ref });
+        }
         onPage?.(++pagesDone, totalPages);
       }
       // SEC-1: every stand-in now names its image page, or — its page never rasterised — is cut.
       await resolveStandIns(pdfDoc, new Map([...pendingStandIns].map(([key, ref]) => [ref, imagePageOf.get(key)])));
+
+      // A title can repeat what a redaction hides, on whatever page: with one anywhere in the document there are none.
+      if (!opts?.boxOnly) {
+        if (!elements.some(el => el.type === 'redaction')) await carryOutline(pdfDoc, outputs);
+        else if (await hasOutline(srcDocs.values())) reportError.warn('toast.bookmarksLeftOut');
+      }
 
       if (!opts?.boxOnly) this._warnUndrawn(pdfDoc);
       return pdfDoc;

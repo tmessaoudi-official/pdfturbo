@@ -162,6 +162,14 @@ do not touch those bytes, so neither removes the underlying content from your ow
 in place *does* rewrite them, so the stored copy is not always the file you opened.) (Deleting
 *every* page that came from a given file does drop that file's bytes.) See **Data at rest** below.
 
+### Bookmarks and page labels (since 2026-12-22)
+
+An exported PDF keeps the source's bookmarks and page labels. They are rewritten from their titles and target pages; nothing else
+of the source is copied with them. A bookmark to a page that is left out is not in the file, title included. With a redaction
+anywhere in the document the file has no bookmarks and no labels, because a title can repeat what the redaction hides, and
+the app says so. Two things to know: replacing or deleting text on a page does **not** change a bookmark that repeats it, and
+*Sanitize* keeps titles and web addresses, as it does for links on a page (it removes scripts). Extract the pages, or place a redaction, to leave the bookmarks out.
+
 ### A note or form field under a redaction used to survive it (fixed 2026-08-29)
 
 If the area you redacted contained a **source annotation** — a sticky note, a FreeText comment, a

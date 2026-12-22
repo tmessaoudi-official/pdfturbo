@@ -8,8 +8,8 @@ stands at 3 of 5; one per P2/P3). 114 of 116 stand: 8 P0, 40 P1, 45 P2, 21 P3. T
 Rows marked `ask` need a ruling.
 
 **State 2026-12-22, at the close of the cloud session:** the fixes were written by eight owners on their own branches, each
-reviewed by a different agent and repaired, then merged one after another. Every row is `fixed` except `export-11`
-(ruled, not built) and `evidence-15` (partial). `trueedit-12` and `-13`, once listed as unconfirmed, turned out real and are fixed too.
+reviewed by a different agent and repaired, then merged one after another. Every row is `fixed` except
+`evidence-15` (partial). `trueedit-12` and `-13`, once listed as unconfirmed, turned out real and are fixed too.
 Panel rounds 1 and 2 are done and all their findings fixed, each with a test that was red before the fix. The full deploy
 gate passed on the last code change, and CI on the branch.
 
@@ -18,11 +18,9 @@ weekly usage limit (it resets on 2026-12-26, 11:00 Paris). The round-2 fixes, co
 `fix(docx)` and `fix(ui)` just before "docs: log panel round 3", are therefore covered by tests but by no independent
 reviewer.
 
-**The developer ruled all nine `ask` rows on 2026-12-22 and eight are built** (Decisions Log): the eraser, the second tab, the
-odd characters, the offline wording, locked PDFs, the keyboard and the wrapping of long lines. No independent reviewer has
-read those commits either, so round 3 covers them too. **Next: `export-11`** (bookmarks and page labels, `src/export/exportService.ts`
-`_assemblePdfDoc`): rebuild the entries from title and destination, never copy a source dictionary (SEC-1); no bookmarks in an
-export with a redaction, and say so.
+**The developer ruled all nine `ask` rows on 2026-12-22 and all are built** (Decisions Log): the eraser, the second tab, the
+odd characters, the offline wording, locked PDFs, the keyboard, the wrapping of long lines, bookmarks and page labels. No independent reviewer has
+read those commits either, so round 3 covers them too.
 
 **Author's own second look at those four commits (2026-12-22, asked for by the developer).** Not a substitute for round 3:
 the reader wrote the code. It ran 30 new probes and found three small faults, now fixed with tests that were red first: Word's
@@ -38,22 +36,14 @@ tick box listed by two pages all export where the editor shows them.
 2. The browser suite in real Google Chrome with sub-pixel text on the final code (the gate used the pinned Chromium).
 3. The developer's answers below, then a release (1.2.0 is not cut).
 
-**Decisions for the developer** (recommendation first)
-- `export-4`: wrap long text-box lines in the export as the editor does. Related: the box for an edited Arabic line is only
-  4 pt wider than the text.
-- `privacy-2`: keep a PDF's password in memory so its export works; never store decrypted bytes.
-- `core-16` / `evidence-5`: may the eraser remove annotations and redaction boxes? The README says it does not.
-- `core-19`: two tabs share one saved session; hold a Web Lock and warn in the second.
-- `export-11`: bookmarks and page labels are lost on download; warn and document it.
-- `evidence-8`, `evidence-13`: wording of the accessibility statement and of "cached the first time".
-- `privacy-11`: file names and error text show HTML entities; turn off the escaping where text is set as text.
+**Still for the developer to decide** (the nine `ask` rows are ruled and built, Decisions Log)
 - Not in the register: a normal Save keeps a photo's EXIF and GPS (strip them on export); the watermark lies under pictures
   in the editor and over them in the PDF; pasted quotations and code are saved in Word as plain paragraphs; the stale
   `setRunsOn` line in `.claude/agents/export-fidelity-reviewer.md`; ask-first rows 14, 21 and 34 of
   `review-remediation.plan.md`; file handlers and share target for the installed app.
 
 **Never checked by execution:** a real phone, Safari, Firefox, an on-screen keyboard, a screen reader, Microsoft Word,
-Acrobat, an external signature validator (pyHanko) in CI. The French and 202 pending Arabic messages need a native reader.
+Acrobat, an external signature validator (pyHanko) in CI. The French and 207 pending Arabic messages need a native reader.
 Some dependencies were hours to a day old when taken (docx, oxlint, vite, i18next). Known open: a Word paragraph holding
 a picture and words shows and exports only its first picture.
 
@@ -80,6 +70,7 @@ a picture and words shows and exports only its first picture.
 - [2026-12-22 08:58] ASSUMED (review): core-19: the second tab does not take over saving when the first closes - because it would overwrite the first tab's stored work, which the ruling protects. Alternatives: take over at close (advisor).
 - [2026-12-22 08:58] ASSUMED (review): privacy-2: after a true edit or OCR layer on a locked source, the saved session holds the edited bytes locked again with the same password - because the ruling is that nothing unlocked is stored. Alternatives: refuse those two edits on a locked source (advisor).
 - [2026-12-22 08:58] ASSUMED (review): export-11: an export with any redaction carries no bookmarks and says so - because a title on another page can name the redacted text, and a leak filter errs towards dropping. Alternatives: drop only the bookmarks of redacted pages (advisor).
+- [2026-12-22 10:16] ASSUMED (review): Bookmarks: one whose page cannot be read is dropped when any page of its document is left out; an export of a document with a redaction anywhere, even off the exported pages, has none - because a title can name what was removed (SEC-1). Alternatives: drop only bookmarks to redacted pages (a title elsewhere can repeat the same words).
 
 ## Formal Plan
 
@@ -169,7 +160,7 @@ a picture and words shows and exports only its first picture.
 | evidence-7 | P2 | 39 unit tests re-implement the code they claim to guard and cannot fail when the app breaks | `tests/core/pdfTurboApp.unit.test.ts` | 1/1 | fixed |
 | evidence-8 | P2 | The published accessibility statement claims keyboard-only use; no annotation can be placed or selected by keyboard | `public/accessibility.html` | 1/1 | fixed |
 | export-10 | P2 | XFDF export writes a highlight or box perpendicular to its text once the page has been rotated | `src/export/xfdfMapping.ts` | 1/1 | fixed |
-| export-11 | P2 | Every PDF download drops the source's bookmarks and page labels without saying so | `src/export/exportService.ts` | 1/1 | ask |
+| export-11 | P2 | Every PDF download drops the source's bookmarks and page labels without saying so | `src/export/exportService.ts` | 1/1 | fixed: `src/export/outline.ts` (ruled 2026-12-22: keep them) |
 | export-7 | P2 | Rotating a page strips the background, underline and strikethrough from its text boxes on export | `src/export/pdfElementRenderer.ts` | 1/1 | fixed |
 | export-8 | P2 | "Download page" and Rotate do nothing on a blank page, and "Export as image" errors | `src/export/exportService.ts` | 1/1 | fixed |
 | export-9 | P2 | A comment's text spills out of its box over the document; an imported small sticky note becomes a column of words down the page | `src/export/pdfElementRenderer.ts` | 1/1 | fixed |

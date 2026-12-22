@@ -778,8 +778,8 @@ describe('every pdf-lib load in src/ goes through the guard', () => {
       'src/ocr/searchableTextLayer.ts source',
     ]);
     // Two are lockedSource.ts: the unlocked copy has its own check, against the locked file, and the locked-again one is
-    // the app's own bytes.
-    expect(sites.filter(s => s.endsWith(' false')).length).toBe(8);
+    // the app's own bytes. One is the assembled file Compress reads the bookmarks from.
+    expect(sites.filter(s => s.endsWith(' false')).length).toBe(9);
   });
 
   it('the scan is not vacuous: it sees the guard file and the viewer verdict', () => {

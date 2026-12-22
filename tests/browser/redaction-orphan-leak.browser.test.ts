@@ -75,6 +75,11 @@ function hexOf(s: string): string {
   return [...s].map(c => c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')).join('');
 }
 
+/** The same in UTF-16, which is how pdf-lib writes a bookmark's title: neither form above is in the file then. */
+function hex16Of(s: string): string {
+  return [...s].map(c => c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')).join('');
+}
+
 function leaks(bytes: Uint8Array): boolean {
   // A zero-length input can only ever answer "no", so refuse it outright. `getDocument({ data })`
   // TRANSFERS the buffer to the pdf.js worker and leaves `byteLength === 0` behind — which silently made
@@ -82,17 +87,23 @@ function leaks(bytes: Uint8Array): boolean {
   // Every `getDocument` call in this file therefore passes `.slice(0)`, and this guard is the backstop.
   if (bytes.byteLength === 0) throw new Error('leaks(): empty buffer — detached by pdf.js?');
   const decoded = decodedBytes(bytes);
-  return decoded.includes(SECRET) || decoded.toUpperCase().includes(hexOf(SECRET));
+  const upper = decoded.toUpperCase();
+  return decoded.includes(SECRET) || upper.includes(hexOf(SECRET)) || upper.includes(hex16Of(SECRET));
 }
 
-/** Source PDF bytes carrying the secret on page 1. */
+/** Source PDF bytes carrying the secret on page 1, as the title of a bookmark and in a page label (export-11). */
 async function secretSource(): Promise<Uint8Array> {
-  const { PDFDocument, StandardFonts, rgb } = await import('@cantoo/pdf-lib');
+  const { PDFDocument, PDFName, PDFString, StandardFonts, rgb } = await import('@cantoo/pdf-lib');
   const doc = await PDFDocument.create();
   const page = doc.addPage([W, H]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
   page.drawRectangle({ x: 0, y: 0, width: W, height: H, color: rgb(1, 1, 1) });
   page.drawText(SECRET, { x: 20, y: H - 60, size: 9, font });
+  const root = doc.context.nextRef(), item = doc.context.nextRef();
+  doc.context.assign(item, doc.context.obj({ Title: PDFString.of(SECRET), Parent: root, Dest: [page.ref, 'Fit'] }));
+  doc.context.assign(root, doc.context.obj({ First: item, Last: item }));
+  doc.catalog.set(PDFName.of('Outlines'), root);
+  doc.catalog.set(PDFName.of('PageLabels'), doc.context.obj({ Nums: [0, { P: PDFString.of(SECRET) }] }));
   return doc.save({ useObjectStreams: false });
 }
 
@@ -126,7 +137,7 @@ async function assembleWithRedaction(elements: PDFElement[]): Promise<Uint8Array
     reportError: {
       info() {},
       // Fail loud: a swallowed render error would make every assertion below meaningless.
-      warn(k: string, params?: Record<string, string | number>) { throw new Error(`export warned: ${k} ${JSON.stringify(params ?? {})}`); },
+      warn(k: string, params?: Record<string, string | number>) { if (k !== 'toast.bookmarksLeftOut') throw new Error(`export warned: ${k} ${JSON.stringify(params ?? {})}`); },
       // Carry the CAUSE, not just the i18n key. `reportError.error(key, err)` is handed the
       // real exception and this ctx used to drop it, so a failure reported a toast name and
       // nothing else — useless for the one thing a rare flake needs, which is its first

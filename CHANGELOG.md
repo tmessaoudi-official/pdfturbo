@@ -20,6 +20,9 @@ All notable changes to PDFturbo are documented here. This project follows
   to zoom the whole app, so the buttons left the screen.
 
 ### Changed
+- **A downloaded PDF keeps the document's bookmarks and page labels.** Every download dropped them. Bookmarks to pages you left out go
+  with their page, titles included, and labels such as "iv" or "A-7" stay with theirs. A document with a redaction in it is
+  saved with neither, because a bookmark's title can repeat what the redaction hides; the app says so.
 - **A long line in a text box wraps in the exported PDF, as it does in the editor.** It ran on in one line, past the box and off
   the page. Rows break at the same words, a list item's rows stand under its text with the marker once, and justified text
   stretches the rows the box ended, not the end of a paragraph. In the editor, list markers now stay beside their item when

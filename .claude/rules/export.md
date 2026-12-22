@@ -921,3 +921,18 @@ carries an ICC profile) and the form depth limit.
 - A row of a cut Arabic paragraph that would read left to right on its own gets a U+200F in front.
 - Guards: `tests/export/lineWrap.test.ts`, `tests/browser/text-wrap.browser.test.ts` (rows compared with a real textarea at two
   zooms), four wrapping configs in `text-extent-ink.browser.test.ts`.
+
+### Bookmarks and page labels are rebuilt, never copied — `outline.ts` (export-11, ruled 2026-12-22)
+
+- `copyPages` never touches the catalog, so `/Outlines` and `/PageLabels` were dropped by every export. `carryOutline` writes new
+  objects from titles, page numbers and checked web addresses. Do not copy a source item: its `/Parent`, `/Next` and `/SE`
+  reach other pages (SEC-1).
+- A bookmark to a page left out goes with its title and its children move up; one whose destination cannot be read goes too
+  when any page of that source was left out, because it may name one.
+- A redaction anywhere in the document model, not only on the exported pages, means none at all, and
+  `toast.bookmarksLeftOut` when there were some.
+- Compress → flatten to images builds a second document: it carries them again from the assembled one, with `redrawn`, since the
+  old page's coordinates mean nothing there. A new path that builds a document page by page needs the same call.
+- pdf-lib writes a title as UTF-16 hex: a scan of the exported bytes for a word must look for that form too
+  (`redaction-orphan-leak.browser.test.ts` `hex16Of`; without it the case stayed green with the guard removed).
+- Guards: `tests/export/outline.test.ts`, `tests/browser/compress.browser.test.ts`.

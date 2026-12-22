@@ -17,7 +17,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerShimUrl as string;
 
 /** A 2-page PDF carrying real, extractable text. */
 async function makeTextPdfBytes(): Promise<Uint8Array> {
-  const { PDFDocument, StandardFonts } = await import('@cantoo/pdf-lib');
+  const { PDFDocument, PDFName, PDFString, StandardFonts } = await import('@cantoo/pdf-lib');
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   for (let i = 0; i < 2; i++) {
@@ -25,6 +25,12 @@ async function makeTextPdfBytes(): Promise<Uint8Array> {
     p.drawText(`COMPRESSME page ${i + 1}`, { x: 50, y: 780, size: 28, font });
   }
   doc.setProducer('FixtureTool');
+  // A bookmark to page 2 and Roman page numbers, which every mode keeps (export-11).
+  const root = doc.context.nextRef(), item = doc.context.nextRef();
+  doc.context.assign(item, doc.context.obj({ Title: PDFString.of('Two'), Parent: root, Dest: [doc.getPage(1).ref, 'XYZ', 50, 780, null] }));
+  doc.context.assign(root, doc.context.obj({ First: item, Last: item, Count: 1 }));
+  doc.catalog.set(PDFName.of('Outlines'), root);
+  doc.catalog.set(PDFName.of('PageLabels'), doc.context.obj({ Nums: [0, { S: 'r' }] }));
   return doc.save({ useObjectStreams: false });
 }
 
@@ -114,6 +120,22 @@ describe('compressAndDownload (real Chrome, #60)', () => {
     expect((await textOnPage(out, 1)).replace(/\s/g, '')).toBe('');
     expect((await textOnPage(out, 2)).replace(/\s/g, '')).toBe('');
   });
+
+  it.each<CompressOptions>([{ mode: 'lossless' }, { mode: 'images', dpi: 72 }, { mode: 'lossy', dpi: 72, quality: 0.5 }])(
+    '$mode keeps the bookmarks and page labels', async opts => {
+      const probe = buildProbe(await makeTextPdfBytes());
+      await probe.svc.compressAndDownload(opts);
+      expect(probe.errors).toEqual([]);
+      const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await probe.downloaded[0].blob.arrayBuffer()) }).promise;
+      try {
+        const [mark] = await doc.getOutline();
+        expect(mark.title).toBe('Two');
+        expect(await doc.getPageIndex((mark.dest as Parameters<typeof doc.getPageIndex>[0][])[0])).toBe(1);
+        // A page drawn anew has its own coordinates: the bookmark opens the page, not a place on the old one.
+        expect((mark.dest as unknown[]).slice(2)).toEqual(opts.mode === 'lossy' ? [null, null, null] : [50, 780, null]);
+        expect(await doc.getPageLabels()).toEqual(['i', 'ii']);
+      } finally { await doc.loadingTask?.destroy?.(); }
+    });
 
   // WS7 round 12, completeness F7: the lossy save applies Lock PDF on its own and had no pin. The jsdom
   // password class test covers lossless; this mode needs a real canvas.
