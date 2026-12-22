@@ -1,4 +1,5 @@
 import { PDFElement, type ElementJSON } from '../elements/annotationElement';
+import { ShapeElement } from '../elements/shapeElement';
 import { ElementFactory } from '../utils/elementFactory';
 import {
   HistoryManager, AddElementCmd, RemoveElementCmd, ClearAllCmd,
@@ -7,6 +8,9 @@ import {
 import type { InkLayer } from '../infra/inkLayer';
 import type { DocumentModel } from './documentModel';
 import type { IErrorReporter } from '../contracts/errorReporter';
+
+/** How far a pasted element sits from the one it copies, in points. */
+const PASTE_OFFSET = 10;
 
 export interface IAnnotationContext {
   readonly elements: PDFElement[];
@@ -70,8 +74,15 @@ export class AnnotationService {
     const clone = ElementFactory.fromJSON({ ...ctx.clipboard } as Record<string, unknown>);
     if (!clone) return;
     clone.id = PDFElement._nextId++;
-    clone.x += 10;
-    clone.y += 10;
+    clone.x += PASTE_OFFSET;
+    clone.y += PASTE_OFFSET;
+    if (clone instanceof ShapeElement) {
+      // An arrow and a freehand are drawn from their own points, not from x/y — shift them as a move does. New point
+      // objects: the clipboard's are the copied element's own.
+      clone.x1 += PASTE_OFFSET; clone.y1 += PASTE_OFFSET;
+      clone.x2 += PASTE_OFFSET; clone.y2 += PASTE_OFFSET;
+      clone.points = clone.points.map(p => ({ x: p.x + PASTE_OFFSET, y: p.y + PASTE_OFFSET }));
+    }
     clone.pageId = ctx.documentModel.currentPage.id;
     ctx.historyManager.execute(new AddElementCmd(ctx.elements, clone));
     ctx.selectElement(clone);

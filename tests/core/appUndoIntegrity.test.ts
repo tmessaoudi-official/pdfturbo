@@ -135,6 +135,31 @@ describe('an emptied text box is removed through the history (core-2)', () => {
   });
 });
 
+describe('paste (core-23)', () => {
+  const at = (el: ShapeElement) => ({ dx: el.x1 - el.x, dy: el.y1 - el.y, pts: el.points.map(q => [q.x - el.x, q.y - el.y]) });
+
+  it('a pasted arrow moves with its box', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    const src = place(new ShapeElement('arrow', 100, 100, 50, 40, p, { x1: 100, y1: 100, x2: 150, y2: 140 }));
+    app._copySelectedElement();
+    app._pasteElement();
+    const clone = app.elements[1] as ShapeElement;
+    expect([clone.x, clone.y, clone.x1, clone.y1, clone.x2, clone.y2]).toEqual([110, 110, 110, 110, 160, 150]);
+    expect([src.x1, src.y1]).toEqual([100, 100]);
+  });
+
+  it('a pasted freehand moves with its box, and pasting twice does not drift the original', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    const pts = [{ x: 20, y: 20 }, { x: 60, y: 50 }];
+    const src = place(new ShapeElement('freehand', 20, 20, 40, 30, p, { points: pts }));
+    app._copySelectedElement();
+    app._pasteElement();
+    app._pasteElement();
+    for (const el of app.elements as ShapeElement[]) expect(at(el).pts).toEqual([[0, 0], [40, 30]]);
+    expect(src.points).toEqual([{ x: 20, y: 20 }, { x: 60, y: 50 }]);
+  });
+});
+
 describe('one colour drag is one undo step (core-9)', () => {
   it('60 picker events after a delete leave the delete undoable', async () => {
     const [p] = await openPages(app, [{ w: 600, h: 800 }]);
