@@ -189,7 +189,7 @@ export class PhoneShell {
     this._buildFloating(frame);
     this._buildPages();
     this._buildStart();
-    this._undo.push(this._watchKeyboard(), this._watchDialogs());
+    this._undo.push(this._watchKeyboard(), this._watchDialogs(), this._watchTextEdit());
     this.refresh();
     this._refit();
   }
@@ -397,7 +397,8 @@ export class PhoneShell {
     if (this._chip.label.textContent !== hint) this._chip.label.textContent = hint; // a live region: only real changes
 
     const sel = app.selectedElement;
-    const scope: FormatScope = sel?.type === 'text' ? 'text'
+    // While a word of the page is edited nothing is selected, and the text set belongs to that word.
+    const scope: FormatScope = sel?.type === 'text' || document.querySelector('body > .true-edit-input') ? 'text'
       : sel?.type === 'shape' || sel?.type === 'redaction' || (!sel && COLOR_MODES.has(mode)) ? 'color' : 'none';
     this._strip.dataset.format = scope;
     this._strip.classList.toggle('phone-has-selection', !!sel);
@@ -552,6 +553,16 @@ export class PhoneShell {
       root.classList.remove('phone-keyboard');
       root.style.removeProperty('--phone-keyboard');
     };
+  }
+
+  /** The edit-text tool lays its editor over the word, as a child of the body, and takes it away again. */
+  private _watchTextEdit(): () => void {
+    const isEditor = (n: Node): boolean => n instanceof Element && n.classList.contains('true-edit-input');
+    const mo = new MutationObserver((records) => {
+      if (records.some(r => [...r.addedNodes, ...r.removedNodes].some(isEditor))) this._queueRefresh();
+    });
+    mo.observe(document.body, { childList: true });
+    return () => mo.disconnect();
   }
 
   /** Android's Back closes an open desktop dialog, through the same Escape key path that already closes each properly. */

@@ -209,6 +209,20 @@ describe('the format strip', () => {
       expect(app.selectElement).toHaveBeenCalledWith(null);
     });
 
+  it('is there while the text of the page is edited, and goes with the editor', async () => {
+    const { app } = start();
+    app.mode = 'editText';
+    const input = document.createElement('input');
+    input.className = 'true-edit-input'; // what the edit-text tool puts over the word
+    document.body.appendChild(input);
+    await settle();
+    expect([strip().hidden, strip().dataset.format, pagebar().hidden]).toEqual([false, 'text', true]);
+    expect(strip().classList.contains('phone-has-selection')).toBe(false); // nothing to delete or copy
+    input.remove();
+    await settle();
+    expect([strip().hidden, pagebar().hidden]).toEqual([true, false]);
+  });
+
   it('drawing shows the colours and a way out; the chip says what to do', async () => {
     const { app, changed } = start();
     app.mode = 'drawFreehand';
