@@ -28,6 +28,7 @@ import { buildDocxToolbar } from './docxToolbar';
 import { findReplacePlugin } from './findReplacePlugin';
 import { buildFindReplaceBar, type FindReplaceBar } from './findReplaceBar';
 import { cleanWordHtml } from './wordPaste';
+import { pasteCells } from './docxTablePaste';
 import { resetPastedImageAnchors, firstImageFile, insertImageBlob } from './docxImagePaste';
 import { type DocModel, type DocParagraph, type DocRun, type DocBlock, type DocTable, type DocCell, type DocRow, type DocImageBlock, isDocTable, isDocImageBlock, parseDocModel, applyBlocks, type DocApplyIds } from './docModel';
 import { openOpc, getDocumentXml, setDocumentXml, packOpc, type OpcPackage } from './opcEdit';
@@ -396,7 +397,7 @@ export function mountDocxEditor(container: HTMLElement, bytes: Uint8Array): Docx
     // tripping the dup-free anchor guard (which would bail the save to verbatim). Covers both the
     // intra-editor slice path AND the HTML-parse path (transformPasted runs on the final slice).
     transformPasted: (slice) => resetPastedImageAnchors(slice),
-    handlePaste: (v, event): boolean => {
+    handlePaste: (v, event, slice): boolean => {
       if (_plainPasteArmed) {
         _plainPasteArmed = false;
         const text = event.clipboardData?.getData('text/plain') ?? '';
@@ -407,7 +408,7 @@ export function mountDocxEditor(container: HTMLElement, bytes: Uint8Array): Docx
       }
       // External image blob (OS "copy image" / screenshot) → insert as a new docx_image.
       const file = firstImageFile(event.clipboardData);
-      if (file === null) return false; // let PM default handle text/html/slice paste
+      if (file === null) return pasteCells(v.state, slice, v.dispatch); // anything else: PM's own paste
       void insertImageBlob(v, file);
       return true;
     },
