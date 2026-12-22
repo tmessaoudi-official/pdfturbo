@@ -135,6 +135,7 @@ nodes = nodes.append({
 /** What an atom with no text of its own shows in the editor. */
 const ATOM_GLYPH: Record<string, string> = { footnoteReference: '†', endnoteReference: '†', softHyphen: '¬', sym: '�' };
 
+const COLOR_ATTR = 'data-docx-color';
 const marks = basicSchema.spec.marks.append({
   underline: {
     parseDOM: [{ tag: 'u' }, { style: 'text-decoration=underline' }],
@@ -172,6 +173,15 @@ const marks = basicSchema.spec.marks.append({
   color: {
     attrs: { value: {} },
     parseDOM: [
+      // Our own clipboard says the colour in an attribute: the paste cleaner drops the style of every
+      // source, and what comes from elsewhere is still pasted without its colour.
+      {
+        tag: `span[${COLOR_ATTR}]`,
+        getAttrs: (dom: HTMLElement): { value: string } | false => {
+          const hex = cssColorToHex(dom.getAttribute(COLOR_ATTR) ?? '');
+          return hex ? { value: hex } : false;
+        },
+      },
       {
         style: 'color',
         getAttrs: (value: string): { value: string } | false => {
@@ -181,7 +191,8 @@ const marks = basicSchema.spec.marks.append({
       },
     ],
     toDOM(mark: Mark): DOMOutputSpec {
-      return ['span', { style: `color: ${mark.attrs.value as string}` }, 0];
+      const value = mark.attrs.value as string;
+      return ['span', { style: `color: ${value}`, [COLOR_ATTR]: value }, 0];
     },
   },
   // Which source run the text came from; text typed next to it inherits it. The save starts from that
