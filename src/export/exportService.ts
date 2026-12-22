@@ -6,7 +6,8 @@
  */
 
 import * as pdfjsLib from 'pdfjs-dist';
-import { buildPageOverlays, pageIsRasterised, rasterizePageWithRedactions, stripRedactedAnnotations, getPageCropBox, type BuildPageCtx } from './exportPipeline';
+import { buildPageOverlays, layerRedactedPage, pageIsRasterised, rasterizePageWithRedactions, type BuildPageCtx, type LayeredPage } from './exportPipeline';
+import { renderRedactedLayers } from './redactionLayers';
 import { resolveGoToDest, type DestDoc } from './linkDest';
 import { flattenDocumentAnnotations } from './flattenAnnotations';
 import { reconstructPage, bidiCellText, translateItemsToCropOrigin, assignHeadings, flattenOutline, applyRepeatedBands, pickImageMime, decomposeImageCtm, textElementsToFlowParagraphs, ocrTextToFlowDoc, interleaveByReadingOrder, isItemRedacted, resolveLinkAnchors, type FlowDoc, type FlowPage, type LinkTarget, type FlowImage, type FlowLinkRect, type FontInfoMap, type MarkedContentMarker, type OverlayTextLike, type RawTextItem, type RedactionRect, type RuleRect, type StructTreeNodeLike } from '../utils/flowDoc';
@@ -270,6 +271,7 @@ const SAVE_DOCX: SaveFileType = {
 function failureKey(err: unknown, fallback: string): string {
   if (err instanceof Error && err.name === 'ExportLayersConflictError') return 'toast.exportLayersConflict';
   if (err instanceof Error && err.name === 'ExportResourcesUnreadableError') return 'toast.exportResourcesUnreadable';
+  if (err instanceof Error && err.name === 'RedactionNotCoveredError') return 'toast.redactionNotCovered';
   return isPdfLoadRefusal(err) ? 'toast.pdfLoadRefused' : fallback;
 }
 
@@ -1145,26 +1147,22 @@ export class ExportService {
       if (ocProperties) await carryLayers(pdfDoc, ocProperties);
 
       const pageElements = elements.filter(el => el.pageId === docPage.id);
-      await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, { rgb, degrees, StandardFonts }, idx + 1, pages.length);
+      const layers = await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, { rgb, degrees, StandardFonts }, idx + 1, pages.length);
       this._warnUndrawn(pdfDoc);
 
       const pdfBytes   = await pdfDoc.save({ useObjectStreams: false });
       const renderDoc  = await pdfjsLib.getDocument(withPdfjsAssets({ data: pdfBytes })).promise;
-      const renderPage = await renderDoc.getPage(1);
       // `scale` is ~72 DPI per unit, per PHYSICAL inch — a /UserUnit page scales by its unit.
-      const vp = pointViewport(renderPage, { scale: scale * pageUserUnit(renderPage) });
-      const offscreen = document.createElement('canvas');
-      offscreen.width  = Math.round(vp.width);
-      offscreen.height = Math.round(vp.height);
-      const ctx = offscreen.getContext('2d');
-      if (!ctx) { reportError.error('toast.canvasUnavailable'); _prog.failed(); return; }
-      await renderPage.render({ canvas: offscreen, viewport: vp }).promise;
-      // #QA-2026-06-23 P2: release the pdf.js worker doc now that the canvas is rasterized
-      // (the async toBlob below works on the canvas, not the doc).
-      {
+      let offscreen: HTMLCanvasElement | null;
+      try {
+        offscreen = await this._renderBaked(renderDoc, layers, unit => scale * unit);
+      } finally {
+        // #QA-2026-06-23 P2: release the pdf.js worker doc now that the canvas is rasterized
+        // (the async toBlob below works on the canvas, not the doc).
         const task = (renderDoc as { loadingTask?: { destroy?: () => Promise<void> } }).loadingTask;
         if (task && typeof task.destroy === 'function') void task.destroy().catch(() => {});
       }
+      if (!offscreen) { reportError.error('toast.canvasUnavailable'); _prog.failed(); return; }
 
       offscreen.toBlob((blob) => {
         if (!blob) { reportError.error('toast.imageExportFailed'); _prog.failed(); return; }
@@ -1223,13 +1221,14 @@ export class ExportService {
       const pdfDoc = await PDFDocument.create();
       const libs = { rgb, degrees, StandardFonts };
       const pageNumber = pageIdx + 1;
+      let layers: LayeredPage | null;
 
       if (docPage.sourcePdfId === 'blank') {
         const W = docPage.blankWidth ?? 595;
         const H = docPage.blankHeight ?? 842;
         const blankPage = pdfDoc.addPage([W, H]);
         blankPage.drawRectangle({ x: 0, y: 0, width: W, height: H, color: rgb(1, 1, 1), borderWidth: 0 });
-        await this._applyOverlaysToPage(pdfDoc, blankPage, docPage, pageElements, libs, pageNumber, pages.length);
+        layers = await this._applyOverlaysToPage(pdfDoc, blankPage, docPage, pageElements, libs, pageNumber, pages.length);
       } else {
         const srcEntry = sources.get(docPage.sourcePdfId);
         if (!srcEntry) throw new Error(`source document ${docPage.sourcePdfId} is not loaded`);
@@ -1237,19 +1236,13 @@ export class ExportService {
         const { pages: [page], ocProperties } = await copySourcePages(pdfDoc, srcDoc, [docPage.sourcePageNum - 1]);
         pdfDoc.addPage(page);
         if (ocProperties) await carryLayers(pdfDoc, ocProperties);
-        await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, libs, pageNumber, pages.length);
+        layers = await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, libs, pageNumber, pages.length);
       }
 
       const pdfBytes = await pdfDoc.save({ useObjectStreams: false });
       renderDoc = await pdfjsLib.getDocument(withPdfjsAssets({ data: pdfBytes })).promise;
-      const renderPage = await renderDoc.getPage(1);
-      const vp = pointViewport(renderPage, { scale: thumbScale });
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(vp.width));
-      canvas.height = Math.max(1, Math.round(vp.height));
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('no 2d canvas context');
-      await renderPage.render({ canvas, viewport: vp }).promise;
+      const canvas = await this._renderBaked(renderDoc, layers, () => thumbScale);
+      if (!canvas) throw new Error('no 2d canvas context');
       return canvas.toDataURL('image/jpeg', 0.7);
     } catch (err) {
       reportError.silent(err, `renderThumbnailWithOverlays failed for page ${pageIdx}`);
@@ -1442,6 +1435,12 @@ export class ExportService {
     await encryptPdf(pdfDoc, { userPassword: pw.user, ownerPassword: pw.owner });
   }
 
+  /**
+   * Bake the overlays of one page. A page with a redaction is never baked in place: it is split into layers
+   * (`layerRedactedPage`, which also drops the source annotations the redaction meets), `pdfDoc` then holds those
+   * pages, and the caller must render them with `_renderBaked` — a plain render of page 1 is the uncovered source.
+   * The PDF exports never get here with a redaction; they go through `rasterizePageWithRedactions`.
+   */
   private async _applyOverlaysToPage(
     pdfDoc: BuildPageCtx['pdfDoc'],
     page: BuildPageCtx['page'],
@@ -1450,41 +1449,37 @@ export class ExportService {
     pdfLib: BuildPageCtx['pdfLib'],
     pageNumber?: number,
     pageCount?: number,
-  ): Promise<void> {
-    const sourceRot = page.getRotation().angle as number;
-
-    // Source annotations over a redaction must go before ANY pdf.js raster of this page. The
-    // burn sits in the content stream and pdf.js paints annotation appearance streams after it,
-    // so a covered FreeText note / stamp / un-flattened widget is repainted ON TOP of the burn
-    // and baked into the exported pixels — visibly. `downloadPageAsImage` and
-    // `renderThumbnailWithOverlays` both rasterize what this method produces, so the strip
-    // belongs HERE rather than at those two call sites: a per-site fix would leave the next
-    // rasterizing caller on the same cliff. No-op on a page with no redaction, which is every
-    // page reaching this method from the PDF export path (those route to the rasterizer).
-    //
-    // It runs BEFORE `buildPageOverlays`, and that ordering is load-bearing: `buildPageOverlays`
-    // MUTATES the page it is given — `page.setRotation(totalRot)` and `page.setCropBox(effBox)`
-    // — so reading either afterwards yields a DOUBLED rotation (`srcRot + 2·userRot`) and the
-    // NARROWED crop box, while the redaction elements are still in source-box display coords.
-    // That combination silently un-did the strip on exactly these two callers; the rasterizer
-    // escaped it only by capturing `srcRot` early and passing `skipCropBox`. Pinned at every
-    // rotation and with a crop by tests/browser/redaction-annotation-frames.browser.test.ts.
-    await stripRedactedAnnotations(
-      page, pageElements, docPage.id, getPageCropBox(page),
-      ((sourceRot + (docPage.rotation ?? 0)) % 360 + 360) % 360,
-    );
-
-    await buildPageOverlays({
+  ): Promise<LayeredPage | null> {
+    const ctx: BuildPageCtx = {
       pdfDoc, page, docPage,
       elements: pageElements,
       pdfLib,
       userRot: docPage.rotation ?? 0,
-      sourceRot,
+      sourceRot: page.getRotation().angle as number,
       watermark: this._ctx.documentModel.watermark,
       inkLayer: this._ctx.inkLayer,
       reportError: this._ctx.reportError,
       bates: this._ctx.documentModel.bates, pageNumber, pageCount,
-    });
+    };
+    if (pageElements.some(el => el.type === 'redaction')) return layerRedactedPage(ctx);
+    await buildPageOverlays(ctx);
+    return null;
+  }
+
+  /** Render the page `_applyOverlaysToPage` baked, at `scale` pixels per point. Null when there is no 2D canvas. */
+  private async _renderBaked(
+    renderDoc: pdfjsLib.PDFDocumentProxy, layers: LayeredPage | null, scaleFor: (userUnit: number) => number,
+  ): Promise<HTMLCanvasElement | null> {
+    const page = await renderDoc.getPage(1);
+    const scale = scaleFor(pageUserUnit(page));
+    if (layers) return renderRedactedLayers(renderDoc, layers, scale);
+    const vp = pointViewport(page, { scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(vp.width));
+    canvas.height = Math.max(1, Math.round(vp.height));
+    if (!canvas.getContext('2d')) return null;
+    await page.render({ canvas, viewport: vp }).promise;
+    return canvas;
   }
 
   /**

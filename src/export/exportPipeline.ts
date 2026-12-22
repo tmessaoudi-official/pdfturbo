@@ -8,7 +8,8 @@
 
 import * as pdfjsLib from 'pdfjs-dist';
 import { PDFArray, PDFDict, PDFName, PDFNumber, PDFString, PDFHexString } from '@cantoo/pdf-lib';
-import { renderElementToPdfLib, addUriLinkAnnotation, type PdfRenderCtx } from './pdfElementRenderer';
+import { renderElementToPdfLib, addUriLinkAnnotation, _rotateInElementSpace, type PdfRenderCtx } from './pdfElementRenderer';
+import { copyPageFrame, renderRedactedLayers, type Quad, type RedactedLayers } from './redactionLayers';
 import { sanitizeLinkUrl } from '../utils/linkUrl';
 import { transformPoint, hexToRgbValues, contentCropToPdfCropBox, redactionRectToPageSpace, rotatedElementFootprint } from '../utils/geometry';
 import { dataUrlToUint8Array } from '../utils/binaryUtils';
@@ -112,10 +113,10 @@ export function getPageCropBox(
  * Does a source annotation's `/Rect` fall under a redaction, and so have to be removed before
  * the page is rasterized?
  *
- * pdf.js paints annotation appearance streams AFTER the page content stream, and the redaction
- * burn lives IN that content stream — so an annotation over a redaction is repainted ON TOP of
- * the burn and baked into the exported pixels. That makes the "redacted" content plainly
- * VISIBLE, not merely extractable, which is why the whole annotation is dropped.
+ * pdf.js paints annotation appearance streams AFTER the page content and the redaction burn —
+ * so an annotation over a redaction is repainted ON TOP of the burn and baked into the exported
+ * pixels. That makes the "redacted" content plainly VISIBLE, not merely extractable, which is why
+ * the whole annotation is dropped.
  *
  * `rect` is a PDF `/Rect` in ABSOLUTE user space (y-up); `redactions` and `pageTopY` must both
  * come from {@link redactionRectToPageSpace} / the page's `viewBox[3]`, i.e. x in absolute user
@@ -567,6 +568,69 @@ export async function stripRedactedAnnotations(
   }
 }
 
+/** The layers of a split page, plus the two pages a caller may still need to read. */
+export interface LayeredPage extends RedactedLayers {
+  overlayPage: import('@cantoo/pdf-lib').PDFPage;
+  /** The source annotations that survived the strip; undefined when the page has none left. */
+  annotationPage?: import('@cantoo/pdf-lib').PDFPage;
+}
+
+/**
+ * Split a redaction-bearing page — the only page of `ctx.pdfDoc` — into the three {@link renderRedactedLayers}
+ * paints one over the other: the source content alone, every overlay (redactions included) in stacking order,
+ * and the source annotations clear of every redaction. Nothing of ours is written into the source's stream, so
+ * nothing that stream leaves open, or cuts short, reaches the burn.
+ *
+ * Every page that carries a redaction and is about to be rasterised goes through here: the PDF exports by way
+ * of {@link rasterizePageWithRedactions}, the page image and the thumbnail by way of `_applyOverlaysToPage`.
+ */
+export async function layerRedactedPage(ctx: BuildPageCtx): Promise<LayeredPage> {
+  const { pdfDoc, page, docPage, sourceRot, userRot } = ctx;
+  // A box with a negative width or height is drawn beside its place, while every filter reads it as the box between
+  // its corners: burn that one.
+  const elements = ctx.elements.map(el => {
+    if (el.type !== 'redaction' || (el.width >= 0 && el.height >= 0)) return el;
+    const upright = {
+      x: Math.min(el.x, el.x + el.width), y: Math.min(el.y, el.y + el.height),
+      width: Math.abs(el.width), height: Math.abs(el.height),
+    };
+    return Object.assign(Object.create(Object.getPrototypeOf(el) as object) as PDFElement, el, upright);
+  });
+  // Read before `buildPageOverlays`, which narrows the crop box and turns the page; the elements are in this frame.
+  const view = getPageCropBox(page);
+  const totalRot = ((sourceRot + userRot) % 360 + 360) % 360;
+  // pdf.js paints annotations after the page, so one that meets a redaction goes, whole.
+  await stripRedactedAnnotations(page, elements, docPage.id, view, totalRot);
+
+  const overlayPage = pdfDoc.addPage();
+  copyPageFrame(page, overlayPage);
+  await buildPageOverlays({ ...ctx, elements, page: overlayPage });
+  copyPageFrame(overlayPage, page);
+
+  let annotationPage: LayeredPage['annotationPage'];
+  const annotsKey = PDFName.of('Annots');
+  const annots = page.node.get(annotsKey);
+  if (annots) {
+    page.node.delete(annotsKey);
+    const list = pdfDoc.context.lookup(annots);
+    if (list instanceof PDFArray && list.size() > 0) {
+      annotationPage = pdfDoc.addPage();
+      copyPageFrame(overlayPage, annotationPage);
+      annotationPage.node.set(annotsKey, annots);
+    }
+  }
+
+  const redactions = elements.filter(el => el.type === 'redaction' && el.pageId === docPage.id).map((el): Quad => {
+    const cx = el.x + el.width / 2, cy = el.y + el.height / 2;
+    return [[el.x, el.y], [el.x + el.width, el.y], [el.x + el.width, el.y + el.height], [el.x, el.y + el.height]].map(([px, py]) => {
+      const r = _rotateInElementSpace(px, py, cx, cy, el.rotation ?? 0);
+      const c = transformPoint(r.x, r.y, view.width, view.height, totalRot);
+      return [view.x + c.x, view.y + c.y] as const;
+    });
+  });
+  return { overlayPage, annotationPage, hasAnnotations: !!annotationPage, redactions };
+}
+
 /**
  * THE decision whether the assembly rebuilds a page as an image (`rasterizePageWithRedactions`) instead of copying
  * it: a source page carrying a redaction. A blank page is never rasterised (its redactions drop the covered
@@ -605,32 +669,11 @@ export async function rasterizePageWithRedactions(
   const userRot  = docPage.rotation ?? 0;
   const srcRot   = tempPage.getRotation().angle as number;
 
-  // ── Source annotations under a redaction must be removed BEFORE the render ────────────────
-  // The burn is written into the page CONTENT STREAM, but pdf.js paints annotation appearance
-  // streams AFTER it — so a FreeText note, a stamp or an un-flattened form widget sitting over
-  // a redaction is repainted ON TOP of the burn and baked into the exported pixels, VISIBLY.
-  // Measured before this fix: the covered annotation's centre sampled (255,0,0) through an
-  // opaque black burn. This refutes the old #62b claim that the rasterize path already covered
-  // source markup annotations. Drop-whole and over-approximating, matching the image channel;
-  // annotations clear of every redaction are untouched (guarded by a CONTROL assertion).
-  //
-  // Runs BEFORE `buildPageOverlays`, which MUTATES the page's rotation and CropBox. This path
-  // would survive reading them afterwards (it captures `srcRot` above and passes `skipCropBox`),
-  // but its sibling in `_applyOverlaysToPage` did not, and the leak came back silently. Both
-  // sites now take the frame from pristine state so neither depends on that subtlety.
-  await stripRedactedAnnotations(
-    tempPage, elements, docPage.id, getPageCropBox(tempPage),
-    ((srcRot + userRot) % 360 + 360) % 360,
-  );
-
-  // Draw ALL elements (redactions included) in array/stacking order through the vector bake,
-  // then rasterize the whole page. Array order == on-screen stacking, so an overlay placed ON
-  // TOP of a redaction renders above the burn (the user-requested behavior) while one placed
-  // under it stays under. The redaction is an OPAQUE filled rect (renderRedaction), so it still
-  // destroys the SOURCE content beneath it once flattened — and renderRedaction now anchors via
-  // the rotation-correct rectAnchor (see pdfElementRenderer), so the burn covers its target on
-  // rotated pages too. A redaction render failure is fail-CLOSED in buildPageOverlays (re-throws).
-  await buildPageOverlays({
+  // ALL elements (redactions included) keep their array/stacking order: an overlay placed ON TOP of a
+  // redaction renders above the burn (the user-requested behavior) while one placed under it stays under.
+  // The burn is an OPAQUE filled rect (renderRedaction), so the SOURCE content beneath it is destroyed once
+  // flattened. A redaction render failure is fail-CLOSED in buildPageOverlays (re-throws).
+  const layers = await layerRedactedPage({
     pdfDoc: tempDoc,
     page: tempPage,
     docPage,
@@ -665,14 +708,16 @@ export async function rasterizePageWithRedactions(
   const SCALE = 2 * userUnit;
   const vp = pointViewport(renderPage, { scale: SCALE });
 
-  const offscreen = document.createElement('canvas');
-  offscreen.width  = Math.round(vp.width);
-  offscreen.height = Math.round(vp.height);
-  await renderPage.render({ canvas: offscreen, viewport: vp }).promise;
-
-  // Redactions, text, and every other overlay were drawn (in array/stacking order) into the
-  // page above and flattened by this rasterization — no separate post-raster burn/text pass is
-  // needed. Source content under each opaque redaction rect is destroyed in these pixels.
+  // Throws rather than return a page whose redaction is not covered: no image page, so no file.
+  let offscreen: HTMLCanvasElement;
+  try {
+    offscreen = await renderRedactedLayers(renderDoc, layers, SCALE);
+  } finally {
+    // #QA-2026-06-23 P2: release the pdf.js worker doc (doc.destroy() is a v6 no-op — the
+    // loadingTask owns the worker). Matches the _compressLossy cleanup in exportService.
+    const task = (renderDoc as { loadingTask?: { destroy?: () => Promise<void> } }).loadingTask;
+    if (task && typeof task.destroy === 'function') void task.destroy().catch(() => {});
+  }
 
   // #QA-2026-06-23 — apply the crop by clipping the rendered CANVAS (not via setCropBox before
   // render). Everything above is drawn in full-page coords matching the full render, so it can
@@ -719,21 +764,18 @@ export async function rasterizePageWithRedactions(
   if (userUnit !== 1) newPage.node.set(PDFName.of('UserUnit'), PDFNumber.of(userUnit));
 
   // A4 — the image page has no annotations, so every link would be lost. Re-create the SAFE ones:
-  // read AFTER buildPageOverlays, so the page holds both the source links that survived the strip
-  // above and the overlay links renderText just added. The redaction test is re-run on every link,
-  // because an overlay text box stacked under a redaction still renders here and still carries its
-  // link. Same redaction inputs as the strip (pristine CropBox — skipCropBox kept it so).
+  // the source links that survived the strip, then the overlay links renderText added. The redaction
+  // test is re-run on every link, because an overlay text box stacked under a redaction still renders
+  // here and still carries its link. Same redaction inputs as the strip (pristine CropBox — skipCropBox kept it so).
   const linkViewBox = [cropBoxR.x, cropBoxR.y, cropBoxR.x + cropBoxR.width, cropBoxR.y + cropBoxR.height];
   const linkRedactions = elements
     .filter(el => el.pageId === docPage.id && el.type === 'redaction')
     .map(el => redactionRectToPageSpace(el, linkViewBox, totalRot));
-  for (const { rect, url } of collectSafeUriLinks(tempPage, linkRedactions, linkViewBox[3])) {
-    const r = mapLinkRectToRaster(rect, (x, y) => vp.convertToViewportPoint(x, y), clipX, clipY, SCALE, outW, outH);
-    if (r) addUriLinkAnnotation(newPage, targetPdfDoc.context, r, url);
+  for (const linkPage of [layers.annotationPage, layers.overlayPage]) {
+    if (!linkPage) continue;
+    for (const { rect, url } of collectSafeUriLinks(linkPage, linkRedactions, linkViewBox[3])) {
+      const r = mapLinkRectToRaster(rect, (x, y) => vp.convertToViewportPoint(x, y), clipX, clipY, SCALE, outW, outH);
+      if (r) addUriLinkAnnotation(newPage, targetPdfDoc.context, r, url);
+    }
   }
-
-  // #QA-2026-06-23 P2: release the pdf.js worker doc (doc.destroy() is a v6 no-op — the
-  // loadingTask owns the worker). Matches the _compressLossy cleanup in exportService.
-  const task = (renderDoc as { loadingTask?: { destroy?: () => Promise<void> } }).loadingTask;
-  if (task && typeof task.destroy === 'function') void task.destroy().catch(() => {});
 }

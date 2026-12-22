@@ -628,6 +628,7 @@
     "pdfLoadRefused": "Ce PDF ne peut pas être utilisé pour cette opération : sa structure interne est endommagée ou ambiguë, et la copie enregistrée pourrait différer de ce qui s'affiche. Réenregistrez-le d'abord depuis une autre application PDF",
     "exportLayersConflict": "Ces documents ne peuvent pas être enregistrés ensemble : l’un d’eux masque un calque, et leurs réglages de calques ne peuvent pas être réunis dans un seul fichier. Exportez-les séparément",
     "exportResourcesUnreadable": "Une page de cet export partage des images ou des polices avec une page qui n’en fait pas partie, et son contenu est illisible : impossible de les distinguer, rien n’a été enregistré. Compresser → aplatir en images fonctionne toujours (chaque page est enregistrée comme une image)",
+    "redactionNotCovered": "Rien n’a été enregistré : un caviardage n’a pas pu être appliqué à sa page, et ce qu’il couvre serait resté visible",
     "pageDownloaded": "Page {{page}} téléchargée !",
     "pageExportFailed": "Échec de l'export de page",
     "exportSourceNotFound": "Export échoué — PDF source introuvable",
