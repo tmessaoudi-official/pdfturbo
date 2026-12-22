@@ -23,6 +23,8 @@
  * Exit codes: 0 = no failures; 1 = at least one FAIL; 2 = harness could not run (no browser, no
  * server, app never booted). A non-zero exit is the point — this is usable as a gate.
  */
+import { PDFDocument } from '@cantoo/pdf-lib';
+import { strFromU8, unzipSync } from 'fflate';
 import { mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { browserLaunchOptions } from './cloud-env.mjs';
@@ -575,6 +577,7 @@ async function main() {
       if (bytes.length < 40 || bytes.subarray(0, want.length).toString('latin1') !== want) {
         throw new Error(`${file.suggestedFilename()}: ${bytes.length} bytes, begins ${JSON.stringify(bytes.subarray(0, 8).toString('latin1'))}, expected "${want}"`);
       }
+      return bytes;
     };
 
     const scenarios = [
@@ -649,6 +652,109 @@ async function main() {
           await pg.click('#exportChevronBtn');
           await pg.click('#compressBtn');
           await saves(pg, () => pg.click('#compressApply'), '%PDF-').catch((e) => { throw new Error(`compress: ${e.message}`); });
+        },
+      },
+      {
+        name: 'the export dialogs save what they were asked for',
+        // Preview, watermark, page numbers, extract and XFDF import: the rest of the export menu, each through its dialog.
+        run: async (pg) => {
+          const menu = async (id) => { await pg.click('#exportChevronBtn'); await pg.click(`#${id}`); };
+          const step = (what, fn) => fn().catch((e) => { throw new Error(`${what}: ${String(e.message).split('\n')[0]}`); });
+          const pages = async (bytes) => (await PDFDocument.load(bytes, { updateMetadata: false })).getPageCount();
+          let plain;
+          await step('preview', async () => {
+            await menu('previewExportBtn');
+            plain = await saves(pg, () => pg.click('#exportPreviewConfirm'), '%PDF-');
+            if (await pg.isVisible('#exportPreviewOverlay')) await pg.click('#exportPreviewClose');
+          });
+          const all = await pages(plain);
+          await step('extract', async () => {
+            await menu('extractPagesBtn');
+            await pg.fill('#extractPagesInput', '2');
+            const one = await pages(await saves(pg, () => pg.click('#extractPagesConfirmBtn'), '%PDF-'));
+            if (all !== 2 || one !== 1) throw new Error(`the document has ${all} pages (expected 2) and page 2 alone came out with ${one}`);
+          });
+          // Both change every later export, so each is judged by the size of the file, then put back.
+          for (const [what, btn, on, apply] of [['watermark', 'watermarkBtn', 'wmEnabled', 'wmApply'], ['page numbers', 'batesBtn', 'batesEnabled', 'batesApply']]) {
+            await step(what, async () => {
+              const set = async (want) => { await menu(btn); await pg.setChecked(`#${on}`, want); await pg.click(`#${apply}`); };
+              const was = (await saves(pg, () => pg.click('#downloadBtn'), '%PDF-')).length;
+              await set(true);
+              const now = (await saves(pg, () => pg.click('#downloadBtn'), '%PDF-')).length;
+              await set(false);
+              if (now <= was + 50) throw new Error(`turned on, the file is ${now} bytes against ${was} without it`);
+            });
+          }
+          await step('annotations out and in again', async () => {
+            await pg.keyboard.press('r');
+            await dragOnCanvas(pg);
+            await pg.keyboard.press('Escape');
+            const had = await pg.locator('.pdf-element').count();
+            await pg.click('#exportChevronBtn');
+            const xfdf = await saves(pg, () => pg.click('#exportXfdfBtn'), '<?xml');
+            await pg.setInputFiles('#xfdfInput', { name: 'a.xfdf', mimeType: 'application/vnd.adobe.xfdf', buffer: xfdf });
+            await pg.waitForFunction(k => document.querySelectorAll('.pdf-element').length > k, had, { timeout: 5_000 })
+              .catch(() => { throw new Error('the imported annotation did not appear'); });
+          });
+        },
+      },
+      {
+        name: 'fill bucket colours a shape, and undo takes it back',
+        run: async (pg) => {
+          await pg.keyboard.press('r');
+          await dragOnCanvas(pg);
+          await pg.keyboard.press('Escape');
+          const look = () => pg.$eval('.shape-element', e => e.innerHTML);
+          const before = await look();
+          await pg.$eval('#fillColor', (i) => { i.value = '#12ab34'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); });
+          await pg.click('#fillBucketBtn');
+          const b = await pg.locator('.shape-element').first().boundingBox();
+          await pg.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+          await pg.waitForFunction(() => document.querySelector('.shape-element').innerHTML.includes('#12ab34'), null, { timeout: 5_000 })
+            .catch(() => { throw new Error('the shape did not take the colour'); });
+          await pg.click('#selectBtn');
+          await pg.click('#undoBtn');
+          await pg.waitForFunction(w => document.querySelector('.shape-element')?.innerHTML === w, before, { timeout: 5_000 })
+            .catch(() => { throw new Error('undo did not take the colour back'); });
+        },
+      },
+      {
+        name: 'Word editor: type, save, and the PDF behind it is untouched',
+        // The editor lies over the app, and its keys once reached the app underneath: Delete removed the selected
+        // annotation and Ctrl+Z undid the page. The Word file is the app's own export of the fixture.
+        run: async (pg) => {
+          await pg.keyboard.press('r');
+          await dragOnCanvas(pg);
+          await pg.keyboard.press('Escape');
+          await pg.locator('.shape-element').first().click();
+          await pg.click('#exportChevronBtn');
+          const docx = await saves(pg, () => pg.click('#exportDocxBtn'), 'PK');
+          await pg.locator('.shape-element').first().click({ position: { x: 2, y: 2 } });
+          await pg.click('#fileMenuBtn');
+          const [chooser] = await Promise.all([pg.waitForEvent('filechooser', { timeout: 15_000 }), pg.click('#fileMenuEditDocx')]);
+          await chooser.setFiles({ name: 'a.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: docx });
+          const editor = pg.locator('.docx-editor-mount .ProseMirror');
+          await editor.waitFor({ timeout: 15_000 });
+          const mode = await pg.textContent('#modeBadge');
+          await editor.locator('p, h1, h2, h3').first().click();
+          await pg.keyboard.press('Home');
+          await pg.keyboard.type('krtbx gone');
+          await pg.keyboard.press('Control+z');
+          await pg.keyboard.type('krtbx stays ');
+          await pg.keyboard.press('Delete');
+          const text = await editor.textContent();
+          if (!text.includes('krtbx stays')) throw new Error(`typed text is not in the editor: ${JSON.stringify(text.slice(0, 80))}`);
+          const saved = await saves(pg, () => pg.click('.docx-editor-save'), 'PK');
+          const xml = strFromU8(unzipSync(new Uint8Array(saved))['word/document.xml']);
+          if (!xml.replace(/<[^>]+>/g, '').includes('krtbx stays')) throw new Error('the saved Word file does not hold what was typed');
+          await saves(pg, () => pg.click('.docx-editor-export-pdf'), '%PDF-');
+          const bad = [];
+          if (await pg.textContent('#modeBadge') !== mode) bad.push(`a typed letter switched the tool under the editor to ${await pg.textContent('#modeBadge')}`);
+          if (await pg.locator('.shape-element').count() !== 1) bad.push('a key pressed in the editor removed the shape on the PDF page');
+          await pg.click('.docx-editor-close');
+          if (await pg.isVisible('#confirmDialog')) await pg.click('#confirmDialogConfirm');
+          await pg.waitForFunction(() => !document.querySelector('.docx-editor-modal').checkVisibility(), null, { timeout: 5_000 }).catch(() => { bad.push('the editor did not close'); });
+          if (bad.length) throw new Error(bad.join(' | '));
         },
       },
       {

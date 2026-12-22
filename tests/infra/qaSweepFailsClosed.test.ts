@@ -20,8 +20,8 @@ describe('qa-sweep fails closed', () => {
   });
 
   it('every scenario that presses Download waits for the file and reads how it begins', () => {
-    expect(sweep.match(/click\('#downloadBtn'\)/g)).toHaveLength(4);
-    expect(sweep.match(/await saves\(pg, \(\) => pg\.click\('#downloadBtn'\), '%PDF-'\)/g)).toHaveLength(4);
+    expect(sweep.match(/click\('#downloadBtn'\)/g)).toHaveLength(6);
+    expect(sweep.match(/await saves\(pg, \(\) => pg\.click\('#downloadBtn'\), '%PDF-'\)/g)).toHaveLength(6);
   });
 
   it('the shortcuts are read from the help table, and the app is reloaded with the network off', () => {
