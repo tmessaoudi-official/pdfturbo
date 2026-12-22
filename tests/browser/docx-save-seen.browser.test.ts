@@ -91,3 +91,53 @@ describe('a paragraph with a link inside the document', () => {
     expect(bodyBlocks(h.save())).toEqual([P(R('one')), JUMP, P(R('mid')), P(R('end')), SECT]);
   });
 });
+
+describe('a picture in a table cell of the Word editor', () => {
+  /** A 40 x 20 px green PNG, as a screenshot tool puts it on the clipboard. */
+  async function greenFile(): Promise<File> {
+    const c = document.createElement('canvas');
+    c.width = 40; c.height = 20;
+    const g = c.getContext('2d') as CanvasRenderingContext2D;
+    g.fillStyle = '#00b000';
+    g.fillRect(0, 0, 40, 20);
+    const blob = await new Promise<Blob>(res => { c.toBlob(b => res(b as Blob), 'image/png'); });
+    return new File([blob], 'shot.png', { type: 'image/png' });
+  }
+  const pictures = (h: DocxEditorHandle, within: string): HTMLImageElement[] => Array.from(h.view.dom.querySelectorAll<HTMLImageElement>(`${within} img`));
+  /** Drawn: decoded, with a size on the screen, and green in its middle. */
+  async function drawn(img: HTMLImageElement): Promise<[number, number]> {
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = c.height = 1;
+    const g = c.getContext('2d') as CanvasRenderingContext2D;
+    g.drawImage(img, 20, 10, 1, 1, 0, 0, 1, 1);
+    expect(Array.from(g.getImageData(0, 0, 1, 1).data)).toEqual([0, 176, 0, 255]);
+    const box = img.getBoundingClientRect();
+    return [Math.round(box.width), Math.round(box.height)];
+  }
+
+  it('pasted there is shown there, also when the saved file is opened again, and keeps its size when copied', async () => {
+    const h = mount(makeDocx(P(R('one')) + TABLE + P(R('end'))));
+    select(h, find(h, 'A1') + 2);
+    const data = new DataTransfer();
+    data.items.add(await greenFile());
+    h.view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    await expect.poll(() => pictures(h, 'td').length).toBe(1);
+    const size = await drawn(pictures(h, 'td')[0]);
+    expect(size[0]).toBeGreaterThan(20);
+
+    const saved = h.save();
+    const again = mount(saved);
+    expect(pictures(again, 'td').map(i => i.closest('td')?.querySelector('p')?.textContent)).toEqual(['A1']);
+    expect(await drawn(pictures(again, 'td')[0])).toEqual(size);
+    expect(bodyBlocks(again.save())).toEqual(bodyBlocks(saved));
+
+    await userEvent.click(pictures(again, 'td')[0]);
+    await userEvent.keyboard('{Control>}c{/Control}');
+    select(again, find(again, 'end') + 3);
+    await userEvent.keyboard('{Control>}v{/Control}');
+    const third = mount(again.save());
+    expect(pictures(third, '')).toHaveLength(2);
+    for (const img of pictures(third, '')) expect(await drawn(img)).toEqual(size);
+  });
+});

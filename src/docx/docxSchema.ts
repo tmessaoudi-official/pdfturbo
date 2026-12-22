@@ -23,6 +23,8 @@ let nodes = addListNodes(basicSchema.spec.nodes, 'paragraph block*', 'block');
 const SRC_ATTR = 'data-docx-src';
 const srcOf = (dom: HTMLElement): string | null => dom.getAttribute(SRC_ATTR);
 const srcAttrs = (node: PMNode): Record<string, string> => (node.attrs.src ? { [SRC_ATTR]: node.attrs.src as string } : {});
+/** Width and height of a picture in points. */
+const SIZE_ATTR = 'data-docx-size';
 nodes = nodes
   .update('paragraph', {
     ...basicSchema.spec.nodes.get('paragraph'),
@@ -70,6 +72,7 @@ nodes = nodes.append({
       heightPt: { default: 0 },
       // C2 image-edit identity (index among top-level drawing anchors); -1 = none.
       anchorId: { default: -1 },
+      src: { default: null }, // identity of the source w:p, for a picture that stood in a table cell
     },
     // Cut&paste (B sub-slice 3): parse OUR OWN data-uri image back into a docx_image so it survives
     // the HTML-clipboard path; anchorId -1 = treat as new (the save mints fresh media). Scoped to
@@ -77,11 +80,12 @@ nodes = nodes.append({
     parseDOM: [{
       tag: 'img[data-docx-image]',
       priority: 60, // win over prosemirror-schema-basic's inline `image` rule (img[src], priority 50)
-      getAttrs(dom: HTMLElement): false | { mime: string; dataB64: string; anchorId: number; widthPt: number; heightPt: number } {
+      getAttrs(dom: HTMLElement): false | { mime: string; dataB64: string; anchorId: number; widthPt: number; heightPt: number; src: string | null } {
         const src = dom.getAttribute('src') ?? '';
         const m = /^data:(image\/(?:png|jpeg));base64,(.+)$/.exec(src);
         if (m === null) return false; // non-data: src (web image) → never match
-        return { mime: m[1], dataB64: m[2], anchorId: -1, widthPt: 0, heightPt: 0 };
+        const [widthPt, heightPt] = (dom.getAttribute(SIZE_ATTR) ?? '').split(' ').map(v => (Number(v) > 0 && Number.isFinite(Number(v)) ? Number(v) : 0));
+        return { mime: m[1], dataB64: m[2], anchorId: -1, widthPt, heightPt: heightPt ?? 0, src: srcOf(dom) };
       },
     }],
     toDOM(node: PMNode): DOMOutputSpec {
@@ -91,6 +95,8 @@ nodes = nodes.append({
         src: `data:${a.mime as string};base64,${a.dataB64 as string}`,
         style: `max-width:100%;${dims}`,
         'data-docx-image': '1',
+        [SIZE_ATTR]: `${a.widthPt as number} ${a.heightPt as number}`, // the paste cleaner drops the style
+        ...srcAttrs(node),
       }];
     },
   },

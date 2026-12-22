@@ -5,6 +5,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { TextSelection } from 'prosemirror-state';
 import type { Node as PMNode } from 'prosemirror-model';
+import { docModelToPdfBytes } from '../../src/docx/docxToPdf';
 import { mountDocxEditor, type DocxEditorHandle } from '../../src/docx/docxProseMirror';
 import { makeDocx, bodyBlocks, part, parts, P, R, L, TC, TR, TBL, SECT, DRAWING } from './docxPackage';
 
@@ -257,11 +258,141 @@ describe('a paragraph with a link inside the document', () => {
     paste(h, html);
     expect(bodyBlocks(h.save())).toEqual([own, P(R('end')), P(inner, '<w:jc w:val="center"/>'), SECT]);
   });
+  it('moved past the end of the contents field it opens leaves the field where it was', () => {
+    const start = CHAR('begin') + '<w:r><w:instrText> TOC </w:instrText></w:r>' + CHAR('separate');
+    const h = edit(makeDocx(P(start + link(R('entry1'))) + P(link(R('entry2')) + CHAR('end')) + P(R('end'))));
+    const at = find(h, isLink('entry1'));
+    const html = cut(h, at, at + 1);
+    select(h, find(h, 'end') + 3);
+    paste(h, html);
+    const out = part(h.save());
+    expect(Array.from(out.matchAll(/fldCharType="(\w+)"/g), m => m[1])).toEqual(['begin', 'separate', 'end']);
+    expect(bodyBlocks(h.save()).slice(1)).toEqual([P(link(R('entry2')) + CHAR('end')), P(R('end')), P(link(R('entry1'))), SECT]);
+  });
+  it('stays as it is, with its target, when a copy of it is pasted above it', () => {
+    const inner = link(R('jump'));
+    const own = P(`<w:bookmarkStart w:id="1" w:name="x"/>${inner}<w:bookmarkEnd w:id="1"/>`);
+    const h = edit(makeDocx(P(R('one')) + P(R('two')) + own + P(R('end'))));
+    const at = find(h, isLink('jump'));
+    const html = copy(h, at, at + 1);
+    select(h, find(h, 'one') + 3);
+    paste(h, html);
+    expect(bodyBlocks(h.save())).toEqual([P(R('one')), P(inner), P(R('two')), own, P(R('end')), SECT]);
+  });
   it('is pasted into another document as its words', () => {
     const html = copy(edit(makeDocx(entry('First') + P(R('x')))), 0, 1);
     const h = edit(makeDocx(P(R('end'))));
     select(h, find(h, 'end') + 3);
     paste(h, html);
     expect(bodyBlocks(h.save())).toEqual([P(R('end')), P('<w:r><w:t xml:space="preserve">First</w:t><w:tab/><w:t xml:space="preserve">3</w:t></w:r>'), SECT]);
+  });
+});
+
+describe('a picture in a table cell', () => {
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+  const picture = (h: DocxEditorHandle, widthPt = 60, heightPt = 30): PMNode =>
+    h.view.state.schema.nodes.docx_image.create({ dataB64: PNG, mime: 'image/png', widthPt, heightPt });
+  const isPicture = (n: PMNode): boolean => n.type.name === 'docx_image';
+  const put = (h: DocxEditorHandle, at: number, n: PMNode): void => { h.view.dispatch(h.view.state.tr.insert(at, n)); };
+  const drop = (h: DocxEditorHandle, at: number): void => { h.view.dispatch(h.view.state.tr.delete(at, at + 1)); };
+  const media = (bytes: Uint8Array): string[] => Object.keys(parts(bytes)).filter(k => k.startsWith('word/media/'));
+  /** A drawing of a kind the editor cannot show. */
+  const CHART = '<w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="914400"/><wp:docPr id="7" name="Chart"/></wp:inline></w:drawing></w:r>';
+
+  it('is saved in that cell when it was placed there, and shown there when the file is opened again', () => {
+    const body = P(R('one')) + TBL(2, TR(TC(P(R('left'))) + TC(P(R('right'))))) + P(R('end'));
+    const h = edit(makeDocx(body));
+    put(h, find(h, 'left') + 5, picture(h));
+    const saved = h.save();
+    const was = bodyBlocks(makeDocx(body));
+    const now = bodyBlocks(saved);
+    expect([now[0], now[2]]).toEqual([was[0], was[2]]);
+    const inCell = /^<w:tbl>.*?<w:tr><w:tc><w:p>.*?left.*?<\/w:p>(<w:p>.*?<\/w:p>)<\/w:tc><w:tc>.*?right/.exec(now[1])?.[1] ?? '';
+    expect(inCell).toContain('<wp:extent cx="762000" cy="381000"/>');
+    const rId = /r:embed="(\w+)"/.exec(inCell)?.[1] ?? '';
+    expect(part(saved, 'word/_rels/document.xml.rels')).toMatch(new RegExp(`Id="${rId}"[^>]*Target="media/image1.png"`));
+    expect(media(saved)).toEqual(['word/media/image1.png']);
+
+    const again = edit(saved);
+    const shown = again.view.state.doc.nodeAt(find(again, isPicture));
+    expect([shown?.attrs.dataB64, shown?.attrs.widthPt, shown?.attrs.heightPt]).toEqual([PNG, 60, 30]);
+    expect(parts(again.save())).toEqual(parts(saved));
+  });
+  it('is saved after the item when it was placed in a list', () => {
+    const h = edit(makeDocx(L('item', 1) + P(R('end'))));
+    put(h, find(h, 'item') + 5, picture(h));
+    const out = bodyBlocks(h.save());
+    expect(out[0]).toBe(L('item', 1));
+    expect(out[1]).toContain('<w:drawing>');
+    expect(out.slice(2)).toEqual([P(R('end')), SECT]);
+  });
+  it('has a number of its own beside the other pictures', () => {
+    const h = edit(makeDocx(P(DRAWING) + TBL(1, TR(TC(P(R('cell'))))) + P(R('end'))));
+    put(h, find(h, 'cell') + 5, picture(h));
+    put(h, h.view.state.doc.content.size, picture(h));
+    expect(Array.from(part(h.save()).matchAll(/<wp:docPr id="(\d+)"/g), x => x[1])).toEqual(['1', '2', '3']);
+  });
+
+  const HELD = TBL(1, TR(TC(P(DRAWING) + P(R('text')))));
+  it('that was already in the file is shown, stays when the text next to it changes, and is resized', () => {
+    const h = edit(makeDocx(HELD + P(R('end'))));
+    const at = find(h, isPicture);
+    h.view.dispatch(h.view.state.tr.insertText('+', find(h, 'text') + 4));
+    expect(bodyBlocks(h.save())[0]).toBe(HELD.replace('text', 'text+'));
+    h.view.dispatch(h.view.state.tr.setNodeMarkup(at, undefined, { ...h.view.state.doc.nodeAt(at)?.attrs, widthPt: 36, heightPt: 36 }));
+    expect(bodyBlocks(h.save())[0]).toBe(HELD.replace('text', 'text+').replace('cx="914400" cy="914400"', 'cx="457200" cy="457200"'));
+  });
+  it('is gone from the file when it is deleted, and whole in its new place when it is moved', () => {
+    const bytes = makeDocx(HELD + P(R('end')));
+    const gone = edit(bytes);
+    drop(gone, find(gone, isPicture));
+    expect(bodyBlocks(gone.save())[0]).toBe(TBL(1, TR(TC(P(R('text'))))));
+    expect(media(gone.save())).toEqual([]);
+
+    const h = edit(bytes);
+    const at = find(h, isPicture);
+    const html = cut(h, at, at + 1);
+    select(h, find(h, 'end') + 3);
+    paste(h, html);
+    expect(bodyBlocks(h.save())).toEqual([TBL(1, TR(TC(P(R('text'))))), P(R('end')), P(DRAWING), SECT]);
+    expect(media(h.save())).toEqual(['word/media/image1.png']);
+  });
+  it('keeps its size when it is copied, in the cell or outside of it', () => {
+    const h = edit(makeDocx(HELD + P(DRAWING) + P(R('end'))));
+    const at = find(h, isPicture);
+    const html = copy(h, at, at + 1) + copy(h, h.view.state.doc.child(0).nodeSize, h.view.state.doc.child(0).nodeSize + 1);
+    select(h, find(h, 'end') + 3);
+    paste(h, html);
+    const out = bodyBlocks(h.save());
+    expect(out.slice(0, 3)).toEqual([HELD, P(DRAWING), P(R('end'))]);
+    expect(out.slice(3).join('').match(/<wp:extent [^>]*>/g)).toEqual(['<wp:extent cx="914400" cy="914400"/>', '<wp:extent cx="914400" cy="914400"/>']);
+  });
+  it('of a kind that cannot be shown leaves a sign, by which it is deleted or moved', () => {
+    const bytes = makeDocx(TBL(1, TR(TC(P(CHART) + P(R('text'))))) + P(CHART) + P(R('end')));
+    const h = edit(bytes);
+    expect(Array.from(h.view.dom.querySelectorAll('.docx-link-ro'), a => a.textContent)).toEqual(['▣', '▣']);
+    const inCell = find(h, n => n.type.name === 'docx_link');
+    const [a, b] = [cut(h, inCell, inCell + 1), cut(h, h.view.state.doc.child(0).nodeSize, h.view.state.doc.child(0).nodeSize + 1)];
+    expect(bodyBlocks(h.save())).toEqual([TBL(1, TR(TC(P(R('text'))))), P(R('end')), SECT]);
+    select(h, find(h, 'end') + 3);
+    paste(h, a);
+    select(h, find(h, 'text') + 4);
+    paste(h, b);
+    expect(bodyBlocks(h.save())).toEqual([TBL(1, TR(TC(P(R('text')) + P(CHART)))), P(R('end')), P(CHART), SECT]);
+  });
+  it('left out of the exported PDF is counted, so that the user is told', async () => {
+    const h = edit(makeDocx(HELD + P(DRAWING) + P(R('end'))));
+    expect((await docModelToPdfBytes(h.getModel())).skippedImages).toBe(1);
+  });
+});
+
+describe('a picture of the body', () => {
+  it('stays on its side of a bookmark that stands between two paragraphs', () => {
+    const mark = '<w:bookmarkStart w:id="1" w:name="x"/><w:bookmarkEnd w:id="1"/>';
+    const bytes = makeDocx(P(DRAWING) + mark + P(R('mid')) + mark.replaceAll('"1"', '"2"') + P(DRAWING) + P(R('end')));
+    const h = edit(bytes);
+    expect(part(h.save())).toBe(part(bytes));
+    h.view.dispatch(h.view.state.tr.insertText('+', find(h, 'end') + 3));
+    expect(part(h.save())).toBe(part(bytes).replace('end<', 'end+<'));
   });
 });

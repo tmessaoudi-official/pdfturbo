@@ -7,15 +7,19 @@
  * from the model (reflecting in-session resize/delete). The in-place SAVE path is untouched: it
  * preserves each image's `w:p` verbatim via the DOM-structural anchor skip, never `buildRun`.
  *
- * Scope: top-level paragraphs' inline images (`w:drawing` → `a:blip/@r:embed`), PNG/JPEG only
- * (pdf-lib embeds those). Images nested inside table cells and non-PNG/JPEG media are skipped.
+ * Scope: the images (`w:drawing` → `a:blip/@r:embed`) of the paragraphs of the body and of table cells,
+ * PNG/JPEG only (pdf-lib embeds those). Other media are skipped.
  */
+import { SourceIndex } from './docInline';
+import { getDocumentXml } from './opcEdit';
 
 const EMU_PER_PT = 12700;
 
 export interface DocImage {
   /** Index among the document's TOP-LEVEL w:p/w:tbl blocks that this image sits in. */
   blockIndex: number;
+  /** Identity of its `w:p`, as the model's block for it carries. */
+  src: string;
   /** Base64 of the raw image bytes (no data: prefix). */
   dataB64: string;
   mime: 'image/png' | 'image/jpeg';
@@ -71,47 +75,56 @@ function firstByLocal(root: Element, local: string): Element | null {
   return null;
 }
 
+/** The paragraphs of a container (`w:body` or `w:tc`), those in the cells of its tables included. */
+function* paragraphsOf(container: Element): Generator<Element> {
+  const kids = (el: Element, ...names: string[]): Element[] => Array.from(el.children).filter(c => names.includes(c.localName));
+  for (const block of kids(container, 'p', 'tbl')) {
+    if (block.localName === 'p') yield block;
+    else for (const tr of kids(block, 'tr')) for (const tc of kids(tr, 'tc')) yield* paragraphsOf(tc);
+  }
+}
+
 /**
- * Extract inline images from an unzipped DOCX package. Returns one DocImage per top-level
- * paragraph that contains a resolvable PNG/JPEG drawing, in document order. Never throws.
+ * Extract inline images from an unzipped DOCX package. Returns one DocImage per paragraph that contains
+ * a resolvable PNG/JPEG drawing, in document order. Never throws.
  */
 export function extractDocImages(files: Record<string, Uint8Array>): DocImage[] {
   const out: DocImage[] = [];
   try {
-    const docXml = strFrom(files['word/document.xml']);
-    if (!docXml) return out;
+    const docXml = getDocumentXml({ files });
     const dom = new DOMParser().parseFromString(docXml, 'application/xml');
     if (dom.getElementsByTagName('parsererror').length > 0) return out;
     const body = firstByLocal(dom.documentElement, 'body');
     if (!body) return out;
     const rels = relMap(files);
+    const ix = new SourceIndex(dom, docXml);
 
     const blocks = Array.from(body.children).filter(c => c.localName === 'p' || c.localName === 'tbl');
-    blocks.forEach((block, blockIndex) => {
-      if (block.localName !== 'p') return; // nested-in-table images are out of scope (ceiling)
-      const blip = firstByLocal(block, 'blip');
-      if (!blip) return;
+    for (const p of paragraphsOf(body)) {
+      const blip = firstByLocal(p, 'blip');
+      if (!blip) continue;
       const relId = attrLocal(blip, 'embed') ?? attrLocal(blip, 'link');
-      if (!relId) return;
+      if (!relId) continue;
       const target = rels.get(relId);
-      if (!target) return;
+      if (!target) continue;
       const path = target.startsWith('/') ? target.slice(1) : `word/${target}`;
       const bytes = files[path] ?? files[target];
-      if (!bytes) return;
+      if (!bytes) continue;
       const mime = sniffMime(bytes);
-      if (!mime) return;
+      if (!mime) continue;
 
       let widthPt = 0;
       let heightPt = 0;
-      const extent = firstByLocal(block, 'extent');
+      const extent = firstByLocal(p, 'extent');
       if (extent) {
         const cx = Number(extent.getAttribute('cx'));
         const cy = Number(extent.getAttribute('cy'));
         if (Number.isFinite(cx) && cx > 0) widthPt = cx / EMU_PER_PT;
         if (Number.isFinite(cy) && cy > 0) heightPt = cy / EMU_PER_PT;
       }
-      out.push({ blockIndex, dataB64: bytesToB64(bytes), mime, widthPt, heightPt });
-    });
+      const blockIndex = blocks.findIndex(b => b.contains(p));
+      out.push({ blockIndex, src: ix.idOf(p), dataB64: bytesToB64(bytes), mime, widthPt, heightPt });
+    }
   } catch {
     return out;
   }

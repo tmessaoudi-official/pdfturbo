@@ -116,6 +116,7 @@ function imageBlockToNode(b: DocImageBlock): PMNode {
       widthPt: b.image.widthPt,
       heightPt: b.image.heightPt,
       anchorId: b.anchorId ?? -1,
+      src: b.anchorId === undefined ? b.src ?? null : null, // a picture in a cell; one of the body has its number
     });
   }
   return n.docx_link.create({ text: b.linkText ?? '', anchorId: b.anchorId ?? -1, src: b.src ?? null });
@@ -248,6 +249,7 @@ function emitBlockTo(node: PMNode, depth: number, out: DocBlock[]): void {
         heightPt: Number(node.attrs.heightPt),
       },
       ...(aid >= 0 ? { anchorId: aid } : {}),
+      ...(srcOf(node) ? { src: srcOf(node) } : {}),
     });
     return;
   }
@@ -304,6 +306,17 @@ function collectLinkUrls(blocks: DocBlock[], out: Set<string>): void {
   }
 }
 
+/** Give the image blocks of a tree, those in table cells included, their pictures. */
+function mergeImages(blocks: DocBlock[], images: Map<string | undefined, DocImage>): void {
+  for (const b of blocks) {
+    if (isDocTable(b)) for (const r of b.rows) for (const c of r.cells) mergeImages(c.blocks, images);
+    else if (isDocImageBlock(b)) {
+      const img = images.get(b.src);
+      if (img) b.image = { dataB64: img.dataB64, mime: img.mime, widthPt: img.widthPt, heightPt: img.heightPt };
+    }
+  }
+}
+
 /**
  * Open a .docx, render its top-level paragraphs into an editable ProseMirror view
  * mounted in `container`, and return a handle whose save() writes edits back in
@@ -316,16 +329,11 @@ export function mountDocxEditor(container: HTMLElement, bytes: Uint8Array): Docx
   const knownLinks = new Map(Array.from(linkMap, ([rId, url]) => [url, rId]));
   const model = parseDocModel(originalXml, buildNumberingMap(opc), linkMap);
   // Inline images are extracted once from the OPC and exposed read-only for the PDF export. They
-  // are ALSO merged (by block index) into the matching image-anchor blocks so the editor can render
+  // are ALSO merged (by the identity of their paragraph) into the image-anchor blocks so the editor can render
   // them inline read-only — the source w:p is still preserved verbatim by the reconciler's anchor
   // skip, so the image bytes here are display-only and never re-serialized through the run model.
   const images = extractDocImages(opc.files);
-  for (const img of images) {
-    const blk = model.blocks[img.blockIndex];
-    if (blk && isDocImageBlock(blk)) {
-      blk.image = { dataB64: img.dataB64, mime: img.mime, widthPt: img.widthPt, heightPt: img.heightPt };
-    }
-  }
+  mergeImages(model.blocks, new Map(images.map(img => [img.src, img])));
 
   const openedDoc = docModelToDoc(model);
   let savedDoc = openedDoc;

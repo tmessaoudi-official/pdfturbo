@@ -428,7 +428,7 @@ export async function docModelToPdfBytes(
       if (isDocTable(b)) {
         cy = drawTableInBand(b, xLeft, cy, width);
       } else if (isDocImageBlock(b)) {
-        continue; // opaque image/hyperlink anchor — not drawn in the cell text flow
+        if (b.image) skippedImages++; // not drawn in the cell text flow: the editor says so
       } else {
         const marker = list.markerFor(b);
         const ps = effSize(b);

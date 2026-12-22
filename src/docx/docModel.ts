@@ -60,7 +60,7 @@ export interface DocImageBlock {
   image?: { dataB64: string; mime: 'image/png' | 'image/jpeg'; widthPt: number; heightPt: number };
   linkText?: string;
   /** 0-based index among TOP-LEVEL drawing anchors (w:p with w:drawing), in document order.
-   * Stamped at parse; absent for hyperlink anchors and cell-nested anchors. C2 image-edit identity. */
+   * Stamped at parse; absent for hyperlink anchors and cell-nested anchors (those are known by `src`). */
   anchorId?: number;
   /** Identity of the source `w:p`. */
   src?: string;
@@ -372,7 +372,7 @@ function sameBlocks(a: DocBlock[], b: DocBlock[]): boolean {
           return c.src === d.src && c.pad === d.pad && spans(c) === spans(d) && sameBlocks(c.blocks, d.blocks);
         }));
     }
-    if (isDocImageBlock(x)) return isDocImageBlock(y); // an anchor's content is never edited here
+    if (isDocImageBlock(x)) return isDocImageBlock(y) && x.image?.widthPt === y.image?.widthPt && x.image?.heightPt === y.image?.heightPt;
     return isPara(y) && sameRuns(x.runs, y.runs) && sameProps(x, y);
   });
 }
@@ -479,6 +479,13 @@ function containerBlockEls(container: Element): Element[] {
   return Array.from(container.children).filter(c => c.tagName === 'w:p' || c.tagName === 'w:tbl');
 }
 
+/** The w:p / w:tbl right before or after a block, past any bookmark that stands between them. */
+function blockBeside(el: Element, side: 'previousElementSibling' | 'nextElementSibling'): Element | null {
+  let at = el[side];
+  while (at && at.tagName !== 'w:p' && at.tagName !== 'w:tbl') at = at[side];
+  return at;
+}
+
 /** Ensure w:tblGrid has exactly `cols` w:gridCol children (clone the last to add,
  * trim to remove). No-op when the count already matches and for tables whose grid omits gridCol. */
 function syncTableGrid(tbl: Element, cols: number): void {
@@ -539,6 +546,8 @@ function rowCoverage(rows: DocRow[]): number[] {
 
 /** Width of the text on a letter page, in twips: what a table made in the editor shares between its columns. */
 const TEXT_WIDTH_TWIPS = 9360;
+/** A callback, because docModel must not import opcParts (an import cycle). */
+type MintImage = (bytes: Uint8Array, mime: 'image/png' | 'image/jpeg') => string;
 /** Where a block or a cell of the source stood: its cell, row and table. */
 interface Home { cell?: string; row?: string; table?: string }
 
@@ -546,6 +555,10 @@ interface Home { cell?: string; row?: string; table?: string }
 class SavePass {
   /** Elements of the image blocks, set by the image pre-pass. */
   placed = new Map<DocBlock, Element>();
+  /** Adds the bytes of a new picture to the package and gives its relationship id. */
+  mintImage: MintImage | undefined;
+  /** `wp:docPr` id for the next new picture. */
+  private nextPicture = 0;
   private readonly inline: InlineWriter;
   private readonly baseParas = new Map<string, DocParagraph>();
   private readonly baseTables = new Map<string, DocTable>();
@@ -557,7 +570,9 @@ class SavePass {
   /** How many paragraphs sharing a source are still to be written. */
   private readonly left = new Map<string, number>();
   private readonly alive = new Set<Element>();
-  private readonly used = new Set<Element>();
+  /** Which of the tables, pictures or link paragraphs sharing a source gets the source element itself: the
+   * one still in its container, beside the block it stood beside, else the first. The others are copies. */
+  private readonly owners = new Map<Element, DocBlock>();
   /** Cells a paragraph was moved out of. */
   private readonly robbed = new Set<Element>();
   /** Properties of a source shared by several paragraphs, as they were before the first was written. */
@@ -567,7 +582,7 @@ class SavePass {
     private readonly dom: Document,
     private readonly ix: SourceIndex,
     private readonly ids: DocApplyIds | undefined,
-    body: Element,
+    private readonly bodyEl: Element,
     model: DocBlock[],
     baseline: DocBlock[],
     /** The model was not read from this document by the editor. */
@@ -578,22 +593,31 @@ class SavePass {
     const best = new Map<string, number>();
     const owners = new Map<string, DocRun>();
     const paras: [DocParagraph, Element | undefined][] = [];
+    const claims = new Map<Element, number>();
+    const shown: [DocBlock, Element][] = [];
+    const elOfBlock = (b: DocBlock | undefined): Element | undefined => b && this.ix.elOf(b.src, isDocTable(b) ? 'w:tbl' : 'w:p');
+    const claim = (blocks: DocBlock[], i: number, container: Element | undefined): void => {
+      const el = elOfBlock(blocks[i]);
+      if (!el) return;
+      this.alive.add(el);
+      const beside = (blockBeside(el, 'previousElementSibling') ?? undefined) === elOfBlock(blocks[i - 1])
+        || (blockBeside(el, 'nextElementSibling') ?? undefined) === elOfBlock(blocks[i + 1]);
+      const score = el.parentNode !== container ? 0 : beside ? 2 : 1;
+      if (score > (claims.get(el) ?? -1)) { claims.set(el, score); this.owners.set(el, blocks[i]); }
+      shown.push([blocks[i], el]);
+    };
     const visit = (blocks: DocBlock[], container: Element | undefined): void => {
-      for (const b of blocks) {
+      for (const [i, b] of blocks.entries()) {
+        if (!isPara(b)) claim(blocks, i, container);
         if (isDocTable(b)) {
-          const tbl = this.ix.elOf(b.src, 'w:tbl');
-          if (tbl) this.alive.add(tbl);
           for (const r of b.rows) for (const c of r.cells) visit(c.blocks, this.ix.elOf(c.src, 'w:tc'));
           continue;
         }
-        if (isDocImageBlock(b)) {
-          const p = this.ix.elOf(b.src, 'w:p');
-          if (p) this.alive.add(p);
-          continue;
-        }
+        if (!isPara(b)) continue;
         const el = this.sourceP(b);
         paras.push([b, el]);
         if (!el || !b.src) continue;
+        shown.push([b, el]);
         this.alive.add(el);
         this.left.set(b.src, (this.left.get(b.src) ?? 0) + 1);
         // The source element goes to the piece that is still what it was, then to one still in its
@@ -603,7 +627,8 @@ class SavePass {
         if (score > (best.get(b.src) ?? -1)) { best.set(b.src, score); this.primary.set(b.src, b); }
       }
     };
-    visit(model, body);
+    visit(model, bodyEl);
+    this.leaveFields(shown.filter(([b, el]) => (this.owners.get(el) ?? b) === b).map(([, el]) => el), el => claims.get(el) ?? 0);
     const textKept = new Set<Element>();
     for (const [b, el] of paras) ownAtoms(ix, b.runs, b.src && this.primary.get(b.src) === b ? el : undefined, owners, textKept);
     this.inline = new InlineWriter(dom, ix, baseRuns, () => ids?.links, this.alive, owners, textKept);
@@ -612,6 +637,23 @@ class SavePass {
       const b = this.primary.get(src);
       const el = this.ix.elOf(src, 'w:p');
       if (b && el && this.keepsRuns(b)) this.inline.keepAsIs(el);
+    }
+  }
+
+  /** A link paragraph that holds a part of a longer field, and moved past another part or into another
+   * container, is written as a copy: the field stays where it was, its parts in their order. The one
+   * furthest from its place (`score` 0: another container, 2: beside its old neighbour) gives way first. */
+  private leaveFields(shown: Element[], score: (el: Element) => number): void {
+    const holds = (el: Element): boolean => el.tagName === 'w:p' && brokenFieldParts(el).length > 0;
+    const movable = shown.filter(el => this.owners.has(el) && !isImageAnchorEl(el) && holds(el)).sort((a, b) => score(a) - score(b));
+    if (movable.length === 0) return;
+    let parts = shown.filter(holds);
+    for (const el of movable) {
+      const [i, at] = [parts.indexOf(el), this.ix.order(el)];
+      if (score(el) > 0 && parts.every((o, j) => o === el || (j < i) === (this.ix.order(o) < at))) continue;
+      parts = parts.filter(o => o !== el);
+      this.owners.delete(el);
+      this.alive.delete(el);
     }
   }
 
@@ -652,7 +694,6 @@ class SavePass {
     blocks.forEach((b, i) => {
       const target = isPara(b) ? this.paragraph(b, prev, blocks[i + 1]) : this.anchorOrTable(b);
       if (!target) return;
-      this.used.add(target);
       wanted.push(target);
       const was = target.parentElement;
       if (was && was !== el && was.tagName === 'w:tc') this.robbed.add(was);
@@ -662,7 +703,7 @@ class SavePass {
     placeInOrder(el, wanted, before.find(e => e.parentNode === el) ?? childEl(el, 'w:sectPr') ?? null);
     const keep = new Set(wanted);
     for (const old of before) {
-      if (keep.has(old) || old.parentNode !== el || !(isPlainP(old) || this.wasShown(old))) continue;
+      if (keep.has(old) || old.parentNode !== el || !(isPlainP(old) || this.wasShown(old, el))) continue;
       this.release(old);
     }
     if (el.tagName === 'w:tc') this.closeCell(el);
@@ -672,13 +713,13 @@ class SavePass {
     const now = containerBlockEls(tc);
     if (now[now.length - 1]?.tagName !== 'w:p') tc.appendChild(this.dom.createElementNS(W_NS, 'w:p'));
   }
-  /** A table or a link paragraph the user could see: when the model has it no more, they deleted it. A model
-   * built by hand may leave them out, and a table without a cell (its rows stand in a content control) is
-   * not on the screen. Pictures of the body are the image pre-pass's. */
-  private wasShown(el: Element): boolean {
+  /** A table, a picture or a link paragraph the user could see: when the model has it no more, they deleted
+   * it. A model built by hand may leave them out, and a table without a cell (its rows stand in a content
+   * control) is not on the screen. Pictures of the body are the image pre-pass's. */
+  private wasShown(el: Element, container: Element): boolean {
     if (this.handBuilt) return false;
     if (el.tagName === 'w:tbl') return this.baseTables.get(this.ix.idOf(el))?.rows.some(r => r.cells.length > 0) ?? false;
-    return !isImageAnchorEl(el);
+    return container.tagName === 'w:tc' || !isImageAnchorEl(el);
   }
   /** Write the whole body. */
   body(el: Element, blocks: DocBlock[]): void {
@@ -689,16 +730,27 @@ class SavePass {
   private anchorOrTable(b: DocTable | DocImageBlock): Element | undefined {
     if (isDocTable(b)) {
       const tbl = this.ix.elOf(b.src, 'w:tbl');
-      if (!tbl || this.used.has(tbl)) return this.handBuilt ? undefined : this.newTable(b);
-      this.used.add(tbl);
+      if (!tbl || this.owners.get(tbl) !== b) return this.handBuilt ? undefined : this.newTable(b);
       this.table(tbl, b);
       return tbl;
     }
-    const el = this.placed.get(b) ?? this.ix.elOf(b.src, 'w:p');
-    if (el && !this.used.has(el)) return el;
-    if (this.handBuilt || b.image) return undefined;
+    const source = this.ix.elOf(b.src, 'w:p');
+    const el = this.placed.get(b) ?? (source && this.owners.get(source) === b ? source : undefined);
+    if (el) {
+      if (b.image) resizeDrawing(el, b.image);
+      return el;
+    }
+    if (b.image) return b.anchorId === undefined ? this.newPicture(b.image) : undefined;
+    if (this.handBuilt) return undefined;
     // A second one, or one from another document, of which only the words are known.
-    return el ? this.copyOf(el) : this.paragraph({ runs: b.linkText ? [{ text: b.linkText, atom: 'link' }] : [] }, undefined, undefined);
+    return source ? this.copyOf(source) : this.paragraph({ runs: b.linkText ? [{ text: b.linkText, atom: 'link' }] : [] }, undefined, undefined);
+  }
+  /** The `w:p` for a picture put in with the editor. */
+  private newPicture(image: NonNullable<DocImageBlock['image']>): Element | undefined {
+    if (!this.mintImage) return undefined;
+    const rId = this.mintImage(b64ToBytes(image.dataB64), image.mime);
+    this.nextPicture = Math.max(this.nextPicture, nextDocPrId(this.bodyEl));
+    return buildDrawingParagraph(this.dom, rId, toEmu(image.widthPt), toEmu(image.heightPt), this.nextPicture++);
   }
   /** A paragraph the editor shows but does not edit, a second time: without what stands once in a document
    * (the ends of a range, the parts of a longer field); of what holds an identity, the words. */
@@ -829,7 +881,7 @@ class SavePass {
     if (homeless || parts.length > 0) {
       const p = this.dom.createElementNS(W_NS, 'w:p');
       const pPr = el.tagName === 'w:p' ? childEl(el, 'w:pPr') : undefined;
-      if (pPr) p.appendChild(pPr);
+      if (pPr) p.appendChild(pPr.cloneNode(true)); // a copy of the paragraph may still be made
       for (const c of [...ends, ...parts].sort((a, b) => this.ix.order(a) - this.ix.order(b))) {
         const to = parts.includes(c) ? p.appendChild(this.dom.createElementNS(W_NS, 'w:r')) : p;
         to.appendChild(c.cloneNode(true));
@@ -1009,17 +1061,20 @@ function drawingAnchorParas(container: Element): Element[] {
   );
 }
 
-/** Set cx/cy on the drawing's wp:extent and (when present) the inner pic a:ext. In-place. */
-function rewriteExtent(drawingPara: Element, cx: number, cy: number): void {
+/** Bring the drawing's wp:extent and (when present) the inner pic a:ext to the size of `image`, in place.
+ * Nothing is written when it has that size already. */
+function resizeDrawing(drawingPara: Element, image: { widthPt: number; heightPt: number }): void {
   const drawing = drawingPara.getElementsByTagName('w:drawing')[0];
-  if (!drawing) return;
-  const ext = drawing.getElementsByTagName('wp:extent')[0];
+  const ext = drawing?.getElementsByTagName('wp:extent')[0];
+  const [cx, cy] = [toEmu(image.widthPt), toEmu(image.heightPt)];
+  if (!drawing || cx <= 0 || cy <= 0 || (cx === Number(ext?.getAttribute('cx')) && cy === Number(ext?.getAttribute('cy')))) return;
   if (ext) { ext.setAttribute('cx', String(cx)); ext.setAttribute('cy', String(cy)); }
   const aExt = drawing.getElementsByTagName('a:ext')[0];
   if (aExt) { aExt.setAttribute('cx', String(cx)); aExt.setAttribute('cy', String(cy)); }
 }
 
-const EMU_PER_PT_M = 12700;
+/** Points → EMU. */
+const toEmu = (pt: number): number => Math.round(pt * 12700);
 
 /** Decode a base64 string (no data: prefix) to raw bytes. */
 function b64ToBytes(b64: string): Uint8Array {
@@ -1103,26 +1158,16 @@ function isImageAnchorEl(el: Element): boolean {
 }
 
 /**
- * Save pre-pass (AFTER reconcileImageAnchors, BEFORE reconcileContainer): place every image anchor at its
+ * Save pre-pass (AFTER reconcileImageAnchors, BEFORE the block pass): move every picture of the body to its
  * MODEL position. Walk model blocks with a cursor over the body's NON-image-anchor block children (text +
- * tables + hyperlink anchors — the fixed reference points); an existing image (numeric anchorId) is MOVED
- * (its element relocated before the cursor's ref via insertBefore, which re-parents in place) and a new
- * image (no anchorId) is INSERTED (minting via the callback — NOT opcParts directly: docModel must not
- * import opcParts, an import cycle). Only image elements move — text/tables/hyperlink anchors are never
- * touched → full fidelity, and the boundary order then matches the model so reconcileContainer's segment
- * zip is all in-place. SAFETY GUARD: if the model image anchorIds aren't a dup-free subset of the map keys
- * → skip entirely (verbatim, never corrupt). Absorbs the former materializeNewImageAnchors (the
- * anchorId === undefined branch).
+ * tables + hyperlink anchors — the fixed reference points) and re-parent the picture before the cursor's
+ * ref. Only image elements move, and only one that is not right after the block before it: moving one that
+ * is in its place would carry it past a bookmark standing between the two blocks. A picture without `anchorId` is new here: the block pass writes it.
+ * SAFETY GUARD: if the model image anchorIds aren't a dup-free subset of the map keys → skip entirely
+ * (verbatim, never corrupt).
  */
-export function placeImageAnchors(
-  mintImage: ((bytes: Uint8Array, mime: 'image/png' | 'image/jpeg') => string) | undefined,
-  anchorEl: Map<number, Element>,
-  body: Element,
-  blocks: DocBlock[],
-): Map<DocBlock, Element> {
+function placeImageAnchors(anchorEl: Map<number, Element>, body: Element, blocks: DocBlock[]): Map<DocBlock, Element> {
   const placed = new Map<DocBlock, Element>();
-  const dom = body.ownerDocument;
-  if (!dom) return placed;
   const existingIds = blocks
     .filter((b): b is DocImageBlock => isDocImageBlock(b) && typeof b.anchorId === 'number')
     .map(b => b.anchorId as number);
@@ -1130,26 +1175,19 @@ export function placeImageAnchors(
   if (uniq.size !== existingIds.length || existingIds.some(i => !anchorEl.has(i))) return placed; // guard → verbatim
 
   const refs = containerBlockEls(body).filter(el => !isImageAnchorEl(el));
-  let docPr = nextDocPrId(body);
   let r = 0;
+  let last: Element | null = null;
   for (const b of blocks) {
     if (isDocImageBlock(b) && b.image) {
-      const ref = r < refs.length ? refs[r] : childEl(body, 'w:sectPr') ?? null; // w:sectPr stays last
-      if (b.anchorId === undefined) {
-        if (!mintImage) continue;                       // can't mint a new image without the callback
-        const rId = mintImage(b64ToBytes(b.image.dataB64), b.image.mime);
-        const cx = Math.round(b.image.widthPt * EMU_PER_PT_M);
-        const cy = Math.round(b.image.heightPt * EMU_PER_PT_M);
-        const p = buildDrawingParagraph(dom, rId, cx, cy, docPr);
-        body.insertBefore(p, ref);
-        placed.set(b, p);
-        docPr += 1;
-      } else {
-        const el = anchorEl.get(b.anchorId);
-        if (el) { body.insertBefore(el, ref); placed.set(b, el); } // MOVE: insertBefore re-parents in place
+      const el = b.anchorId === undefined ? undefined : anchorEl.get(b.anchorId);
+      if (!el) continue;
+      if (blockBeside(el, 'previousElementSibling') !== last) {
+        body.insertBefore(el, r < refs.length ? refs[r] : childEl(body, 'w:sectPr') ?? null); // w:sectPr stays last
       }
-      // image placed BETWEEN refs → do NOT advance r
+      placed.set(b, el);
+      last = el;
     } else if (r < refs.length) {
+      last = refs[r];
       r += 1;                                           // text / table / hyperlink-anchor block → advance
     }
   }
@@ -1186,13 +1224,7 @@ function reconcileImageAnchors(anchorEl: Map<number, Element>, blocks: DocBlock[
     if (!el) continue;
     if (!S.has(i)) { remove(el); continue; }         // user-deleted (no surviving anchor for id i)
     const blk = drawBlocks.find(b => b.anchorId === i);
-    if (!blk || !blk.image) continue;                // unextracted image → preserve verbatim, no resize
-    const cx = Math.round(blk.image.widthPt * EMU_PER_PT_M);
-    const cy = Math.round(blk.image.heightPt * EMU_PER_PT_M);
-    const ext = el.getElementsByTagName('wp:extent')[0];
-    const curCx = Number(ext?.getAttribute('cx'));
-    const curCy = Number(ext?.getAttribute('cy'));
-    if (cx > 0 && cy > 0 && (cx !== curCx || cy !== curCy)) rewriteExtent(el, cx, cy);
+    if (blk?.image) resizeDrawing(el, blk.image);    // unextracted image → preserve verbatim, no resize
   }
 }
 
@@ -1200,8 +1232,8 @@ function reconcileImageAnchors(anchorEl: Map<number, Element>, blocks: DocBlock[
  * Write a full block model back into the ORIGINAL document XML IN PLACE. Generalizes
  * applyParagraphRuns: top-level paragraphs AND tables (cells rewritten, structure verbatim).
  * `opts.editImages` (editor save only) runs the image pre-passes, which share a once-built `anchorEl`
- * identity map: reconcileImageAnchors (delete/resize) → placeImageAnchors (move existing by anchorId +
- * insert new via opts.mintImage) → the block pass. Legacy callers (applyParagraphRuns,
+ * identity map: reconcileImageAnchors (delete/resize) → placeImageAnchors (move existing by anchorId) → the
+ * block pass, which writes new pictures via opts.mintImage. Legacy callers (applyParagraphRuns,
  * paragraphs-only) omit editImages → images preserved verbatim (byte-identical).
  */
 export function applyBlocks(
@@ -1210,7 +1242,7 @@ export function applyBlocks(
   ids?: DocApplyIds,
   opts?: {
     editImages?: boolean;
-    mintImage?: (bytes: Uint8Array, mime: 'image/png' | 'image/jpeg') => string;
+    mintImage?: MintImage;
     /** The model as it was before the user touched it. The editor passes its own unedited read-back, so
      * whatever its document structure cannot hold is not mistaken for an edit. Default: a fresh parse. */
     baseline?: DocBlock[];
@@ -1237,7 +1269,8 @@ export function applyBlocks(
   if (opts?.editImages) {
     const anchorEl = buildAnchorElMap(body);
     reconcileImageAnchors(anchorEl, model, p => save.release(p));
-    save.placed = placeImageAnchors(opts.mintImage, anchorEl, body, model);
+    save.placed = placeImageAnchors(anchorEl, body, model);
+    save.mintImage = opts.mintImage;
   }
   save.body(body, model);
   const saved = serialize();
