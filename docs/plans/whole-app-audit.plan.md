@@ -5,10 +5,12 @@
 The developer ordered everything implemented to be certified, not only the current session's work. Eight read-only
 auditors read the code at `ef60a34`; independent refuters then tried to prove each finding wrong (five per P0/P1, which
 stands at 3 of 5; one per P2/P3). 114 of 116 stand: 8 P0, 40 P1, 45 P2, 21 P3. The register below is the work list.
-Rows marked `ask` need a ruling; rows whose text is withheld are defects in a privacy promise, described when fixed.
+Rows marked `ask` need a ruling.
 
-Order: P0 first, a failing test before each fix, one owner per file, the full gate after each merge, then one three-lens
-panel on a frozen commit (cap 5 rounds).
+**State 2026-12-22:** the fixes were written by eight owners on their own branches, each reviewed by a different agent and
+repaired, then merged one after another. Every row is `fixed` except the ten marked `ask` and `evidence-15` (partial).
+Two rows once listed as unconfirmed (`trueedit-12`, `-13`) turned out real and are fixed too. Next: the full gate, one
+three-lens panel on a frozen commit (cap 5 rounds), and the developer's answers on the `ask` rows.
 
 ## Decisions Log
 - [2026-12-22 00:27] AGREED: Developer order 2026-12-21: certify everything implemented; findings are fixed as part of it.
@@ -34,119 +36,119 @@ panel on a frozen commit (cap 5 rounds).
 
 | Id | Sev | Finding | Where | Confirmed | Status |
 |---|---|---|---|---|---|
-| flowdocx-1 | P0 | Saving a .docx destroys tabs, line and page breaks, footnote references, fields and embedded objects in every paragraph, even with no edit | `src/docx/docModel.ts` | 5/5 | todo |
-| flowdocx-2 | P0 | Saving a .docx copies the first run's formatting onto the whole paragraph and drops all other unmodelled run formatting, turning hidden text visible | `src/docx/docModel.ts` | 5/5 | todo |
-| flowdocx-3 | P0 | Saving a .docx with tracked insertions or equations reorders the sentence | `src/docx/docModel.ts` | 5/5 | todo |
-| flowdocx-4 | P0 | An unedited save of a merged table with an indented row (gridBefore) erases a cell's text | `src/docx/docModel.ts` | 5/5 | todo |
-| redaction-1 | P0 | detail withheld until the fix lands | `src/export/exportPipeline.ts` | 5/5 | todo |
-| trueedit-1 | P0 | Arabic-Indic and Persian digits export in reverse order (١٢٥ exports as ٥٢١) | `src/export/arabicOverlay.ts` | 5/5 | todo |
-| trueedit-2 | P0 | Path-3 edits on Chrome-printed PDFs draw the replacement mirrored, shrunk and in the wrong place, and remove the original | `src/utils/contentStreamEditor.ts` | 5/5 | todo |
-| trueedit-3 | P0 | Arabic-Indic digits next to a slash, bracket, Latin letter or Western digit export as question marks | `src/export/arabicOverlay.ts` | 5/5 | todo |
-| core-1 | P1 | Undo of typed text loses the original: a paste-over is not recorded, typing undoes to the wrong value | `src/elements/textElement.ts` | 5/5 | todo |
-| core-2 | P1 | Clearing a text box and deselecting deletes it outside history; Undo cannot bring it back | `src/core/cleanupService.ts` | 5/5 | todo |
-| core-3 | P1 | A saved session of a password-protected PDF can never be restored | `src/ui/documentLoader.ts` | 5/5 | todo |
-| core-4 | P1 | detail withheld until the fix lands | `src/ui/documentLoader.ts` | 5/5 | todo |
-| evidence-1 | P1 | Typing in the DOCX editor drives the PDF editor behind it: Ctrl+V is cancelled, Backspace deletes a PDF annotation, Ctrl+Z also undoes the PDF | `src/ui/binders/keyboardBinder.ts` | 5/5 | todo |
-| export-1 | P1 | The page rotate buttons are swapped: "Rotate CCW" (↺) turns the page clockwise | `src/ui/pageThumbnailPanel.ts` | 5/5 | todo |
-| export-2 | P1 | The exported watermark is tilted the opposite way from the one shown in the editor | `src/export/exportPipeline.ts` | 5/5 | todo |
-| export-3 | P1 | Phone photos (JPEG with an EXIF orientation) export sideways and squashed | `src/export/pdfElementRenderer.ts` | 5/5 | todo |
+| flowdocx-1 | P0 | Saving a .docx destroys tabs, line and page breaks, footnote references, fields and embedded objects in every paragraph, even with no edit | `src/docx/docModel.ts` | 5/5 | fixed |
+| flowdocx-2 | P0 | Saving a .docx copies the first run's formatting onto the whole paragraph and drops all other unmodelled run formatting, turning hidden text visible | `src/docx/docModel.ts` | 5/5 | fixed |
+| flowdocx-3 | P0 | Saving a .docx with tracked insertions or equations reorders the sentence | `src/docx/docModel.ts` | 5/5 | fixed |
+| flowdocx-4 | P0 | An unedited save of a merged table with an indented row (gridBefore) erases a cell's text | `src/docx/docModel.ts` | 5/5 | fixed |
+| redaction-1 | P0 | The redaction burn is appended to the page's own content stream, so an unbalanced or truncated stream leaves the secret fully visible in every PDF, image and thumbnail output | `src/export/exportPipeline.ts` | 5/5 | fixed |
+| trueedit-1 | P0 | Arabic-Indic and Persian digits export in reverse order (١٢٥ exports as ٥٢١) | `src/export/arabicOverlay.ts` | 5/5 | fixed |
+| trueedit-2 | P0 | Path-3 edits on Chrome-printed PDFs draw the replacement mirrored, shrunk and in the wrong place, and remove the original | `src/utils/contentStreamEditor.ts` | 5/5 | fixed |
+| trueedit-3 | P0 | Arabic-Indic digits next to a slash, bracket, Latin letter or Western digit export as question marks | `src/export/arabicOverlay.ts` | 5/5 | fixed |
+| core-1 | P1 | Undo of typed text loses the original: a paste-over is not recorded, typing undoes to the wrong value | `src/elements/textElement.ts` | 5/5 | fixed |
+| core-2 | P1 | Clearing a text box and deselecting deletes it outside history; Undo cannot bring it back | `src/core/cleanupService.ts` | 5/5 | fixed |
+| core-3 | P1 | A saved session of a password-protected PDF can never be restored | `src/ui/documentLoader.ts` | 5/5 | fixed |
+| core-4 | P1 | Close document / Reset session leaves typed form values and page text in the page, and saves them into the next session | `src/ui/documentLoader.ts` | 5/5 | fixed |
+| evidence-1 | P1 | Typing in the DOCX editor drives the PDF editor behind it: Ctrl+V is cancelled, Backspace deletes a PDF annotation, Ctrl+Z also undoes the PDF | `src/ui/binders/keyboardBinder.ts` | 5/5 | fixed |
+| export-1 | P1 | The page rotate buttons are swapped: "Rotate CCW" (↺) turns the page clockwise | `src/ui/pageThumbnailPanel.ts` | 5/5 | fixed |
+| export-2 | P1 | The exported watermark is tilted the opposite way from the one shown in the editor | `src/export/exportPipeline.ts` | 5/5 | fixed |
+| export-3 | P1 | Phone photos (JPEG with an EXIF orientation) export sideways and squashed | `src/export/pdfElementRenderer.ts` | 5/5 | fixed |
 | export-4 | P1 | A long line in a text box is wrapped in the editor but exported as one line running off the page | `src/export/textLayout.ts` | 5/5 | ask |
-| export-5 | P1 | Non-Latin text is silently exported as question marks: comments, form values, watermark, signature caption, and non-Arabic text boxes | `src/export/exportService.ts` | 5/5 | todo |
-| export-6 | P1 | Arabic text boxes lose opacity, underline, strikethrough, bold and alignment in the export | `src/export/pdfElementRenderer.ts` | 5/5 | todo |
-| flowdocx-10 | P1 | Esc in the DOCX find bar, Esc in the editor, or a backdrop click discards all unsaved edits without asking | `src/docx/docxEditorController.ts` | 5/5 | todo |
-| flowdocx-11 | P1 | PDF to Word/Markdown/text renumbers numbered headings and list items to 1 | `src/utils/flowDoc.ts` | 5/5 | todo |
-| flowdocx-12 | P1 | Tagged PDF export silently drops table captions, tables nested in cells, and tagged text directly under TOC or Div | `src/utils/flowDoc.ts` | 5/5 | todo |
-| flowdocx-13 | P1 | XLSX export declares a wrong content type for the worksheet part | `src/export/xlsxWriter.ts` | 5/5 | todo |
+| export-5 | P1 | Non-Latin text is silently exported as question marks: comments, form values, watermark, signature caption, and non-Arabic text boxes | `src/export/exportService.ts` | 5/5 | fixed |
+| export-6 | P1 | Arabic text boxes lose opacity, underline, strikethrough, bold and alignment in the export | `src/export/pdfElementRenderer.ts` | 5/5 | fixed |
+| flowdocx-10 | P1 | Esc in the DOCX find bar, Esc in the editor, or a backdrop click discards all unsaved edits without asking | `src/docx/docxEditorController.ts` | 5/5 | fixed |
+| flowdocx-11 | P1 | PDF to Word/Markdown/text renumbers numbered headings and list items to 1 | `src/utils/flowDoc.ts` | 5/5 | fixed |
+| flowdocx-12 | P1 | Tagged PDF export silently drops table captions, tables nested in cells, and tagged text directly under TOC or Div | `src/utils/flowDoc.ts` | 5/5 | fixed |
+| flowdocx-13 | P1 | XLSX export declares a wrong content type for the worksheet part | `src/export/xlsxWriter.ts` | 5/5 | fixed |
 | flowdocx-14 | P1 | Pasted quotes and code blocks appear in the DOCX editor but are dropped on save and PDF export | `src/docx/docxProseMirror.ts` | 5/5 | ask |
-| flowdocx-5 | P1 | Inserting or deleting one paragraph in a .docx shifts alignment, styles and section breaks onto the wrong paragraphs | `src/docx/docModel.ts` | 5/5 | todo |
-| flowdocx-6 | P1 | Adding a paragraph to a .docx writes it after the body's final w:sectPr, producing schema-invalid WordprocessingML | `src/docx/docModel.ts` | 5/5 | todo |
-| flowdocx-7 | P1 | Saving a .docx with lists rewrites numbering: letter and roman lists become bullets, separate lists merge, sub-levels flatten, numbered headings lose their style | `src/docx/docModel.ts` | 5/5 | todo |
-| flowdocx-8 | P1 | Heading 4 to 6 (and any style id containing 'heading') loses its style on save when the document uses a Heading 1-3, a list or a link | `src/docx/docModel.ts` | 5/5 | todo |
-| flowdocx-9 | P1 | Delete an image, save, undo, save again: the second .docx has a broken picture | `src/docx/docxProseMirror.ts` | 5/5 | todo |
+| flowdocx-5 | P1 | Inserting or deleting one paragraph in a .docx shifts alignment, styles and section breaks onto the wrong paragraphs | `src/docx/docModel.ts` | 5/5 | fixed |
+| flowdocx-6 | P1 | Adding a paragraph to a .docx writes it after the body's final w:sectPr, producing schema-invalid WordprocessingML | `src/docx/docModel.ts` | 5/5 | fixed |
+| flowdocx-7 | P1 | Saving a .docx with lists rewrites numbering: letter and roman lists become bullets, separate lists merge, sub-levels flatten, numbered headings lose their style | `src/docx/docModel.ts` | 5/5 | fixed |
+| flowdocx-8 | P1 | Heading 4 to 6 (and any style id containing 'heading') loses its style on save when the document uses a Heading 1-3, a list or a link | `src/docx/docModel.ts` | 5/5 | fixed |
+| flowdocx-9 | P1 | Delete an image, save, undo, save again: the second .docx has a broken picture | `src/docx/docxProseMirror.ts` | 5/5 | fixed |
 | privacy-1 | P1 | Pages never render (blank page area) in any browser without Map.prototype.getOrInsertComputed: pdf.js 6.5 modern build is shipped with only Math.sumPrecise polyfilled | `src/utils/polyfills.ts` | 5/5 | fixed 22cd3f8 |
 | privacy-2 | P1 | A password-protected or permission-restricted PDF opens and can be edited, but every export then fails and the work cannot be recovered | `src/ui/documentLoader.ts` | 5/5 | ask |
-| privacy-3 | P1 | detail withheld until the fix lands | `src/ui/documentLoader.ts` | 5/5 | todo |
-| redaction-2 | P1 | detail withheld until the fix lands | `src/export/exportService.ts` | 5/5 | todo |
-| signing-1 | P1 | Generating a certificate for an Arabic, Polish or other non-Latin-1 name produces a corrupt .p12, and signing always fails | `src/signing/certGen.ts` | 5/5 | todo |
-| signing-2 | P1 | A reason, location or name with an unbalanced parenthesis or a trailing backslash writes a broken signature dictionary | `src/signing/pdfSigner.ts` | 5/5 | todo |
-| signing-3 | P1 | Signing fails on any document containing an annotation whose /Contents is a hex string | `src/signing/byteRange.ts` | 5/5 | todo |
-| signing-4 | P1 | A .p12 whose certificates are not leaf-first yields a cryptographically invalid signature, reported as success | `src/signing/p12.ts` | 5/5 | todo |
-| signing-5 | P1 | Non-Latin signer names, reasons and approval captions are printed as '????' on the signed or exported page | `src/export/pdfElementRenderer.ts` | 5/5 | todo |
-| signing-6 | P1 | The signature dialog keeps its old canvas size when a phone is rotated, so ink lands in the wrong place or nowhere | `src/utils/signaturePad.ts` | 5/5 | todo |
-| signing-7 | P1 | In the visible signature box a wrapped line prints on top of the lines below it | `src/signing/pdfSigner.ts` | 5/5 | todo |
-| trueedit-10 | P1 | Curly quotes, dashes, bullets and the euro sign are lost when editing non-embedded standard fonts | `src/utils/contentStreamEditor.ts` | 5/5 | todo |
-| trueedit-11 | P1 | detail withheld until the fix lands | `src/utils/contentStreamEditor.ts` | 5/5 | todo |
-| trueedit-4 | P1 | Edit text picks the line whose centre is nearest, not the line under the pointer | `src/handlers/textEditHandler.ts` | 5/5 | todo |
-| trueedit-5 | P1 | When the clicked text cannot be matched, the editor opens on a different run up to 50 pt away | `src/handlers/textEditHandler.ts` | 5/5 | todo |
-| trueedit-6 | P1 | A Path-3 edit on a mixed-font line pulls the rest of the line on top of the new text | `src/utils/contentStreamEditor.ts` | 5/5 | todo |
-| trueedit-7 | P1 | The overlay fallback lands in the wrong place on rotated pages and on pages whose CropBox origin is not (0,0) | `src/handlers/textEditHandler.ts` | 5/5 | todo |
-| trueedit-8 | P1 | The formatting toolbar cannot be used during a true edit: touching any control commits and closes the editor | `src/handlers/textEditHandler.ts` | 5/5 | todo |
-| trueedit-9 | P1 | PDFs that space words with TJ kerning (LaTeX) lose their spaces in the editor and get gaps inside words after an edit | `src/utils/contentStreamEditor.ts` | 5/5 | todo |
-| core-10 | P2 | Arrow-key nudge is neither undoable nor saved | `src/ui/binders/keyboardBinder.ts` | 1/1 | todo |
-| core-11 | P2 | Deleting an earlier page changes the page being viewed | `src/core/documentModel.ts` | 1/1 | todo |
-| core-12 | P2 | 'Match current page' inserts an A4 page when the current page is a PDF page | `src/core/pageService.ts` | 1/1 | todo |
-| core-13 | P2 | Find searches the old text after a true text edit | `src/handlers/textSearchHandler.ts` | 1/1 | todo |
-| core-14 | P2 | A blank page can be painted over by the previous page's render still in flight | `src/infra/pdfRenderer.ts` | 1/1 | todo |
+| privacy-3 | P1 | Sanitize reports metadata removed but keeps a photo's EXIF (GPS position, owner name) in the output | `src/ui/documentLoader.ts` | 5/5 | fixed |
+| redaction-2 | P1 | Word and Markdown exports keep the URL of a link that a redaction covers | `src/export/exportService.ts` | 5/5 | fixed |
+| signing-1 | P1 | Generating a certificate for an Arabic, Polish or other non-Latin-1 name produces a corrupt .p12, and signing always fails | `src/signing/certGen.ts` | 5/5 | fixed |
+| signing-2 | P1 | A reason, location or name with an unbalanced parenthesis or a trailing backslash writes a broken signature dictionary | `src/signing/pdfSigner.ts` | 5/5 | fixed |
+| signing-3 | P1 | Signing fails on any document containing an annotation whose /Contents is a hex string | `src/signing/byteRange.ts` | 5/5 | fixed |
+| signing-4 | P1 | A .p12 whose certificates are not leaf-first yields a cryptographically invalid signature, reported as success | `src/signing/p12.ts` | 5/5 | fixed |
+| signing-5 | P1 | Non-Latin signer names, reasons and approval captions are printed as '????' on the signed or exported page | `src/export/pdfElementRenderer.ts` | 5/5 | fixed (a name no bundled font covers is a picture in the signature box; elsewhere a message names the characters) |
+| signing-6 | P1 | The signature dialog keeps its old canvas size when a phone is rotated, so ink lands in the wrong place or nowhere | `src/utils/signaturePad.ts` | 5/5 | fixed |
+| signing-7 | P1 | In the visible signature box a wrapped line prints on top of the lines below it | `src/signing/pdfSigner.ts` | 5/5 | fixed |
+| trueedit-10 | P1 | Curly quotes, dashes, bullets and the euro sign are lost when editing non-embedded standard fonts | `src/utils/contentStreamEditor.ts` | 5/5 | fixed |
+| trueedit-11 | P1 | 'Edit text -> delete' leaves the deleted words in the file when the PDF carries /ActualText | `src/utils/contentStreamEditor.ts` | 5/5 | fixed |
+| trueedit-4 | P1 | Edit text picks the line whose centre is nearest, not the line under the pointer | `src/handlers/textEditHandler.ts` | 5/5 | fixed |
+| trueedit-5 | P1 | When the clicked text cannot be matched, the editor opens on a different run up to 50 pt away | `src/handlers/textEditHandler.ts` | 5/5 | fixed |
+| trueedit-6 | P1 | A Path-3 edit on a mixed-font line pulls the rest of the line on top of the new text | `src/utils/contentStreamEditor.ts` | 5/5 | fixed |
+| trueedit-7 | P1 | The overlay fallback lands in the wrong place on rotated pages and on pages whose CropBox origin is not (0,0) | `src/handlers/textEditHandler.ts` | 5/5 | fixed |
+| trueedit-8 | P1 | The formatting toolbar cannot be used during a true edit: touching any control commits and closes the editor | `src/handlers/textEditHandler.ts` | 5/5 | fixed |
+| trueedit-9 | P1 | PDFs that space words with TJ kerning (LaTeX) lose their spaces in the editor and get gaps inside words after an edit | `src/utils/contentStreamEditor.ts` | 5/5 | fixed |
+| core-10 | P2 | Arrow-key nudge is neither undoable nor saved | `src/ui/binders/keyboardBinder.ts` | 1/1 | fixed |
+| core-11 | P2 | Deleting an earlier page changes the page being viewed | `src/core/documentModel.ts` | 1/1 | fixed |
+| core-12 | P2 | 'Match current page' inserts an A4 page when the current page is a PDF page | `src/core/pageService.ts` | 1/1 | fixed |
+| core-13 | P2 | Find searches the old text after a true text edit | `src/handlers/textSearchHandler.ts` | 1/1 | fixed |
+| core-14 | P2 | A blank page can be painted over by the previous page's render still in flight | `src/infra/pdfRenderer.ts` | 1/1 | fixed |
 | core-16 | P2 | The eraser deletes annotations, including redaction boxes, while the README says it does not | `src/handlers/eraserHandler.ts` | 1/1 | ask |
-| core-17 | P2 | Thumbnails do not refresh after an annotation or redaction is added | `src/ui/pageThumbnailPanel.ts` | 1/1 | todo |
-| core-18 | P2 | Export preview draws element outlines in the wrong place on a rotated page | `src/ui/exportPreviewPanel.ts` | 1/1 | todo |
+| core-17 | P2 | Thumbnails do not refresh after an annotation or redaction is added | `src/ui/pageThumbnailPanel.ts` | 1/1 | fixed |
+| core-18 | P2 | Export preview draws element outlines in the wrong place on a rotated page | `src/ui/exportPreviewPanel.ts` | 1/1 | fixed |
 | core-19 | P2 | Two tabs share one session slot and overwrite or delete each other's recovery | `src/infra/storage.ts` | 1/1 | ask |
-| core-20 | P2 | Redo leaves ink unrotated on a rotated page after a clear | `src/core/pageService.ts` | 1/1 | todo |
-| core-5 | P2 | Ink of the previous document is carried into the next one opened | `src/ui/documentLoader.ts` | 1/1 | todo |
-| core-6 | P2 | detail withheld until the fix lands | `src/handlers/ocrHandler.ts` | 1/1 | todo |
-| core-7 | P2 | History eviction destroys a pdf.js document that a later command still needs | `src/core/commands/sourcePdfCmds.ts` | 1/1 | todo |
-| core-8 | P2 | A rotated element jumps when a drag starts | `src/handlers/interactionHandler.ts` | 1/1 | todo |
-| core-9 | P2 | Dragging in the colour picker fills the undo stack and evicts earlier work | `src/ui/binders/formattingBinder.ts` | 1/1 | todo |
-| evidence-15 | P2 | What no automated check covers (named list) | `tests/ui/keyboardBinder.test.ts` | 1/1 | partial: (1) (3) (6) (7) (8) done, (5) six of the menu |
-| evidence-3 | P2 | In Arabic, copying the page-range example into Extract pages selects no pages | `src/utils/pageRange.ts` | 1/1 | todo |
-| evidence-4 | P2 | Keyboard nudge is neither undoable nor saved | `src/ui/binders/keyboardBinder.ts` | 1/1 | todo |
+| core-20 | P2 | Redo leaves ink unrotated on a rotated page after a clear | `src/core/pageService.ts` | 1/1 | fixed |
+| core-5 | P2 | Ink of the previous document is carried into the next one opened | `src/ui/documentLoader.ts` | 1/1 | fixed |
+| core-6 | P2 | OCR in visible mode that finishes after a document switch writes the old document's text into the new one | `src/handlers/ocrHandler.ts` | 1/1 | fixed |
+| core-7 | P2 | History eviction destroys a pdf.js document that a later command still needs | `src/core/commands/sourcePdfCmds.ts` | 1/1 | fixed |
+| core-8 | P2 | A rotated element jumps when a drag starts | `src/handlers/interactionHandler.ts` | 1/1 | fixed |
+| core-9 | P2 | Dragging in the colour picker fills the undo stack and evicts earlier work | `src/ui/binders/formattingBinder.ts` | 1/1 | fixed |
+| evidence-15 | P2 | What no automated check covers (named list) | `tests/ui/keyboardBinder.test.ts` | 1/1 | partial: all done but a pyHanko check in CI and the two table buttons (covered by browser tests) |
+| evidence-3 | P2 | In Arabic, copying the page-range example into Extract pages selects no pages | `src/utils/pageRange.ts` | 1/1 | fixed |
+| evidence-4 | P2 | Keyboard nudge is neither undoable nor saved | `src/ui/binders/keyboardBinder.ts` | 1/1 | fixed |
 | evidence-5 | P2 | README says the eraser does not affect annotation elements; it deletes them, redactions included | `README.md` | 1/1 | ask |
-| evidence-6 | P2 | Forms with a button or signature field tell the user checkboxes and dropdowns are unsupported | `locales/en.json` | 1/1 | todo |
+| evidence-6 | P2 | Forms with a button or signature field tell the user checkboxes and dropdowns are unsupported | `locales/en.json` | 1/1 | fixed |
 | evidence-7 | P2 | 39 unit tests re-implement the code they claim to guard and cannot fail when the app breaks | `tests/core/pdfTurboApp.unit.test.ts` | 1/1 | fixed |
 | evidence-8 | P2 | The published accessibility statement claims keyboard-only use; no annotation can be placed or selected by keyboard | `public/accessibility.html` | 1/1 | ask |
-| export-10 | P2 | XFDF export writes a highlight or box perpendicular to its text once the page has been rotated | `src/export/xfdfMapping.ts` | 1/1 | todo |
+| export-10 | P2 | XFDF export writes a highlight or box perpendicular to its text once the page has been rotated | `src/export/xfdfMapping.ts` | 1/1 | fixed |
 | export-11 | P2 | Every PDF download drops the source's bookmarks and page labels without saying so | `src/export/exportService.ts` | 1/1 | ask |
-| export-7 | P2 | Rotating a page strips the background, underline and strikethrough from its text boxes on export | `src/export/pdfElementRenderer.ts` | 1/1 | todo |
-| export-8 | P2 | "Download page" and Rotate do nothing on a blank page, and "Export as image" errors | `src/export/exportService.ts` | 1/1 | todo |
-| export-9 | P2 | A comment's text spills out of its box over the document; an imported small sticky note becomes a column of words down the page | `src/export/pdfElementRenderer.ts` | 1/1 | todo |
-| flowdocx-15 | P2 | DOCX find and replace edits the wrong characters after a line break inside a paragraph | `src/docx/findReplace.ts` | 1/1 | todo |
-| flowdocx-16 | P2 | Saving a .docx removes hyperlinks that are not http, https or mailto, even untouched ones | `src/docx/docxProseMirror.ts` | 1/1 | todo |
-| flowdocx-17 | P2 | DOCX to PDF cuts off a table row taller than one page | `src/docx/docxToPdf.ts` | 1/1 | todo |
-| flowdocx-18 | P2 | CSV formula guard turns every negative number into text with a visible apostrophe | `src/utils/tableExtract.ts` | 1/1 | todo |
+| export-7 | P2 | Rotating a page strips the background, underline and strikethrough from its text boxes on export | `src/export/pdfElementRenderer.ts` | 1/1 | fixed |
+| export-8 | P2 | "Download page" and Rotate do nothing on a blank page, and "Export as image" errors | `src/export/exportService.ts` | 1/1 | fixed |
+| export-9 | P2 | A comment's text spills out of its box over the document; an imported small sticky note becomes a column of words down the page | `src/export/pdfElementRenderer.ts` | 1/1 | fixed |
+| flowdocx-15 | P2 | DOCX find and replace edits the wrong characters after a line break inside a paragraph | `src/docx/findReplace.ts` | 1/1 | fixed |
+| flowdocx-16 | P2 | Saving a .docx removes hyperlinks that are not http, https or mailto, even untouched ones | `src/docx/docxProseMirror.ts` | 1/1 | fixed |
+| flowdocx-17 | P2 | DOCX to PDF cuts off a table row taller than one page | `src/docx/docxToPdf.ts` | 1/1 | fixed |
+| flowdocx-18 | P2 | CSV formula guard turns every negative number into text with a visible apostrophe | `src/utils/tableExtract.ts` | 1/1 | fixed |
 | privacy-10 | P2 | Both PWA manifest icons point at a file the build does not contain, so the app has no usable install icon | `vite.config.ts` | 1/1 | fixed 22cd3f8 |
-| privacy-4 | P2 | detail withheld until the fix lands | `src/utils/pdfSanitizer.ts` | 1/1 | todo |
-| privacy-5 | P2 | detail withheld until the fix lands | `src/ui/binders/modalBinder.ts` | 1/1 | todo |
-| privacy-6 | P2 | detail withheld until the fix lands | `src/handlers/signingHandler.ts` | 1/1 | todo |
-| privacy-7 | P2 | DOCX export writes an unreadable file when the PDF's text contains U+FFFF or U+FFFE | `src/utils/flowDocWriters.ts` | 1/1 | todo |
+| privacy-4 | P2 | Sanitize leaves JavaScript, Launch actions, remote-media URLs and embedded file bytes in positions its promises cover | `src/utils/pdfSanitizer.ts` | 1/1 | fixed |
+| privacy-5 | P2 | A Lock PDF password stays armed after the document is closed and silently encrypts the next document | `src/ui/binders/modalBinder.ts` | 1/1 | fixed |
+| privacy-6 | P2 | Signing ignores an active Lock PDF password and downloads the signed file unprotected, with no warning | `src/handlers/signingHandler.ts` | 1/1 | fixed |
+| privacy-7 | P2 | DOCX export writes an unreadable file when the PDF's text contains U+FFFF or U+FFFE | `src/utils/flowDocWriters.ts` | 1/1 | fixed by the docx 9.19.0 upgrade; now pinned by a test |
 | privacy-9 | P2 | The deploy-blocking audit gate is red at this commit: 1 critical and 3 high advisories | `package-lock.json` | 1/1 | fixed 2e333d0 / 00d209a |
-| redaction-3 | P2 | detail withheld until the fix lands | `src/export/exportPipeline.ts` | 1/1 | todo |
-| signing-10 | P2 | The Sign button stays active while the document is assembled, so a second click signs twice | `src/handlers/signingHandler.ts` | 1/1 | todo |
-| signing-11 | P2 | A .p12 with a long certificate chain cannot sign, and the message says to try again | `src/signing/pdfSigner.ts` | 1/1 | todo |
-| signing-8 | P2 | On a rotated page the visible signature box is drawn sideways | `src/signing/pdfSigner.ts` | 1/1 | todo |
-| signing-9 | P2 | A phone signature stroke that runs off the pad comes back with a straight line along the edge | `src/utils/signatureStrokes.ts` | 1/1 | todo |
-| trueedit-12 | P2 | Latent: changing the size of a run with a scaled text matrix multiplies it (12 to 14 pt gives 168 pt) | `src/utils/contentStreamEditor.ts` | 0/1 | unconfirmed |
-| trueedit-13 | P2 | Latent: restyling one line's size or colour changes every line sharing the operator | `src/utils/contentStreamEditor.ts` | 0/1 | unconfirmed |
-| trueedit-14 | P2 | A redraw takes the colour of an earlier, already closed q...Q block | `src/utils/contentStreamEditor.ts` | 1/1 | todo |
-| trueedit-15 | P2 | Find keeps searching the old text after a true edit or after adding an OCR text layer | `src/core/pdfTurboApp.ts` | 1/1 | todo |
-| trueedit-16 | P2 | Find highlights the wrong place on rotated pages and for rotated text | `src/handlers/textSearchHandler.ts` | 1/1 | todo |
-| core-21 | P3 | Undoing a page delete can change the paint order of its elements | `src/core/commands/pageCmds.ts` | 1/1 | todo |
-| core-23 | P3 | A pasted line, arrow or freehand shape lands exactly over the original | `src/core/annotationService.ts` | 1/1 | todo |
-| core-24 | P3 | Rotate does nothing on a blank page, with no message | `src/core/pageService.ts` | 1/1 | todo |
-| core-25 | P3 | Undoing the first blank page leaves a page-less document on screen and in storage | `src/core/commands/pageCmds.ts` | 1/1 | todo |
-| evidence-10 | P3 | The DOCX editor dialog has no accessible name and keeps its first language after a language switch | `src/docx/docxEditorController.ts` | 1/1 | todo |
-| evidence-11 | P3 | Success messages state false facts: JPEG export says PNG, DOCX export says text only | `src/export/exportService.ts` | 1/1 | todo |
-| evidence-12 | P3 | Align button is announced as the raw identifier 'align-left' in every language | `src/ui/uiController.ts` | 1/1 | todo |
+| redaction-3 | P2 | An Ink, PolyLine, Polygon or Line annotation whose /Rect does not match its geometry is painted over the burn | `src/export/exportPipeline.ts` | 1/1 | fixed |
+| signing-10 | P2 | The Sign button stays active while the document is assembled, so a second click signs twice | `src/handlers/signingHandler.ts` | 1/1 | fixed |
+| signing-11 | P2 | A .p12 with a long certificate chain cannot sign, and the message says to try again | `src/signing/pdfSigner.ts` | 1/1 | fixed |
+| signing-8 | P2 | On a rotated page the visible signature box is drawn sideways | `src/signing/pdfSigner.ts` | 1/1 | fixed |
+| signing-9 | P2 | A phone signature stroke that runs off the pad comes back with a straight line along the edge | `src/utils/signatureStrokes.ts` | 1/1 | fixed |
+| trueedit-12 | P2 | Latent: changing the size of a run with a scaled text matrix multiplies it (12 to 14 pt gives 168 pt) | `src/utils/contentStreamEditor.ts` | 0/1 | fixed |
+| trueedit-13 | P2 | Latent: restyling one line's size or colour changes every line sharing the operator | `src/utils/contentStreamEditor.ts` | 0/1 | fixed |
+| trueedit-14 | P2 | A redraw takes the colour of an earlier, already closed q...Q block | `src/utils/contentStreamEditor.ts` | 1/1 | fixed |
+| trueedit-15 | P2 | Find keeps searching the old text after a true edit or after adding an OCR text layer | `src/core/pdfTurboApp.ts` | 1/1 | fixed |
+| trueedit-16 | P2 | Find highlights the wrong place on rotated pages and for rotated text | `src/handlers/textSearchHandler.ts` | 1/1 | fixed |
+| core-21 | P3 | Undoing a page delete can change the paint order of its elements | `src/core/commands/pageCmds.ts` | 1/1 | fixed |
+| core-23 | P3 | A pasted line, arrow or freehand shape lands exactly over the original | `src/core/annotationService.ts` | 1/1 | fixed |
+| core-24 | P3 | Rotate does nothing on a blank page, with no message | `src/core/pageService.ts` | 1/1 | fixed |
+| core-25 | P3 | Undoing the first blank page leaves a page-less document on screen and in storage | `src/core/commands/pageCmds.ts` | 1/1 | fixed |
+| evidence-10 | P3 | The DOCX editor dialog has no accessible name and keeps its first language after a language switch | `src/docx/docxEditorController.ts` | 1/1 | fixed |
+| evidence-11 | P3 | Success messages state false facts: JPEG export says PNG, DOCX export says text only | `src/export/exportService.ts` | 1/1 | fixed |
+| evidence-12 | P3 | Align button is announced as the raw identifier 'align-left' in every language | `src/ui/uiController.ts` | 1/1 | fixed |
 | evidence-13 | P3 | 'Cached the first time they are used' is not true during the very first visit | `README.md` | 1/1 | ask |
 | evidence-14 | P3 | The deploy-blocking accessibility check passes when axe could not run | `scripts/qa-sweep.mjs` | 1/1 | fixed |
-| evidence-9 | P3 | FEATURES.md advertises page duplication, which does not exist | `FEATURES.md` | 1/1 | todo |
-| export-13 | P3 | A hyperlink URL with an unbalanced parenthesis or a backslash is lost or truncated | `src/export/pdfElementRenderer.ts` | 1/1 | todo |
-| export-14 | P3 | Shape drawing differs between editor and export: arrow head, border position, and freehand fill | `src/export/pdfElementRenderer.ts` | 1/1 | todo |
-| export-15 | P3 | The underline of a justified line stops at the unjustified width | `src/export/pdfElementRenderer.ts` | 1/1 | todo |
-| export-16 | P3 | One control character in a comment makes the whole exported XFDF unreadable | `src/utils/xfdf.ts` | 1/1 | todo |
-| flowdocx-19 | P3 | Markdown export passes raw HTML and Markdown link syntax from the PDF text through unescaped | `src/utils/flowDocWriters.ts` | 1/1 | todo |
+| evidence-9 | P3 | FEATURES.md advertises page duplication, which does not exist | `FEATURES.md` | 1/1 | fixed |
+| export-13 | P3 | A hyperlink URL with an unbalanced parenthesis or a backslash is lost or truncated | `src/export/pdfElementRenderer.ts` | 1/1 | fixed |
+| export-14 | P3 | Shape drawing differs between editor and export: arrow head, border position, and freehand fill | `src/export/pdfElementRenderer.ts` | 1/1 | fixed |
+| export-15 | P3 | The underline of a justified line stops at the unjustified width | `src/export/pdfElementRenderer.ts` | 1/1 | fixed |
+| export-16 | P3 | One control character in a comment makes the whole exported XFDF unreadable | `src/utils/xfdf.ts` | 1/1 | fixed |
+| flowdocx-19 | P3 | Markdown export passes raw HTML and Markdown link syntax from the PDF text through unescaped | `src/utils/flowDocWriters.ts` | 1/1 | fixed |
 | privacy-11 | P3 | File names, error text and screen-reader labels show HTML entities | `src/utils/i18n.ts` | 1/1 | ask |
-| privacy-12 | P3 | Importing an XFDF ink annotation with several strokes joins them with straight lines | `src/export/xfdfMapping.ts` | 1/1 | todo |
-| signing-12 | P3 | An unreadable .p12 file leaves the Sign button disabled and the spinner running | `src/handlers/signingHandler.ts` | 1/1 | todo |
-| signing-13 | P3 | An elliptic-curve .p12 is reported as having no private key | `src/signing/p12.ts` | 1/1 | todo |
-| signing-14 | P3 | Entering or leaving full screen recolours a signature drawn in several inks | `src/utils/signaturePad.ts` | 1/1 | todo |
-| trueedit-18 | P3 | Editing text set in the standard Symbol or ZapfDingbats font writes Greek letters or dingbats and reports success | `src/utils/contentStreamEditor.ts` | 1/1 | todo |
+| privacy-12 | P3 | Importing an XFDF ink annotation with several strokes joins them with straight lines | `src/export/xfdfMapping.ts` | 1/1 | fixed |
+| signing-12 | P3 | An unreadable .p12 file leaves the Sign button disabled and the spinner running | `src/handlers/signingHandler.ts` | 1/1 | fixed |
+| signing-13 | P3 | An elliptic-curve .p12 is reported as having no private key | `src/signing/p12.ts` | 1/1 | fixed |
+| signing-14 | P3 | Entering or leaving full screen recolours a signature drawn in several inks | `src/utils/signaturePad.ts` | 1/1 | fixed |
+| trueedit-18 | P3 | Editing text set in the standard Symbol or ZapfDingbats font writes Greek letters or dingbats and reports success | `src/utils/contentStreamEditor.ts` | 1/1 | fixed |

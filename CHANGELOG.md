@@ -27,7 +27,54 @@ All notable changes to PDFturbo are documented here. This project follows
   and the line width included). Esc leaves full screen without closing the dialog; Save leaves it first.
 - Every library and build tool is at its newest version, Node 26.15.1 included; no known security advisory is left.
 
+### Security
+- **A redaction now covers its content on every page**, including pages whose own content is damaged: there the box could
+  be drawn elsewhere or not at all, and the content was saved in clear. That includes form values and annotations
+  flattened into the page. If a redaction cannot be applied, nothing is saved and a message says so.
+- Word and Markdown exports leave out a link that a redaction covers; the words around it used to keep the full address.
+- An annotation made in another program no longer shows over a redaction in the exported page.
+- *Sanitize* removes the position, owner, device and editing data stored inside photos without changing the picture,
+  finds scripts, program launches and links to other files wherever they are in the document, and cuts the remote
+  address of media clips and external images.
+- Text you edit or delete no longer survives in the hidden copy kept for screen readers.
+- A document with a *Lock PDF* password stays locked when it is closed, or another is opened, while it is being saved;
+  the password no longer applies to the next document. A locked document is not signed: the signed file used to be
+  written without the password.
+- *Export page* and *Export page as image* include what you typed or cleared in form fields instead of the original values,
+  and an export keeps the values you had when you started it.
+- Closing a document also forgets its typed form values, page text and watermark, and says when its lock is gone.
+
 ### Fixed
+- **Saving a Word document changes only what you edited.** Tabs, breaks, footnotes, fields, equations, tracked changes,
+  hidden text, highlight, list numbering, Heading 4 to 6, section breaks and links stay as they were; a file saved
+  without edits is identical to the original. The objects that cannot be edited there are now visible. The editor asks
+  before it closes on unsaved changes, keys typed in it no longer reach the PDF behind it, find and replace is exact after a
+  line break, and its PDF export no longer cuts off a table row taller than a page.
+- **Editing text on the page** keeps the word in its place, at its size and colour, and the rest of its line and its
+  columns too; a click opens the line you clicked; the text is shown with its real spaces, quotes and dashes; bold, italic,
+  size, font and colour work during the edit, on a phone too; and the replacement box lands on the text on cropped and
+  rotated pages. *Find* sees the new text and marks the right place on rotated pages.
+- **The exported PDF matches the editor**: watermark tilt and spacing, shape borders and arrow heads, underline and
+  background of rotated text boxes, phone photos the way round you see them, long notes inside their box, and what you add
+  to a page with broken content. Links with a parenthesis or an accent open the right page.
+- **Arabic in exports**: numbers and brackets are in the right order, text boxes keep their alignment and look, and notes,
+  captions, watermarks, page stamps and form values are drawn instead of question marks. A character that cannot be drawn
+  is named in a message.
+- **Signing** works with names in any alphabet, with a .p12 that lists its authority first or a long chain, and with lone
+  parentheses in the reason; the visible box wraps long text and reads upright on rotated pages. Cancelling the dialog stops
+  a signature in progress and a second click no longer signs twice. The drawing stays in place when the phone is turned.
+- **Undo** gives back the exact text of a text box or comment, counts a drag in a colour picker as one step, brings back an
+  emptied box, covers moves made with the arrow keys, and no longer leaves a page that cannot be drawn. An empty text
+  box leaves no step and no trace.
+- **Pages**: *Rotate left* and *Rotate right* turn the way they say, blank pages can be rotated and exported alone, thumbnails
+  follow every change, deleting an earlier page keeps you where you were, and a page you just left no longer covers a blank one.
+- **Word, Markdown, CSV and Excel exports** keep printed list numbers, table captions, nested tables and lists; CSV leaves
+  negative amounts and phone numbers as they are.
+- Restoring a session with a password-protected PDF asks for the password instead of losing the work. The password is
+  never stored.
+- Text recognition that ends after you changed page or document no longer writes in the wrong place.
+- XFDF keeps rotated annotations in place and pen strokes separate.
+- A less important message no longer hides a warning, and the export messages say what was exported.
 - **The page stayed completely blank on browsers that are not from the last few months.** pdf.js was shipped in its
   build for the newest browsers only; the one for older browsers is used now.
 - A new text box in the English or French interface starts at the left, and a date or phone number typed in one is no

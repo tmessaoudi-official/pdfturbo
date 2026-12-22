@@ -72,7 +72,7 @@ Run these **in addition to** the global skill's own dimensions, on every review:
 - **DOCX cardinal rule (P0).** `src/docx/**` edits `word/document.xml` IN PLACE and re-zips. Never
   rebuild via the `docx` writer (it drops every unmodeled part: tables, styles, numbering, headers).
   Anchor `w:p` (containing `w:drawing`, or an internal-only `w:hyperlink`) are immutable boundaries —
-  never passed to `setRunsOn`.
+  never rewritten as text (the save clones them: `docInline.ts`).
 - **3-locale key identity.** `locales/{en,fr,ar}.json` must stay key-identical (a PostToolUse hook
   checks this). New Arabic values are `[Unverified]` until natively reviewed — say so.
 - **Anti-bandaid gate.** Global Phase 6's anti-bandaid gate applies — an unevidenced fallback is a
@@ -99,7 +99,7 @@ as category **K** alongside A–J:
 > **(5) Persistence divergence** — an optional field written by `toJSON` but not read by
 > `elementFactory.fromJSON` (or vice versa), which silently drops user data on session restore.
 > **(6) DOCX in-place divergence** — a save path that rebuilds rather than edits in place, or that
-> passes an anchor `w:p` to `setRunsOn` (destroys `w:drawing` / duplicates a hyperlink).
+> rewrites an anchor `w:p` as text (destroys `w:drawing` / duplicates a hyperlink).
 > For each: file + line, which two paths diverge, the smallest document that would show it, and
 > whether a `tests/browser/*.browser.test.ts` case covers it (if not, that absence IS the finding).
 > Research only, no writes.

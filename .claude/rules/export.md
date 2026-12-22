@@ -70,9 +70,8 @@ unrotated → 15; comment `maxWidth` from the swapped axis → exactly the 12 ca
 Arabic start axis-aligned → 15; mixed-line advance axis-aligned → 15 (the 15s are every text case whose
 angle is non-zero — at source 90 + element 90 the angle cancels).
 
-**Found, not fixed:** the THUMBNAIL of a blank page whose rotate button was used composites with
-`userRot = docPage.rotation` (`_applyOverlaysToPage`), while the editor and the PDF export draw a blank
-page unrotated. Pre-existing, cosmetic, thumbnail-only; recorded in the limits plan.
+**Resolved 2026-12-22:** the thumbnail of a turned blank page. A blank page never carries a `rotation` any more:
+turning it swaps its size (`TurnBlankPageCmd`), so the editor, the thumbnail and every export read one size.
 
 ### Typed text overflows its box, and the redaction drop now tests where it is DRAWN (A5, 2026-09-26)
 
@@ -413,7 +412,8 @@ first, then EH-E whitespace inference). The precedence lives in exactly one plac
 1. **Do NOT reuse the CSV formula-injection guard.** `csvField` prefixes `= + - @` with an apostrophe
    because a CSV cell is parsed by the spreadsheet. In XLSX a formula is a distinct `<f>` element and a
    `t="inlineStr"` cell is text by construction, so copying the guard would corrupt data (a cell
-   legitimately reading `-5` gains a visible apostrophe) while protecting against nothing.
+   legitimately reading `=> see note` gains a visible apostrophe; a plain signed amount is exempt in the CSV too since
+   2026-12-22) while protecting against nothing.
 2. **Numeric cells must be real numbers** — a text `"9.99"` cannot be summed, which is the entire
    reason to prefer XLSX over CSV. **The rule is subtler than it looks.** The obvious
    `String(Number(v)) === v` accepts `"9.99"` but REJECTS `"24.50"` and `"5.00"`, so a currency column
@@ -435,7 +435,7 @@ XML). The button is in the export flyout, so `/pdf-qa-sweep` never clicks it (th
 click) — it is covered by the live drive described above, not by the sweep.
 i18n: one new key `toolbar.exportXlsxTitle` (ar accepted by the 2026-09-13 WS3 closure ruling, together
 with the 7 `toolbar.cropMargin*` / `toast.cropMarginsTooLarge` keys added the same day and the rest of that
-15-value set — **72 values pending as of 2026-11-12**, the 41 phone-signature-pad keys (`pad.*` 19, `modal.signature.*` 22 — the pad page f251f30, Sign on phone + Import image 16906ff, Scan 3cd3054, the pad's ink controls (7b, `pad.color`/`width`/`widthDown`/`widthUp`), the full-screen controls (row 11, `pad.fullscreen`/`exitFullscreen`/`rotateHint`), the flattened-image refusal (7b W22-F, `modal.signature.importError.flattened`); 2026-11-10/12, all new, session-written), then `toolbar.addTextTitle`, `toolbar.signersTitle`, `formatting.fontSizeDownTitle`, `toolbar.ocrTitle`, `toolbar.signCertTitle`, `formatting.fontSizeUpTitle`, `toolbar.editTextTitle`, `toolbar.exportDocxTitle`, `toolbar.exportMdTitle`, `formatting.superscript`, `formatting.subscript`, `formatting.bulletList` and `formatting.numberedList` (re-worded so the accessible name starts with the visible text, WCAG 2.5.3, axe-core 4.14 on 2026-11-10) and `toolbar.langAria` (new, same change), M2's new `toast.trueEditDecorationSkipped` and `toast.trueEditFontSubstitutedDecorationSkipped`, SEC-1's new `toast.exportResourcesUnreadable`, row 30's re-worded `toolbar.compressTitle` and `toast.ocrRotatedUnsupported`, row 27's `modal.compress.modeImages` and `modal.compress.hintImages`, row 23's new `toast.flattenAnnotationsSkipped` and re-worded `toast.flattenDone`, row 12's `progress.ocrLoadingModel`, row 11's `toolbar.clearRecentFiles`, the re-worded `toolbar.sanitizeTitle`, WS7 round 10's two new keys, round 15's `toast.pdfLoadRefused`, WS8's `toast.exportLayersConflict` and A6's `thumbnail.previewUnavailable`; § The
+15-value set — **199 values pending as of 2026-12-22, listed in `KNOWN_ISSUES.md`** (72 as of 2026-11-12): the 41 phone-signature-pad keys (`pad.*` 19, `modal.signature.*` 22 — the pad page f251f30, Sign on phone + Import image 16906ff, Scan 3cd3054, the pad's ink controls (7b, `pad.color`/`width`/`widthDown`/`widthUp`), the full-screen controls (row 11, `pad.fullscreen`/`exitFullscreen`/`rotateHint`), the flattened-image refusal (7b W22-F, `modal.signature.importError.flattened`); 2026-11-10/12, all new, session-written), then `toolbar.addTextTitle`, `toolbar.signersTitle`, `formatting.fontSizeDownTitle`, `toolbar.ocrTitle`, `toolbar.signCertTitle`, `formatting.fontSizeUpTitle`, `toolbar.editTextTitle`, `toolbar.exportDocxTitle`, `toolbar.exportMdTitle`, `formatting.superscript`, `formatting.subscript`, `formatting.bulletList` and `formatting.numberedList` (re-worded so the accessible name starts with the visible text, WCAG 2.5.3, axe-core 4.14 on 2026-11-10) and `toolbar.langAria` (new, same change), M2's new `toast.trueEditDecorationSkipped` and `toast.trueEditFontSubstitutedDecorationSkipped`, SEC-1's new `toast.exportResourcesUnreadable`, row 30's re-worded `toolbar.compressTitle` and `toast.ocrRotatedUnsupported`, row 27's `modal.compress.modeImages` and `modal.compress.hintImages`, row 23's new `toast.flattenAnnotationsSkipped` and re-worded `toast.flattenDone`, row 12's `progress.ocrLoadingModel`, row 11's `toolbar.clearRecentFiles`, the re-worded `toolbar.sanitizeTitle`, WS7 round 10's two new keys, round 15's `toast.pdfLoadRefused`, WS8's `toast.exportLayersConflict` and A6's `thumbnail.previewUnavailable`; § The
 hide-vs-remove audit is the count's home, so update it there and here together). `toast.noTableFound` also dropped the word "ruled" in all three
 locales, since neither table export is lattice-only any more — the Arabic edit is a word DELETION, so it
 is verifiable at a glance.
@@ -810,3 +810,60 @@ rewritten → 1; the mode not routed to the downsample → the 3 browser cases, 
 has no JPEG) — those two figures predate the soft-mask case, which the mode sabotage should red as well [Inferred, not re-run]; the soft
 mask removed from the replacement → exactly the soft-mask case. Not pinned: `colorSpaceConversion: 'none'` (no fixture
 carries an ICC profile) and the form depth limit.
+
+### Printed numbers, tagged captions, and what Sanitize finds (whole-app audit, 2026-12-22)
+
+- The every-dictionary pass finds an action by its value's /S, not by its key (`cutActions`, `cutActionsInArray`).
+  Structure elements are exempt because their /S is a tag the author may have named Launch, except under A, PA, NA and
+  Next. In an array the action's slot becomes null, so entries read by position keep their place.
+- /Thread with /F is egress. Remote names (scheme:// or a network share) are cut from anything without /S and from a
+  clip's /D. A stream's /F is cut only when it is a string or dictionary: as a name it is a tolerated short form of
+  /Filter.
+- JPEG metadata: `src/utils/jpegMetadata.ts` allowlists JFIF, ICC_PROFILE and Adobe in the header. After the first
+  scan only self-named EXIF, XMP and Photoshop blocks go, so a chance marker in a damaged scan costs nothing. Bytes
+  after EOI go too: phones append a second picture with its own EXIF. Orientation is safe to drop because pdf.js
+  zero-fills the EXIF block. pdf-lib's stream decoder ignores predictors, so a predictor over a wrapped JPEG is
+  refused.
+- Kept: inline-image and JPX metadata, comment author/date/text, embedded clip files, RichMedia /Assets, a clip's
+  local file name.
+- `csvField` exempts a plain signed number only (`PLAIN_SIGNED_NUMBER`).
+- /Predictor 1 and an identity /Crypt are no-ops. Test the value, not whether the key exists, or valid files are
+  refused.
+- The remote-address check must not be switched off by an /S key: any dictionary can carry one. Addresses also sit in
+  /BU (a clip's MH/BE), the /U of a player's /PID, and RichMedia /FlashVars (percent-encoded too).
+- JPEG: after the first scan, a comment or application block is real only if it ends on another marker or at the end
+  of the file. Without that check, a chance marker in a damaged scan either loses picture bytes or hides a real EXIF
+  block behind a made-up length.
+
+### The burn no longer depends on the source page, and one export path (whole-app audit, 2026-12-22)
+
+- `downloadPage` goes through _assemblePdfDoc; downloadPageAsImage and the thumbnail share _applyOverlaysToPage (returns
+  the layers when the page has a redaction) + _renderBaked. A plain render of page 1 after _applyOverlaysToPage is the
+  UNCOVERED source. Typed form values are baked by _bakeFormValues, shared by the assembly and the page image.
+- Content a page leaves open. closeContent.ts closes an unclosed q, BDC, BT, string, array, dictionary or inline
+  image, and opens a q for each extra Q, before pdf-lib appends anything. It acts only when something is open. It is
+  not a redaction guard. Bounds: more than ten malformed path operators in a row (pdf.js stops the page), and a string
+  left open after an inline image.
+
+### What the export draws now matches the editor (whole-app audit, 2026-12-22)
+
+- pdf-lib's standard-font embedder writes '?' for a character it cannot encode and never throws. src/export/undrawn.ts
+  records those characters per output document (WeakMap; carryUndrawn moves the record between documents) and
+  ExportService warns once.
+- Form values: prepareFieldAppearances runs before form.flatten() and gives Arabic values a stand-in font through
+  pdf-lib's own appearance provider. A combed field stays Helvetica.
+- EXIF orientation is applied by a drawing matrix (src/utils/jpegOrientation.ts). Read it BEFORE anything strips EXIF,
+  or the photo turns back on its side.
+- XFDF: coordinates include the element's own rotation; quarter-turn free text imports turned, other angles upright; a
+  note under 40pt imports as 200x120; one shape per ink stroke; characters XML 1.0 forbids are removed.
+- /URI is written through toPdfUri (linkUrl.ts).
+- Shapes: the border is inset by half its width, the arrow head is a filled path. Note text is cut with an ellipsis.
+- pdf-lib's drawText({maxWidth}) wraps by the SUM of the separate word widths, while widthOfTextAtSize of the whole
+  line includes kerning across the spaces. A line fitted with the second can therefore be wrapped again by the first
+  (about 1 cut note in 16). Draw a line you have already fitted WITHOUT maxWidth.
+- `drawable()` in src/export/undrawn.ts is the one place that maps text to what Helvetica can print: it drops
+  invisible characters, turns U+2010/2011 into '-', U+202F/2007 into a no-break space, and other typographic spaces
+  into a space. Measure and draw the same `drawable` text. Form values go through a stand-in font, because pdf-lib
+  reads the field's value itself.
+- `prepareFieldAppearances` must be given the exported page indices: flatten runs on the whole source, so fields on
+  pages left out are redrawn too, but they never reach the file and must not raise a warning.

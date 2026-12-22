@@ -286,3 +286,46 @@ vertical (`-V`) / invisible-`Tr` (mode 3/7) text now **refuse** true-edit (→ o
 base-14 fallback would paint '?') → overlay; joins the Arabic refusal. **(B-1, 2026-06-15)** the
 content-stream tokenizer (`consumeNumberBody`) now keeps `1e-3`/`2.5E+2` as ONE number token (the old
 `[0-9.]` class split the exponent, corrupting round-trips) — guarded so a lone `e` stays an operator.
+
+### An in-place edit keeps the rest of the page as it was (whole-app audit, 2026-12-22)
+
+- The original stream is wrapped in q…Q before a Path 3 tail only when isolateLeftoverState sees a leftover state
+  (open q, clip, CTM not identity, Tc/Tw/Ts/Tz/Tr off default, w/d/J/j, gs). Leftover fill colour, font and leading do
+  not count. An ordinary file's bytes do not change (pinned). Stray Q operators are emptied, otherwise they would
+  close the wrap.
+- walkTextOps saves and restores the WHOLE state on q/Q. TextOpInfo.fontSize is the size on the page (Tf x text matrix
+  x CTM); baseFontSize is the raw Tf. colorOpIndex is gone: changeColorAt and changeSizeAt write the new value before
+  the show and put the old one back after it.
+- Show positions advance by real font widths (Widths, Type0 W/DW, Type3 FontMatrix, base-14 AFM). When widths are
+  unknown, the following unpositioned shows are `unplaced` and never targets. A blanked show in the middle of a line
+  leaves `[n] TJ` to hold the rest in place, updated by later edits.
+- TJ numbers of -200 or less between two non-space pieces read as a space.
+- Plain codes use the font's base encoding by pdf.js's rule: named; symbolic → MacRoman; TrueType not flagged
+  nonsymbolic → WinAnsi; else Standard. So `é` no longer forces Path 3: a test that needs Path 3 passes `{ bold: false
+  }`.
+- Which op a click edits: the clicked pdf.js item is ranked by its own box (pickTextItem). Its op is taken at the
+  item's origin only if that op reaches the click, else by findTextOpUnder (stretch of baseline, 0.3 em). Never by
+  nearest neighbour: pdf.js joins several shows into one item and splits one show into several. An unreadable op that
+  draws more than the item goes to the overlay.
+- Overlay geometry goes through viewport.convertToViewportPoint (displayBox): the element is level at the box centre
+  and `rotation` turns it. Never `pageH - y`: a crop origin or a page rotation breaks it.
+- Inline editor and toolbar: mousedown is prevented on the buttons so focus stays in the text; fields may take focus;
+  focusout from either commits unless it goes to another of these controls. jsdom's synthetic click moves no focus and
+  cannot see this: use userEvent in tests/browser/textedit-page.browser.test.ts. The colour picker is restored on
+  close.
+- Word gaps: an edited TJ line reuses the changed stretch's gaps in order. An added space takes the nearest gap under
+  1 em, then the font's own space, then -300. A gap of 1 em or more is a column gap and is never copied.
+- Widths: a code outside /Widths takes the descriptor's /MissingWidth, else 0, as pdf.js does. Without it a click
+  opened the neighbouring run.
+- An emptied show op marks the place of its redraw (origins equal within 0.05). When a run changes length,
+  moveRestOfLine moves the Tm of every later redraw (/GSEditN) on that baseline and updates the held [-w] TJ. Anything
+  new that changes a run's length must call it.
+- findTarget returns a COPY of the op (withSpan): compare opIndex, never identity.
+- Stroke: the colour space (CS) is tracked and re-emitted with the colour. Outlined text that sets no stroke colour
+  gets an explicit 0 G, because redraws run at the end of the stream and would take a later line's colour.
+- /ActualText, /Alt and /E are dropped from the marked-content lists around changed text AND from the structure
+  elements holding it: MCID, then /StructParents of the page or form, then /ParentTree, then every /P ancestor. A size
+  or colour change keeps them.
+- Tests: a font from doc.embedFont is readable only after doc.save(), so a second edit on the same unsaved document
+  cannot see its widths.
+- The export of a fallback overlay is a picture (its cover is a redaction): check its pixels, getTextContent is empty.

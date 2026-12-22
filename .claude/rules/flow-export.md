@@ -236,7 +236,7 @@ and images (data-URI `![]` in MD, `[image]` in TXT) — previously all three wer
 Phase 2 (2026-06-13): added 2-column XY-cut (`detectColumnSplit`) and list detection
 (`detectListPrefix`).
 Phase 3 (2026-06-13): native DOCX ordered-list numbering via `w:numPr` + instance-based
-restart (separate lists separated by body text restart at 1). Tests now unpack the DOCX
+restart (since 2026-12-22 a list restarts at 1 only when the PDF prints 1). Tests now unpack the DOCX
 ZIP with `fflate` and assert `w:numPr` presence and multi-instance `numId` divergence.
 **Phase 4 (2026-06-13)**: images — `getOperatorList` OPS.paintImageXObject + CTM tracking
 in `_extractFlowDoc` → `FlowImage` (x/y/w/h/base64/mimeType) on `FlowPage.images?` →
@@ -560,8 +560,8 @@ i18n `formatting.{justify,stroke,charSpacing,horizontalScale,baseline,superscrip
 accepted by the 2026-09-13 WS3 closure ruling — see § i18n; the repo could never prove whether the
 2026-07-30 pass covered these, and the developer closed the question by ruling rather than a re-read). No feature flag (additive). **Ceilings:** ~~rotated element + advanced attr → `drawText` fallback~~
 LIFTED 2026-09-26 (A3-pre): the operator path's text matrix now carries the rotation, so a rotated
-element keeps stroke/Tc/Tz/justify/sub-super (underline, strikethrough and the background fill are
-still skipped on a rotated element); the Arabic overlay path NOW applies stroke/Tc/Tz
+element keeps stroke/Tc/Tz/justify/sub-super (underline, strikethrough and the background fill too
+since 2026-12-22); the Arabic overlay path NOW applies stroke/Tc/Tz
 too (Feature 4, 2026-06-24 — see below); the **raster export path** (`exportPipeline.ts`, redaction pages +
 thumbnails) applies these attrs through the same `renderText` and its rasterize round-trip is pixel-guarded
 since 2026-07-31 by `tests/browser/raster-text-attrs.browser.test.ts` (see the correction in Slice 1 above —
@@ -903,3 +903,32 @@ rotated all-caps banner is not promoted; the all-rotated control keeps its headi
 text → the title case; ranking skip off → the same-size case (first, the 20pt stamp stayed green behind the vote exclusion — a redundant guard, so a fixture
 that only the ranking guard can fail was added); promotion skip off → the banner case; the minority guard forced true → the all-rotated control. Not
 decided here: a stamp is still emitted into the DOCX/MD as a body paragraph (some readers may prefer it dropped).
+
+### Printed numbers, tagged captions, and what Sanitize finds (whole-app audit, 2026-12-22)
+
+- Printed list numbers: `detectListPrefix` returns `ordinal`, and `FlowParagraph` carries `listOrdinal` (value) and
+  `listMarker` (as printed). MD and TXT print the marker. The DOCX writer opens one numbering instance per run of
+  consecutive numbers at one depth. The docx package copies a level's `start` into every instance's startOverride, so
+  there is one reference per format, depth and start, with levels 0..depth all defined and text `%{level+1}` ('%1' at
+  level 3 prints level 0's number). A list restarts at 1 only when the PDF prints 1. `assignHeadings` turns an ordered line at a heading size
+  back into a heading with its number in the text.
+- Tagged path: `_collectLeafIds` hands back the nodes it stopped at (`nested`), and the caller MUST walk them; a stop
+  role nobody walks is lost text (captions, nested tables, LBody>L). `_structTable` returns `{table, rest}`. Text
+  tagged straight on a container is split into paragraphs by leading (`groupLinesIntoParagraphs`). A tree with only
+  such loose text returns null, so the heuristic path reads the page. A Figure gives its Caption only. Until 2026-12-22
+  a Caption inside a Table was lost.
+- A table nested in a cell is emitted as its own table after the outer one, not as cell text.
+- Markdown: `mdEscapeInline` writes `<` as `&lt;`, not `\<` (some renderers do not know that escape), also at a run's
+  end because the next run can continue the tag. Table cells go through it too.
+- A tag's role does not say whether it is inline. Chrome prints a clickable card as Art > Link > H2 + P, a div as
+  NonStruct > NonStruct > text, and each bold or plain piece as a NonStruct that holds only text. `_isInlineContent`
+  therefore looks below the tag: an inline role is loose words only when no block is under it, and a NonStruct only
+  when it holds nothing but text.
+- A one-column table with a cell that stacks two or more blocks is a page frame (`_isLayoutTable`) and is walked as a
+  container. Read as a grid, japanese-cjk.pdf p2 became one run-on cell. A 'no tagged text is lost' test cannot see
+  this, because every string is still present; count lines or blocks too.
+- `assignHeadings`: a numbered line at a heading size stays a list item when a list item of the same size is right
+  beside it, or when it is longer than 15 words. When small print wins the body-size vote, every ordinary list sits
+  above the heading threshold.
+- The formula guard exempts signed amounts, not signed digits. LibreOffice loads a bare +33612345678 as a number and
+  the plus is gone. One currency sign is safe; letters (EUR) are not exempt.

@@ -1439,8 +1439,8 @@ because every command REPLACES a nested value (`crop`, `points`) rather than edi
 range, the sign-rect box) is swapped for its snapshot pages by id, so a page deleted while the dialog is open drops out
 instead of the indices retargeting, and the Bates page number comes from the snapshot (an `indexOf` on the live list
 would find no clone and write page 0). `_resolveTableGrid` / `_extractPageTableData` default their `elements` to a
-snapshot taken at the call, for the browser harnesses that call them alone. Not in the snapshot, on purpose: the ink
-layer and the form values — neither decides what a redaction removes. `InsertBlankPageCmd`'s redo now restores the same
+snapshot taken at the call, for the browser harnesses that call them alone. The ink, the form values and the Lock PDF
+password are taken in the same step since 2026-12-22; the watermark and the Bates stamp are still read live. `InsertBlankPageCmd`'s redo now restores the same
 page object (M2R3-3, the AddPagesCmd shape — `ui.md` § "Undoing an Insert pages").
 
 Guards: `tests/export/exportSnapshot.test.ts` (9 — the probe can see the secret in the plain source; Download and
@@ -1506,3 +1506,41 @@ lens's probe on a plain page: `bates: false` against a `true` control), disclose
 above. (R5-5/R5-6, P3) The CLAUDE.md index count for `ocr.md` and row 29's Files cell. The correctness lens also
 MEASURED the `KNOWN_ISSUES.md` disposal bound: a text edit that leaves the history mid-export now fails the export with
 `toast.exportFailed`, where `d8db555` shipped a file mixing two versions.
+
+### The burn no longer depends on the source page, and one export path (whole-app audit, 2026-12-22)
+
+- The burn was operators appended to the source page's stream behind one q...Q. An unclosed q after a cm or clip, an
+  extra Q followed by a cm, an unclosed hidden BDC, a stream cut inside a string/hex/array/dict/inline image, or more
+  than 10 malformed path operators moved, clipped, hid or swallowed it, and every raster output shipped the secret in
+  clear. A Form XObject around the source is NOT enough isolation: pdf.js lets an extra Q in a form pop the caller's
+  state (read in pdf.mjs restore(), not driven). Now layerRedactedPage splits the page into three pages (content /
+  overlays / annotations), and renderRedactedLayers paints them in pdf.js's own order. Two pdf.js facts carry it:
+  `background: 'rgba(0,0,0,0)'` renders onto an existing canvas without wiping it; and the annotation page must have
+  no page Resources and be drawn straight onto the composed canvas, or a Multiply highlight covers the text under it.
+  sealRedactions is the fail-closed check: inside a box every pixel at least 1 px deep must be alpha 255 in the
+  overlay layer. Never draw overlays on the source page of a redacted page again. Overlay elements must not use a PDF
+  blend mode while this holds: the overlay layer is transparent, so Multiply would have nothing to multiply.
+- Links are collected from the annotation page, then the overlay page, not from one temp page. The Word/Markdown flow
+  applies the same rule: a link that meets a redaction is dropped, web or internal.
+- What a flatten draws is not the source's content, and must not stay in its stream. form.flatten() and
+  flattenDocumentAnnotations append to the source page's /Contents BEFORE layerRedactedPage splits the page, so an
+  unclosed q after a cm moved a covered value out from under the burn. sealRedactions passed, because it only samples
+  inside the box. Any code that draws into a SOURCE page must run between watchFlattening(srcDoc) and the call of the
+  function it returns, and the entries found must reach layerRedactedPage as ctx.flattened. Entries are found by
+  identity, not by count: pdf-lib adds a q and a Q stream, and two pages may share one /Contents array. Each item is
+  drawn as the appearance of a page-sized annotation, for two reasons. pdf.js resets its state only per annotation (a
+  form XObject does not isolate: an extra Q inside it pops the caller's states). And a content page whose resources
+  hold a blend mode is rendered on a separate transparent canvas, where Multiply sees nothing under it.
+- pdf.js shows no Highlight annotation without /QuadPoints. A blend-mode fixture without them compares two pages that
+  both lack the highlight; assert that its colour is visible.
+- The form values are copied when a PDF or image export starts (`_formValuesNow`).
+
+### Shortcuts, rotation, restore and thumbnails (whole-app audit, 2026-12-22)
+
+- Two more live reads. (1) The Lock PDF password. Leaving a document forgets its lock, and the export read it at its
+  very end, so a file the user had locked was saved with no password under "PDF downloaded!". Every export now reads
+  `lock` in the same step as its snapshot and passes it to `_saveForExport` / `_applyExportPassword`, where the
+  parameter is required. (2) The ink. Opening another PDF empties the live layer. `_drawnSnapshotNow()` copies each
+  page's strokes onto the page copy, for the exports that draw pages only. The entry above said otherwise until this date. The watermark, the Bates stamp and the
+  Markdown / XFDF file name are still read live. Rule: whenever leaving a document forgets one more thing, check every
+  export that reads it after an await.

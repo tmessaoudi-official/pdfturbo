@@ -101,3 +101,9 @@ overwritten when the layer was committed (a deleted word came back) — it now p
 a newer state"). Guards: the R4-2 pair in
 `tests/export/redactionLeaks.test.ts` (undone; moved and turned). Full record: `redaction.md` § "A close mid-export
 shipped a redacted page in clear", the round-4 paragraph.
+
+### Shortcuts, rotation, restore and thumbnails (whole-app audit, 2026-12-22)
+
+- null from `OcrHandler.run` or `recognizeCurrentPage` means "nothing given, and the user has already been told"; 0 or
+  '' means "no text". `recognizeCurrentPage` now returns the text, not the OcrResult. All four outputs drop what was
+  read when the page or its document is gone; only 'visible' also refuses a page turned meanwhile.

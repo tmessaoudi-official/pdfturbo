@@ -566,3 +566,43 @@ button (that stops the camera, so no scan lands mid-stay). The browser half is t
   so it is NOT the two-build case. Never walked: a phone on an OLDER worker loading a NEWER pad offline, and the
   reverse (KNOWN_ISSUES § "From the phone signature pad"). The 41 Arabic keys
   (in the pending count, `toolchain.md` § i18n) have no native read.
+
+### Names, boxes and certificates in a signature (whole-app audit, 2026-12-22)
+
+- `node-forge` writes DN strings as PrintableString unless valueTagClass is UTF8, and when it PARSES a UTF8String it
+  keeps raw UTF-8 bytes that its DN serialiser encodes again. Never rebuild SignerInfo's issuer from
+  cert.issuer.attributes: copy the certificate's own issuer/serial ASN.1 (cms.ts issuerAndSerial). A CMS can pass a
+  digest check and still match no certificate; tests/signing/identities.ts signerCertificateIndex checks that match.
+- The signer certificate in a .p12 is the one whose modulus and exponent match the private key, never bag order
+  (p12.ts). A key bag with a null key is a non-RSA key: UNSUPPORTED_KEY.
+- The signature slot is found by identity (sentinel ByteRange directly followed by an all-zero /Contents of the
+  reserved length), never as the first hex /Contents: annotations carry hex /Contents too. cmsVerify reads each CMS
+  from its own ByteRange hole.
+- Text in the signature dictionary goes through PDFHexString.fromText: PDFString.of does not escape parentheses or a
+  trailing backslash.
+- The slot is max(8192, cmsSizeBound(material)) bytes.
+- The visible box is laid out in an upright frame (appearance.ts uprightFrame: on a /Rotate R page upright content is
+  drawn at R degrees counter-clockwise). Three pens (appearanceDraw.ts): Helvetica for WinAnsi, arabicOverlay for
+  Arabic it fully covers, else a picture of the line. The pdf-lib fork silently writes '?' for a character outside
+  WinAnsi, and Noto Naskh has no Latin glyphs.
+- Signing is refused while a Lock PDF password is set (sign.error.LOCK_ACTIVE): signed bytes are never encrypted.
+- Pad: pointer coordinates are scaled by drawing size / client size, border excluded. The normal dialog re-fits on a
+  width-only resize and at the end of leave() (signatureFullscreen.ts refit); a height-only resize (keyboard, URL bar)
+  must change nothing. Hand-drawn strokes each store colour and width; the phone pad and a followed scan are one ink
+  (_oneInk) because PTSIG carries one.
+- PTSIG: pointer capture records points past the pad edge while the canvas hides them; the encoder cuts strokes at the
+  edge (clipStroke), never clamps them.
+- The signature box picks a pen per ROW, not per line (2026-12-22). The Arabic pen (arabicOverlay.ts) is used only
+  when canDraw() holds for that exact piece of text: no bracket at a right-to-left level, the same order under the
+  pen's first-letter direction as under the box's left-to-right one, and every left-to-right run encodable in
+  Helvetica. Everything else is a canvas picture. Bound: a pictured row cannot be selected or searched.
+- pdf-lib writes '?' for a character its font lacks and does not throw, so a try/catch around widthOfTextAtSize is not
+  a coverage check.
+- A test for Arabic drawing needs digits (U+0660 and U+06F0 ranges), a bracket, a trailing Arabic comma and a wrapped
+  row. Plain words pass on a broken pen. A whole-row fontkit layout writes Arabic-Indic digits backwards.
+- The Arabic font is not precached, so getArabicFont can reject offline. Signing must not depend on it.
+- A signing run belongs to the open dialog. closeSignModal calls SigningHandler.cancelSignFlow. After every await in
+  _assembleAndSign, check stopped() before downloading, showing or clearing anything. A disabled button is not a lock,
+  because openSignModal re-enables it.
+- The phone pad encoder cuts strokes half a line width OUTSIDE the pad (the ink still shows there), then moves those
+  points onto the edge.

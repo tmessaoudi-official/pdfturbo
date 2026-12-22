@@ -96,3 +96,8 @@ session (the kit's test: `CLAUDE_CODE_REMOTE=true` and `HOME` → `/root`) commi
 `land.sh /stack/projects/pdfturbo <branch>` (rebase, re-author, sign, no force-push), so landed SHAs still change.
 `CLAUDE.md` § "A cloud session" carries the whole procedure; `tests/tools/cloudReadiness.test.ts` fails if the
 unscoped rule or the re-sign wording comes back. Decisions Log: `docs/plans/cloud-readiness.plan.md`.
+
+### Undo keeps every step, and a page stays the page in view (whole-app audit, 2026-12-22)
+
+- To touch a shape's own points from `core/` without a new `core->elements` edge, use `ElementTransformSnapshot`
+  (`commands/moveCmds.ts`), as paste does.

@@ -242,8 +242,8 @@ Traps: pdf.js re-orders the text INSIDE an RTL item, so the oracle orders ITEMS 
 that rides inside the Noto item (the `.` of `1.` — the control asserts only that the digit is rightmost); and the
 subset CIDs are renumbered in order of use, so a content-stream compare cannot see a Noto glyph change (`«»` compared
 "identical" while being mirrored) — the guillemet case reads the pixels. Bounds, in `KNOWN_ISSUES.md`: a mirrored
-guillemet extracts as its mirror, and the export right-aligns Arabic lines and takes each line's base from its first
-strong letter while the editor honours align and the RTL toggle.
+guillemet extracts as its mirror, and the export takes each line's base from its first strong letter while the editor
+honours the RTL toggle. (Until 2026-12-22 the export also right-aligned every Arabic line; it now follows `align`.)
 
 Guards: `tests/browser/arabic-mirror-markers.browser.test.ts` (7), four `mirrorForDisplay` cases in
 `tests/utils/bidi.test.ts`, two gutter cases in `tests/elements/textElement.test.ts`, and a bracket/bullet config in
@@ -372,3 +372,24 @@ row 40 case squashes spaces, so it could not see this), the other (`15cc74b`) pi
 the typed text does not have. Sabotage (the space forced off): 2 unit cases and the real-Chrome case
 red, restored byte-exact. **Bounds.** The row 40 Chrome case is still compared space-squashed (its per-glyph rows are checked for
 ORDER; the new Chrome case covers the space direction); the DOCX export is unchanged by construction and by the 34 related real-Chrome suites.
+
+### What the export draws now matches the editor (whole-app audit, 2026-12-22)
+
+- Arabic-Indic and Persian digits are a LEFT-TO-RIGHT run (UAX#9) that Helvetica cannot draw. They are encoded one
+  character at a time in Noto; encoding the whole run lets the shaper reverse it. A hyphenated date after Arabic reads
+  21-12-2026 left to right (rule W2), same as the editor.
+- Bold and italic Arabic is a bound: only Noto Naskh Regular is bundled. Stroke, letter spacing and width on the Latin
+  pieces of a mixed line also remain a bound.
+- Noto Naskh's own line height is far larger than its ink. Anything that sizes or centres by it sinks the baseline:
+  formAppearance.ts overrides heightAtSize with 1.15 em full and 0.46 em for centring (ink runs 0.89 above to 0.43
+  below the baseline).
+- The Arabic TTF is not precached by the service worker: a first offline export with an Arabic watermark or form value
+  fails loudly.
+- The export honours a text box's `align` for Arabic, and the default is 'left'. Any code that creates a text box over
+  existing right-to-left text must set align itself; _emitOverlay does it with rowIsRtl([...text]).
+
+### Names, boxes and certificates in a signature (whole-app audit, 2026-12-22)
+
+- MirrorForDisplay before visualRuns breaks bracket pairing in a left-to-right line ("Reason: أوافق (نعم)": the last
+  bracket becomes its own left-to-right run). The comment "mirrored pairs share their bidi class, so the result
+  resolves to the SAME levels" is wrong for paired brackets (UAX#9 N0). Still open in arabicOverlay.ts.

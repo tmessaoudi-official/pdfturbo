@@ -252,6 +252,8 @@ was **data-lossy** — verified by probe: an image-bearing top-level `w:p` parse
 wiped its `w:drawing` (image DESTROYED); a `w:hyperlink` survived but `parseParagraph`'s DEEP
 `getElementsByTagName('w:r')` counted its nested run, so save APPENDED a duplicate plain run (link text TWICE).
 Fix = a third OPAQUE `DocBlock` variant `DocImageBlock {kind:'image', image?, linkText?}` (sibling of `DocTable`).
+*(The save was rebuilt on source identity on 2026-12-22 and `setRunsOn` no longer exists: the section « A save writes
+only what the user changed » below is the current contract, and what follows is why anchors were kept apart.)*
 **The preservation guarantee is DOM-structural, NOT model-based:** `isAnchorParagraphEl(p)` (deeply contains
 `w:drawing` OR `w:hyperlink`) is checked at reconcile time, and `reconcileContainer` treats anchor `w:p` as
 immutable BOUNDARIES (like tables) — segmenting around them and NEVER passing them to `setRunsOn`, in BOTH the
@@ -447,3 +449,46 @@ own-gap/clamp, `moveImageAt` slice-2 regression, `dropTargetIndex` above/below/b
 NodeView sub-threshold-click no-move) + `tests/browser/docx-image-drag.browser.test.ts` (real Chrome: drag
 below a table → `w:drawing` relocated after save; sub-threshold click → unmoved; eyes-on dim + drop-line shot).
 Live eyes-on: `qa-shots/b-drag/{dragging,drop-indicator}.png`.
+
+### A save writes only what the user changed: source identity (whole-app audit, 2026-12-22)
+
+- The save compares with `baseline`, the editor's own unedited read-back, NOT with a parse of the file: ProseMirror
+  normalises some structures (list nesting), and that must not look like an edit.
+- Source elements are cloned, never moved, when a paragraph is rewritten. If nothing changed, the ORIGINAL string is
+  returned, because a re-serialization is not byte-identical (jsdom drops the XML declaration; the prolog is restored
+  on an edited save).
+- A deleted paragraph hands its w:sectPr to the one before it; with none to take it, or when it holds one end of a
+  field spanning paragraphs, it stays, empty.
+- `gridBefore`/`gridAfter` are `pad` cells in the model so every row covers the grid; they never become a w:tc.
+- A hand-built model (no `src`, no `baseline`) is matched by position; only tests and legacy callers do that.
+- `save()` works on a copy of the package. GC on the session's package broke save, undo, save.
+- Search text needs one character per ProseMirror position: never use `textContent` for offsets.
+- docxToPdf tables are laid out as a strip of ops, then cut into pages; draw inside a cell only through `ops`, never
+  directly on `page`.
+- Identity: every source element has an id `<hash of document.xml>:<document-order index>` (SourceIndex). Paragraphs,
+  headings, rows and cells carry it as `src`, text as the `srcRun` mark. An id from another document resolves to
+  nothing. The save compares with the editor's own unedited read-back (`baseline`), not with a fresh parse. No change
+  gives back the same string.
+- Three kinds of inline item. TEXT is editable. An ATOM is shown but not editable (tab, break, note mark, field,
+  equation, tracked insertion, object) and is written back as clones. A MARKER is invisible (bookmark, comment range,
+  tracked deletion, one end of a field that spans paragraphs) and is always written back in order.
+- A complex field is an atom only when it opens AND closes among the same siblings. A lone `separate` or `end` run is
+  a marker. Reading the separator as an atom put a grey box in every contents list and lost the separator when the
+  first entry was deleted.
+- An atom carries the marks and source run (`fmtSrc`) of its own run, or of the neighbouring text for fields, note
+  marks and tracked insertions, because ProseMirror gives typed text the marks of the node before the caret. Without
+  them, text typed after a tab was saved with no w:rPr.
+- An object that holds an id stands once in the document; its copy is written as its text. Anything without an id is
+  cloned whole.
+- Erased paragraphs hand their field parts and loose range ends to the paragraph that took in the text after them, in
+  source order. An erased paragraph that nothing joined stays, empty, if it holds a field part.
+- Paragraph elements may move between containers, so a cell can lose its last paragraph without being visited: every
+  cell a paragraph was moved out of is closed with a w:p at the end, and every row must keep a w:tc.
+- Cells and tables without identity (the editor makes new nodes on paste, clear, or cut and paste): a cell is matched
+  to the unclaimed source cell right of its left neighbour, a table to the unclaimed table its paragraphs come from.
+  The first new paragraph of a fully replaced cell takes the old first paragraph's properties.
+- New text over old text takes only w:rtl/w:cs/w:lang from the old run, never w:vanish or w:strike: the user could not
+  see those.
+- Limits: a deleted table stays in the file; a table made in the editor is not written; moving one end of a
+  multi-paragraph field or comment past the other by cut and paste reverses them.
+- Guards: tests/docx/docxSaveFidelity.test.ts, tests/browser/docx-save-fidelity.browser.test.ts.

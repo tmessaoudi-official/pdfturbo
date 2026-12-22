@@ -702,3 +702,20 @@ commit (`git commit -- <path>`) re-reads the file and, with `fileMode=false`, co
 `git diff --cached --name-only` holds only that path, then commit the index without a pathspec. Verify with
 `git ls-files -s -- <path>`, never `ls -l`. `.githooks/pre-push` is `100755`; `scripts/c9-corpus-fetch.sh` and
 `scripts/viewer-corpus-fetch.sh` are `100644` and run via `bash`, which is fine.
+
+### A save writes only what the user changed: source identity (whole-app audit, 2026-12-22)
+
+- Serializing a single element (not the document) invents `ns1:` prefixes, a test artefact and not a defect of the
+  saved file.
+
+### Printed numbers, tagged captions, and what Sanitize finds (whole-app audit, 2026-12-22)
+
+- docx 9.19.0 drops the characters XML forbids (U+FFFE and U+FFFF included). Our writer has no filter of its own; the
+  'characters XML forbids' case in flowDocWriters.test.ts is the guard on the next upgrade.
+
+### Shortcuts, rotation, restore and thumbnails (whole-app audit, 2026-12-22)
+
+- `tests/browser/_appHarness.ts boots the REAL app (index.html body, stylesheet, PDFTurboApp) in the browser suite. A
+  second boot() is a reload over the same IndexedDB. Close the document and wait 900 ms after each test, or the 800 ms
+  autosave writes into the next one. rotatePage() resolves before the page is redrawn: await renderCurrentPage()
+  before measuring.

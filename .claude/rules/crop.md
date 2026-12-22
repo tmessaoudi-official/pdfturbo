@@ -168,3 +168,7 @@ degenerate source box) + two wiring cases in `tests/core/pageService.test.ts` â€
 a UNIFORM control, because the helper can be correct and simply not called. Sabotage-verified:
 per-axis scaling fails the shape case; corner anchoring fails it too once the position is asserted;
 reverting the service to clamp one absolute rect fails exactly the mixed-size wiring case.
+
+### Undo keeps every step, and a page stays the page in view (whole-app audit, 2026-12-22)
+
+- 'Match current page' takes the full page size as shown, not the crop: the editor canvas does not resize for a crop.

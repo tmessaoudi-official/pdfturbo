@@ -479,11 +479,11 @@ invariant**: the export-preview ghost draws its OWN watermark, so `_renderWaterm
 when `exportPreviewOpen`, `ExportPreviewPanel.show()` removes the live overlay, and `hide()`
 re-renders to restore it — exactly one watermark in every mode (guarded by
 `tests/core/pageRenderPipeline.test.ts` + `tests/ui/exportPreviewPanel.test.ts` +
-`tests/browser/watermark-live.browser.test.ts`). The exported PDF is unchanged (pdf-lib
-`drawWatermark` in `buildPageOverlays`, no double-bake). **Density is now 1–10 (0.5 steps),
-font-size max 400** (angle ±180 and opacity 1–100 were already full); the export spacing uses the
-shared pure `src/utils/watermarkDensity.ts` `densitySpacingFactor` (interpolated table preserving
-the old integer-1..5 factors EXACTLY → byte-stable at integer densities). `apply()`/`_updatePreview()`
+`tests/browser/watermark-live.browser.test.ts`). The export draws its own copy (`drawWatermark` in
+`buildPageOverlays`, no double-bake). **Density is now 1–10 (0.5 steps),
+font-size max 400** (angle ±180 and opacity 1–100 were already full); since 2026-12-22 the editor and
+the export place their copies with one shared function, `watermarkTiles` in `src/utils/watermarkDensity.ts`, on the page
+as the reader sees it; the spacing and the tilt of an exported watermark changed with it, to match the editor. `apply()`/`_updatePreview()`
 parse density with `parseFloat` (NOT `parseInt`, which truncated 1.5→1).
 
 ### `renderElements()` destroys and recreates every element DOM node
@@ -678,3 +678,81 @@ first had begun (stroke, eraser, element drag). `.canvas-container` has `touch-a
 the browser never pinches there, and a non-passive `touchmove` with two touches is refused, or the browser would take it for
 a scroll and cancel both pointers. The browser's own zoom still works on the bars. Measured with real touch events in all
 eight modes; the QA sweep's phone pass repeats it while viewing and while drawing, on four phones.
+
+### Undo keeps every step, and a page stays the page in view (whole-app audit, 2026-12-22)
+
+- A page delete or restore keeps the page in view: the index shift lives in DocumentModel.deletePage/restorePage.
+- Zero pages is reachable only by undoing the first blank page: syncEmptyState runs in onPageStructureChange;
+  SessionManager clears the stored copy only when _stored, otherwise an autosave at start-up would erase the session
+  the restore dialog is asking about.
+- **An element's `render()` never writes its own text.** The layer's input handler
+  (`UndoRedoController.handleTextInput`) owns that write, because it must read the text as it was before the edit. A
+  listener in the element runs first and made 'before' equal 'after': a paste-over was not undoable.
+- **`HistoryManager.execute`, `record` and `clear` settle pending typing and form fills first** (`setPendingEdits`),
+  so steps keep the order the user made them in and a fill cut short by a close is not a step of the next document.
+  Settling also autosaves, because it cancels the idle that would have saved.
+- **An empty text box is removed through `HistoryManager.removeEmptyBox`, never by a bare splice and never as a step
+  of its own.** Never typed into: its Add and its own formatting steps leave the undo stack. Otherwise the removal is
+  folded into the newest step. With a redo waiting, the next redo step first puts the box back. `_stepsWithoutUntyped`
+  lists the only command kinds that hold no position in the element list (Add, MoveResize, RotateElement, TextEdit); a
+  new command kind is refused there, which is the safe side. Add one only if it stores no index.
+- **A blank page is turned by swapping its `blankWidth`/`blankHeight` (`TurnBlankPageCmd`), never by `rotation`.** Its
+  crop turns with it.
+- **A live control (colour picker, slider) is one step per drag** (`FormattingService._recordLive`, 500 ms, same
+  element and property).
+- **`PDFRenderer` has one queue for PDF and blank pages.** A queued blank page is dropped when the model changed while
+  it waited; a PDF page fails on its released document instead.
+- **`ReplaceSourcePdfBytesCmd.dispose` releases one document only**: `before` when applied, `after` when undone.
+  Consecutive edits share a document.
+- Guards: `tests/core/appUndoIntegrity.test.ts`, `tests/core/appPageCommands.test.ts` (the real app booted in jsdom by
+  `tests/core/_bootApp.ts`), `tests/browser/blank-page-render.browser.test.ts`.
+
+### The burn no longer depends on the source page, and one export path (whole-app audit, 2026-12-22)
+
+- `densitySpacingFactor` is gone. `watermarkTiles` in src/utils/watermarkDensity.ts is the one spacing function for
+  editor, preview and file; "byte-stable at integer densities" no longer holds, on purpose. pdf-lib rotates
+  counter-clockwise, canvas clockwise: the file uses totalRot - angle. Guard:
+  tests/browser/watermark-export-parity.browser.test.ts.
+- `rasterizePageWithRedactions` and _applyOverlaysToPage each gained a last optional parameter 'flattened'. A merge that
+  drops it reopens the leak silently; redaction-flattened-fields.browser.test.ts goes red if that happens.
+
+### What the export draws now matches the editor (whole-app audit, 2026-12-22)
+
+- Toast queue: a less serious toast waits instead of wiping a visible warning or error; a second, different warning
+  queues; only the latest waiting info is kept.
+
+### An in-place edit keeps the rest of the page as it was (whole-app audit, 2026-12-22)
+
+- Find builds a match box in PDF space along the item's baseline, then maps the corners through the viewport. The text
+  cache is cleared in the source-edit command's onUpdate, so undo and redo are covered.
+- Phone format strip: during a true edit nothing is selected, so the strip also shows when a body > .true-edit-input
+  exists. The shell watches the body's children for that class only; a test shell left running reacts to any wider
+  watch.
+- Find: findBarController.refresh() runs from _applySourcePdfEdit's onUpdate (edit, undo, redo), after the index cache
+  is cleared.
+
+### Shortcuts, rotation, restore and thumbnails (whole-app audit, 2026-12-22)
+
+- Rotate left was clockwise: page rotation is a PDF rotation, so a POSITIVE quarter turn is clockwise as seen. Every
+  rotate control uses TURN_LEFT / TURN_RIGHT in pageThumbnailPanel.ts. The unit test pinned the wrong sign; the guard
+  is thumbnail-rotate-direction.browser.test.ts, which reads a pdf.js viewport and pixels.
+- Shortcuts stop at editable areas and open dialogs: the global keydown handler matched input/textarea/select only,
+  but the Word editor's page is a contenteditable DIV. It now also stops when any role="dialog" has a computed display
+  other than none, so a new dialog needs role="dialog" and must be display:none when closed. Guard:
+  keyboard-shortcuts-app.browser.test.ts, on the real index.html.
+- Arrow-key nudges are one undo step per run: InteractionHandler.nudge extends the recorded MoveResizeCmd's `after` in
+  place. A run ends on a 500 ms pause (unless the key is held), another element, an undo, or the element no longer
+  being where the last nudge left it.
+- A thumbnail remembers what it was drawn from: PageThumbnailPanel compares a one-level snapshot of the page's
+  elements and strokes (setOverlaySource) after every autosave() and redraws only pages that differ. So a mutation
+  that skips autosave() also leaves the thumbnail stale. invalidateThumb drops an image still being drawn;
+  invalidateAll does not.
+- A turned element's DOM rect is its turned box: never derive el.x/el.y from getBoundingClientRect(). Measure from the
+  canvas rect and x/y times zoom, and clamp with the turned extents. The export preview lies over an already turned
+  canvas, so it uses the element layer's placement, not transformPoint.
+- Restoring a locked PDF asks again: the password is a local of _openPdf and is never stored; the saved bytes stay the
+  encrypted file. Cancelling keeps the saved session.
+- `DocumentLoader._discardDocument()` is the one list for close, open-over and failed restore. It returns whether a
+  Lock PDF password went with the document, and the caller says `toast.pdfLockRemoved` last, because there is one
+  toast element. `resetDocumentModel()` also calls `UndoRedoController.dropPendingEdits()`: an edit inside its 500 ms
+  idle otherwise became the next document's first undo step.
