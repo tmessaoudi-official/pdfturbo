@@ -424,3 +424,30 @@ describe('DOCX link scheme allowlist (WS5)', () => {
     expect(xml).not.toContain('w:hyperlink');
   });
 });
+
+describe('flowDocToDocxBase64 — characters XML forbids (a ToUnicode map can yield U+FFFF)', () => {
+  // The docx package drops them: 9.19.0 does; with 9.15.4 a U+FFFE or U+FFFF was reported to leave document.xml not
+  // well-formed. Our writer adds no filter of its own, so this case is what notices an upgrade that stops doing it.
+  it.each(['\uffff', '\ufffe', '\u0002'])('every part stays well-formed and keeps the words around %j', async bad => {
+    const doc: FlowDoc = {
+      header: `Head${bad}er`,
+      footer: `Foot${bad}er`,
+      pages: [{
+        width: 612, height: 792,
+        paragraphs: [
+          para([run(`HELLO${bad} WORLD`), run(`si${bad}te`, { linkUrl: `https://example.com/${bad}x` })], { y: 700 }),
+          para([run(`it${bad}em`)], { y: 680, listType: 'ordered' }),
+        ],
+        tables: [{ grid: { rows: 1, cols: 1, cells: [[`ce${bad}ll`]] }, y: 600 }],
+      }],
+    };
+    const files = await unpackDocx(await flowDocToDocxBase64(doc));
+    const all = Object.entries(files).filter(([name]) => /\.(xml|rels)$/.test(name));
+    for (const [name, xml] of all) {
+      expect(xml.includes(bad), name).toBe(false);
+      expect(new DOMParser().parseFromString(xml, 'application/xml').querySelector('parsererror'), name).toBeNull();
+    }
+    const text = all.map(([, xml]) => xml.replace(/<[^>]+>/g, '')).join('\n');
+    for (const word of ['HELLO WORLD', 'site', 'item', 'cell', 'Header', 'Footer']) expect(text).toContain(word);
+  });
+});
