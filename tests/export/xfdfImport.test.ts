@@ -40,14 +40,14 @@ describe('importXfdf orchestration (#57)', () => {
   it('adds imported annotations as elements (flipped back to display space) and rebuilds', async () => {
     const xml = buildXfdf([
       { type: 'highlight', page: 0, rect: [50, 680, 250, 700], color: '#FFFF00', opacity: 0.4 },
-      { type: 'text', page: 0, rect: [300, 726, 324, 750], color: '#FFFDE7', contents: 'note' },
+      { type: 'text', page: 0, rect: [300, 690, 480, 750], color: '#FFFDE7', contents: 'note' },
     ]);
     const app = fakeApp();
     await PDFTurboApp.prototype.importXfdf.call(app.self, blob(xml));
 
     expect(app.elements).toHaveLength(2);
     expect(app.elements[0]).toMatchObject({ type: 'highlight', x: 50, y: 100, width: 200, height: 20, pageId: 'p1' });
-    expect(app.elements[1]).toMatchObject({ type: 'comment', x: 300, y: 50, width: 24, height: 24, pageId: 'p1', text: 'note' });
+    expect(app.elements[1]).toMatchObject({ type: 'comment', x: 300, y: 50, width: 180, height: 60, pageId: 'p1', text: 'note' });
     expect(app.self.rebuildElementLayer).toHaveBeenCalledOnce();
     expect(app.self.autosave).toHaveBeenCalledOnce();
     expect(app.infos.find(i => i.k === 'toast.xfdfImported')?.p).toEqual({ count: 2 });

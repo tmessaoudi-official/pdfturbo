@@ -16,7 +16,7 @@ const F = flipFrame(H);
 const toEl = (a: XfdfAnnot, pageId: string, f: XfdfFrame = F) => xfdfAnnotToElements(a, pageId, f)[0];
 
 const HIGHLIGHT: ElementJSON = { id: 1, type: 'highlight', x: 50, y: 100, width: 200, height: 20, pageId: 'p1', color: '#FFFF00', opacity: 0.4 };
-const COMMENT: ElementJSON = { id: 2, type: 'comment', x: 300, y: 50, width: 24, height: 24, pageId: 'p1', color: '#FFFDE7', text: 'a note' };
+const COMMENT: ElementJSON = { id: 2, type: 'comment', x: 300, y: 50, width: 180, height: 60, pageId: 'p1', color: '#FFFDE7', text: 'a note' };
 const TEXT: ElementJSON = { id: 3, type: 'text', x: 10, y: 20, width: 150, height: 30, pageId: 'p1', color: '#000000', text: 'hi there', fontSize: 14 };
 
 describe('XFDF element mapping (#57)', () => {
@@ -31,8 +31,16 @@ describe('XFDF element mapping (#57)', () => {
   it('maps a comment ↔ XFDF text (sticky note)', () => {
     const a = elementToXfdfAnnot(COMMENT, 2, F);
     if (!a) throw new Error('expected a text annot');
-    expect(a).toEqual({ type: 'text', page: 2, rect: [300, 726, 324, 750], color: '#FFFDE7', contents: 'a note' });
-    expect(toEl(a, 'pX')).toMatchObject({ type: 'comment', x: 300, y: 50, width: 24, height: 24, pageId: 'pX', text: 'a note' });
+    expect(a).toEqual({ type: 'text', page: 2, rect: [300, 690, 480, 750], color: '#FFFDE7', contents: 'a note' });
+    expect(toEl(a, 'pX')).toMatchObject({ type: 'comment', x: 300, y: 50, width: 180, height: 60, pageId: 'pX', text: 'a note' });
+  });
+
+  // Other programs give a sticky note the rect of its ICON; as a box it printed one word per line down the page.
+  it('gives an icon-sized sticky note the size of a new note, kept on the page', () => {
+    const icon = (x: number): XfdfAnnot => ({ type: 'text', page: 0, rect: [x, 700, x + 20, 720], contents: 'a sentence of contents' });
+    expect(toEl(icon(100), 'p1')).toMatchObject({ x: 100, y: 80, width: 200, height: 120 });
+    expect(toEl(icon(580), 'p1', { ...F, size: { width: 600, height: H } })).toMatchObject({ x: 400, y: 80, width: 200, height: 120 });
+    expect(toEl({ ...icon(100), rect: [100, 5, 120, 25] }, 'p1', { ...F, size: { width: 600, height: H } })).toMatchObject({ x: 100, y: 680 });
   });
 
   it('maps a text element ↔ XFDF freetext, preserving font size and body', () => {
@@ -100,6 +108,18 @@ describe('XFDF shape mapping (G21)', () => {
     expect(el.points[0].x).toBeCloseTo(5, 5); expect(el.points[0].y).toBeCloseTo(85, 5);
     expect(el.points[1].x).toBeCloseTo(50, 5); expect(el.points[1].y).toBeCloseTo(10, 5);
     expect(el.points[2].x).toBeCloseTo(95, 5); expect(el.points[2].y).toBeCloseTo(40, 5);
+  });
+});
+
+describe('an ink annotation with several strokes', () => {
+  it('becomes one drawing per stroke — joined, a line crossed the page from each stroke to the next', () => {
+    const ink: XfdfAnnot = { type: 'ink', page: 0, rect: [0, 0, 100, 100], color: '#ef4444', width: 2, inkList: [[0, 0, 10, 10], [90, 90, 99, 99], [50, 50]] };
+    const els = xfdfAnnotToElements(ink, 'p1', F) as unknown as Array<{ x: number; y: number; width: number; height: number; points: unknown[]; strokeColor: string }>;
+    expect(els.map(e => e.points)).toEqual([
+      [{ x: 0, y: 800 }, { x: 10, y: 790 }],
+      [{ x: 90, y: 710 }, { x: 99, y: 701 }],
+    ]);
+    expect(els[1]).toMatchObject({ x: 90, y: 701, width: 9, height: 9, strokeColor: '#ef4444' });
   });
 });
 
@@ -234,5 +254,65 @@ describe('XFDF x axis carries the CropBox origin too (WS7)', () => {
     expect(a?.rect[0]).toBe(10);
     const back = toEl(a as never, 'p1', flipFrame(842)) as unknown as { x: number };
     expect(back.x).toBe(10);
+  });
+});
+
+/**
+ * The rotate button stores a turned page's boxes unturned with `rotation` added, so an element's own rotation is part
+ * of where it is. The same mark must export to the same user-space record before and after the page is turned.
+ */
+describe('XFDF export of a turned element', () => {
+  const page = { rotate: 0, userUnit: 1, getViewport: ({ scale, rotation = 0 }: { scale: number; rotation?: number }) => pdfjsViewport([0, 0, 400, 600], scale, rotation) };
+  const frameAt = (rotation: number) => xfdfPageFrame(
+    { id: 'p1', sourcePdfId: 's', sourcePageNum: 1, rotation } as unknown as DocumentPage,
+    new Map([['s', { doc: { getPage: () => Promise.resolve(page) } }]]) as never,
+  );
+  /** What the rotate button stores for a box centred at (cx, cy) on the 400 × 600 page. */
+  const turnedPage = (e: ElementJSON, deg: 90 | 180 | 270): ElementJSON => {
+    const cx = e.x + e.width / 2, cy = e.y + e.height / 2;
+    const [nx, ny] = deg === 90 ? [600 - cy, cx] : deg === 180 ? [400 - cx, 600 - cy] : [cy, 400 - cx];
+    return { ...e, x: nx - e.width / 2, y: ny - e.height / 2, rotation: deg };
+  };
+  const sorted = (n: number[] = []) => [...n].sort((a, b) => a - b);
+
+  it.each([90, 180, 270] as const)('a highlight, a box, a note and a text keep their rect after the page is turned %i°', async (deg) => {
+    const f0 = await frameAt(0), f1 = await frameAt(deg);
+    const box = { x: 50, y: 100, width: 200, height: 20, pageId: 'p1', rotation: 0 };
+    for (const e of [
+      { ...HIGHLIGHT, ...box }, { ...COMMENT, ...box }, { ...TEXT, ...box },
+      { id: 5, type: 'shape', shapeType: 'rect', strokeColor: '#ef4444', strokeWidth: 2, ...box },
+    ] as ElementJSON[]) {
+      const before = elementToXfdfAnnot(e, 0, f0), after = elementToXfdfAnnot(turnedPage(e, deg), 0, f1);
+      after?.rect.forEach((v, i) => expect(v, `${e.type} rect[${i}]`).toBeCloseTo(before?.rect[i] ?? NaN, 6));
+      expect(after?.rotation, `${e.type} rotation`).toBe(before?.rotation);
+      if (e.type === 'highlight') after?.quads?.forEach((v, i) => expect(v, `quad[${i}]`).toBeCloseTo(before?.quads?.[i] ?? NaN, 6));
+    }
+  });
+
+  it('a hand-turned arrow and drawing export their points where they are shown', () => {
+    const arrow: ElementJSON = { id: 7, type: 'shape', shapeType: 'arrow', x: 100, y: 100, width: 80, height: 0, x1: 100, y1: 100, x2: 180, y2: 100, pageId: 'p1', rotation: 90 };
+    elementToXfdfAnnot(arrow, 0, F)?.line?.forEach((v, i) => expect(v).toBeCloseTo([140, 740, 140, 660][i], 6));
+    const ink: ElementJSON = { id: 8, type: 'shape', shapeType: 'freehand', x: 100, y: 100, width: 80, height: 0, points: [{ x: 100, y: 100 }, { x: 180, y: 100 }], pageId: 'p1', rotation: 90 };
+    elementToXfdfAnnot(ink, 0, F)?.inkList?.[0].forEach((v, i) => expect(v).toBeCloseTo([140, 740, 140, 660][i], 6));
+  });
+
+  it('a box turned 30° exports the rect that bounds it', () => {
+    const a = elementToXfdfAnnot({ ...HIGHLIGHT, x: 100, y: 100, width: 100, height: 0, rotation: 30 }, 0, F);
+    const c = Math.cos(Math.PI / 6) * 50;
+    sorted(a?.rect).forEach((v, i) => expect(v).toBeCloseTo(sorted([150 - c, 700 - 25, 150 + c, 700 + 25])[i], 6));
+  });
+
+  it('a text box comes back turned the way it was, with its own width and height', async () => {
+    for (const deg of [90, 180, 270] as const) {
+      const f = await frameAt(deg);
+      const e = turnedPage({ ...TEXT, rotation: 0 }, deg);
+      const back = toEl(elementToXfdfAnnot(e, 0, f) as XfdfAnnot, 'p1', f);
+      expect(back.rotation).toBe(deg);
+      for (const k of ['x', 'y', 'width', 'height'] as const) expect(back[k], `${deg}° ${k}`).toBeCloseTo(e[k], 6);
+    }
+    // Typed upright on the turned page: it comes back upright, as before.
+    const f90 = await frameAt(90);
+    const upright = toEl(elementToXfdfAnnot(TEXT, 0, f90) as XfdfAnnot, 'p1', f90);
+    expect(upright).toMatchObject({ rotation: 0, width: 150, height: 30 });
   });
 });

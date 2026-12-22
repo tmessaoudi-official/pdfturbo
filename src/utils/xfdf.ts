@@ -60,13 +60,25 @@ export interface XfdfField {
 const NS = 'http://ns.adobe.com/xfdf/';
 const SUPPORTED = new Set<string>(['highlight', 'text', 'freetext', 'square', 'circle', 'line', 'ink']);
 
+/**
+ * Without the characters XML 1.0 forbids even escaped — one of them makes the whole file unreadable, for this app's
+ * importer too. A vertical tab (Word's and PowerPoint's soft line break) and a form feed become a newline.
+ */
+function xmlSafe(s: string): string {
+  return s.replace(/[\p{Cc}\p{Cs}\uFFFE\uFFFF]/gu, (ch) => {
+    if (ch === '\v' || ch === '\f') return '\n';
+    const legal = ch === '\t' || ch === '\n' || ch === '\r' || (ch >= '\x7f' && ch <= '\x9f');
+    return legal ? ch : '';
+  });
+}
+
 function escAttr(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return xmlSafe(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 function escText(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return xmlSafe(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 /** Highlight QuadPoints from the bounding rect (TL,TR,BL,BR) — lets Acrobat

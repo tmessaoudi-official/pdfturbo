@@ -142,3 +142,18 @@ describe('XFDF codec — quads, fields, rotation (limits row 26)', () => {
     expect(doc.annots).toEqual(SAMPLE);
   });
 });
+
+describe('characters XML cannot hold', () => {
+  it('one of them no longer makes the whole file unreadable', () => {
+    const contents = 'line1\u000Bline2\u0000\u0008\uFFFE\uD800 \u000Cok \u{1F600}\tend';
+    const xml = buildXfdf(
+      [{ type: 'text', page: 0, rect: [0, 0, 10, 10], contents }, { type: 'highlight', page: 0, rect: [1, 2, 3, 4], color: '#FFFF00\u0001' }],
+      [{ name: 'a\u0002b', values: ['x\u0003y'] }],
+    );
+    const { annots, fields } = parseXfdfDocument(xml);
+    expect(annots).toHaveLength(2);
+    // A vertical tab is Word's and PowerPoint's soft line break, a form feed a page break.
+    expect(annots[0].contents).toBe('line1\nline2 \nok \u{1F600}\tend');
+    expect(fields).toEqual([{ name: 'ab', values: ['xy'] }]);
+  });
+});

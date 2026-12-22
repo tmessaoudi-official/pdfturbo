@@ -22,6 +22,7 @@ import { TextElement } from '../elements/textElement';
 import { ShapeElement, type ShapeType } from '../elements/shapeElement';
 import type { DocumentPage } from '../core/documentModel';
 import { pointViewport } from '../utils/pointViewport';
+import { cosSinDeg } from '../utils/geometry';
 
 /** App `shape` subtype ↔ XFDF annotation tag (G21). */
 const SHAPE_TO_XFDF: Record<ShapeType, 'square' | 'circle' | 'line' | 'ink'> = {
@@ -38,6 +39,8 @@ export interface XfdfFrame {
   toDisplay(u: number, v: number): [number, number];
   /** Degrees (clockwise) the page is displayed turned by; 0 on a blank page. */
   rotation: number;
+  /** The displayed page, when known: an imported note enlarged past its edge is moved back onto it. */
+  size?: { width: number; height: number };
 }
 
 /** The unrotated flip: display y-down about `pageTop`, x shifted by `pageLeft`. A blank page's frame. */
@@ -59,19 +62,26 @@ interface ViewportLike {
  * total rotation): pdf.js's own point conversions, which carry the rotation, the CropBox origin and the
  * `/UserUnit` together — so no second copy of any of them exists here to drift.
  */
-export function viewportFrame(vp: ViewportLike, rotation: number): XfdfFrame {
+export function viewportFrame(vp: ViewportLike & { width?: number; height?: number }, rotation: number): XfdfFrame {
   return {
     toUser: (x, y) => { const [u, v] = vp.convertToPdfPoint(x, y); return [u, v]; },
     toDisplay: (u, v) => { const [x, y] = vp.convertToViewportPoint(u, v); return [x, y]; },
     rotation,
+    ...(vp.width && vp.height ? { size: { width: vp.width, height: vp.height } } : {}),
   };
 }
+
+/** Degrees in [0, 360). */
+const normDeg = (deg: number) => ((deg % 360) + 360) % 360;
+
+// A sticky note's rect in other programs is its icon, about 20 points a side. As a text box that is one word per line.
+const NOTE_ICON_MAX = 40;
 
 type Rect4 = [number, number, number, number];
 
 /** A display rect → the user-space AABB of its four corners. */
-function rectToUser(f: XfdfFrame, x: number, y: number, w: number, h: number): Rect4 {
-  const pts = [f.toUser(x, y), f.toUser(x + w, y), f.toUser(x, y + h), f.toUser(x + w, y + h)];
+function rectToUser(toUser: XfdfFrame['toUser'], x: number, y: number, w: number, h: number): Rect4 {
+  const pts = [toUser(x, y), toUser(x + w, y), toUser(x, y + h), toUser(x + w, y + h)];
   const us = pts.map(p => p[0]), vs = pts.map(p => p[1]);
   return [Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs)];
 }
@@ -92,12 +102,20 @@ function rectToDisplay(f: XfdfFrame, r: readonly number[]): { x: number; y: numb
  */
 export function elementToXfdfAnnot(el: ElementJSON, pageIndex: number, frame: XfdfFrame): XfdfAnnot | null {
   const x = el.x, y = el.y, w = el.width, h = el.height;
-  const rect = rectToUser(frame, x, y, w, h);
+  // An element is stored unturned, with its own clockwise rotation about its centre — which is also how the rotate
+  // button leaves every box on a turned page. Every point is mapped from where the element is SHOWN.
+  const turn = el.rotation ?? 0;
+  const { c, s } = cosSinDeg(turn);
+  const cx = x + w / 2, cy = y + h / 2;
+  const toUser: XfdfFrame['toUser'] = (px, py) => (turn
+    ? frame.toUser(cx + (px - cx) * c - (py - cy) * s, cy + (px - cx) * s + (py - cy) * c)
+    : frame.toUser(px, py));
+  const rect = rectToUser(toUser, x, y, w, h);
   const color = el.color as string | undefined;
   if (el.type === 'highlight') {
     // QuadPoints in the TL,TR,BL,BR order of the text as the user sees it — mapped point by point, so on a
     // turned page "top" is still the side the reader reads as the top.
-    const quads = [frame.toUser(x, y), frame.toUser(x + w, y), frame.toUser(x, y + h), frame.toUser(x + w, y + h)].flat();
+    const quads = [toUser(x, y), toUser(x + w, y), toUser(x, y + h), toUser(x + w, y + h)].flat();
     const a: XfdfAnnot = { type: 'highlight', page: pageIndex, rect, quads };
     if (color) a.color = color;
     if (typeof el.opacity === 'number') a.opacity = el.opacity;
@@ -114,7 +132,9 @@ export function elementToXfdfAnnot(el: ElementJSON, pageIndex: number, frame: Xf
     if (typeof el.fontSize === 'number') a.fontSize = el.fontSize;
     // Text the user typed upright on a turned page runs along the display, not along user-space x. Acrobat
     // records that as the free text's rotation [Unverified against Acrobat — in the row 29 pack].
-    if (frame.rotation) a.rotation = frame.rotation;
+    // The box's own rotation counts too, the other way round.
+    const rotation = normDeg(frame.rotation - turn);
+    if (rotation) a.rotation = rotation;
     return a;
   }
   if (el.type === 'shape') {
@@ -126,12 +146,12 @@ export function elementToXfdfAnnot(el: ElementJSON, pageIndex: number, frame: Xf
     if (typeof el.strokeWidth === 'number') a.width = el.strokeWidth;
     if (shapeType === 'arrow') {
       // Endpoints map one by one — direction survives, which an AABB would not keep.
-      const [u1, v1] = frame.toUser(el.x1 as number, el.y1 as number);
-      const [u2, v2] = frame.toUser(el.x2 as number, el.y2 as number);
+      const [u1, v1] = toUser(el.x1 as number, el.y1 as number);
+      const [u2, v2] = toUser(el.x2 as number, el.y2 as number);
       a.line = [u1, v1, u2, v2];
     } else if (shapeType === 'freehand') {
       const points = (el.points as Array<{ x: number; y: number }> | undefined) ?? [];
-      a.inkList = [points.flatMap(p => frame.toUser(p.x, p.y))];
+      a.inkList = [points.flatMap(p => toUser(p.x, p.y))];
     }
     return a;
   }
@@ -139,8 +159,8 @@ export function elementToXfdfAnnot(el: ElementJSON, pageIndex: number, frame: Xf
 }
 
 /**
- * Construct the annotation elements (auto-assigned ids) for an XFDF record — one per highlight quad, one
- * otherwise, none for an unsupported subtype. `frame` maps user space back to this page's display space;
+ * Construct the annotation elements (auto-assigned ids) for an XFDF record — one per highlight quad and per ink
+ * stroke, one otherwise, none for an unsupported subtype. `frame` maps user space back to this page's display space;
  * `pageId` is the target document page's id.
  */
 export function xfdfAnnotToElements(a: XfdfAnnot, pageId: string, frame: XfdfFrame): PDFElement[] {
@@ -163,12 +183,23 @@ export function xfdfAnnotToElements(a: XfdfAnnot, pageId: string, frame: XfdfFra
     return [new HighlightElement(x, y, w, h, pageId, a.color ?? '#FFFF00', a.opacity ?? 0.3)];
   }
   if (a.type === 'text') {
-    const el = new CommentElement(x, y, pageId, { color: a.color, text: a.contents });
-    el.width = w; el.height = h;
+    if (w >= NOTE_ICON_MAX || h >= NOTE_ICON_MAX) {
+      return [new CommentElement(x, y, pageId, { color: a.color, text: a.contents, width: w, height: h })];
+    }
+    const el = new CommentElement(x, y, pageId, { color: a.color, text: a.contents }); // the size of a new note
+    if (frame.size) {
+      el.x = Math.max(0, Math.min(x, frame.size.width - el.width));
+      el.y = Math.max(0, Math.min(y, frame.size.height - el.height));
+    }
     return [el];
   }
   if (a.type === 'freetext') {
-    const el = new TextElement(x, y, pageId, { width: w, height: h, fontSize: a.fontSize, color: a.color });
+    // `rotation` is counter-clockwise in user space (0 when absent), so a quarter turn against the display is a turned
+    // box, whose sides the display rect shows swapped. At any other angle the rect only bounds the box: it stays upright.
+    const turn = normDeg(frame.rotation - (a.rotation ?? 0));
+    const [bw, bh] = turn === 90 || turn === 270 ? [h, w] : [w, h];
+    const el = new TextElement(x + (w - bw) / 2, y + (h - bh) / 2, pageId, { width: bw, height: bh, fontSize: a.fontSize, color: a.color });
+    if (turn % 90 === 0) el.rotation = turn;
     el.text = a.contents ?? '';
     return [el];
   }
@@ -186,18 +217,18 @@ export function xfdfAnnotToElements(a: XfdfAnnot, pageId: string, frame: XfdfFra
       { strokeColor: a.color, strokeWidth: a.width, x1: ex1, y1: ey1, x2: ex2, y2: ey2 })];
   }
   if (a.type === 'ink') {
-    const points: Array<{ x: number; y: number }> = [];
-    for (const path of a.inkList ?? []) {
+    // One drawing per stroke: the app's freehand is a single line, so strokes put in one would be joined up.
+    return (a.inkList ?? []).filter(path => path.length >= 4).map((path) => {
+      const points: Array<{ x: number; y: number }> = [];
       for (let i = 0; i + 1 < path.length; i += 2) {
         const [px, py] = frame.toDisplay(path[i], path[i + 1]);
         points.push({ x: px, y: py });
       }
-    }
-    const xs = points.map(p => p.x), ys = points.map(p => p.y);
-    const bx = xs.length ? Math.min(...xs) : 0, by = ys.length ? Math.min(...ys) : 0;
-    const bw = xs.length ? Math.max(...xs) - bx : 0, bh = ys.length ? Math.max(...ys) - by : 0;
-    return [new ShapeElement('freehand', bx, by, bw, bh, pageId,
-      { strokeColor: a.color, strokeWidth: a.width, points })];
+      const xs = points.map(p => p.x), ys = points.map(p => p.y);
+      const bx = Math.min(...xs), by = Math.min(...ys);
+      return new ShapeElement('freehand', bx, by, Math.max(...xs) - bx, Math.max(...ys) - by, pageId,
+        { strokeColor: a.color, strokeWidth: a.width, points });
+    });
   }
   return [];
 }
