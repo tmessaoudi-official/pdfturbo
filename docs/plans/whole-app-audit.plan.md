@@ -63,6 +63,17 @@ a picture and words shows and exports only its first picture.
 - [2026-12-22 03:35] ASSUMED (review): A click, an undo and every export wait for a text edit still being written (finishEdit) - because the panel reproduced a lost second edit and my test a saved file without the edit; advisor() agreed the design. Alternatives: rebase the second edit on the new bytes; only warn.
 - [2026-12-22 04:34] ASSUMED (review): Panel round 3 (4 reviewers on opus) reviews the round-2 fixes on a frozen commit - because the certification schedule asks for a clean round after a finding. Alternatives: stop at round 2.
 - [2026-12-22 06:08] AGREED: The author re-reads the four round-2 fix commits now, without separate reviewers; panel round 3 still follows after the usage limit resets.
+- [2026-12-22 08:52] AGREED: export-4: a long line in a text box wraps at the box width in the exported PDF, as in the editor; the redaction footprint follows the same lines.
+- [2026-12-22 08:52] AGREED: privacy-2: an encrypted source is exported after decrypting it with its open password; a message says the copy is not locked; the saved session keeps the original encrypted bytes and asks for the password again.
+- [2026-12-22 08:52] AGREED: core-16 + evidence-5 (eraser): it keeps erasing every element except redaction boxes; the README is corrected.
+- [2026-12-22 08:52] AGREED: core-19: a second tab warns that its work is not being saved because another tab is open; the first tab's saved session is never touched.
+- [2026-12-22 08:53] AGREED: export-11: a PDF download keeps the source's bookmarks and page labels for the pages it keeps; bookmarks to left-out pages are dropped, and a title that could reveal redacted text needs a rule.
+- [2026-12-22 08:53] AGREED: evidence-8: the accessibility statement is corrected in three languages, and keyboard support is built: Enter places the armed item mid-page, Enter on an item selects it, arrows and Delete then work; freehand still needs a pointer.
+- [2026-12-22 08:53] AGREED: privacy-11: i18n escapeValue goes to false, with a source test that no translated string reaches an HTML sink; this replaces toolchain.md's rule against disabling escaping.
+- [2026-12-22 08:53] AGREED: evidence-13: README, FEATURES and KNOWN_ISSUES say a tool is kept for offline use only once the app has been opened before; no clientsClaim.
+- [2026-12-22 08:58] ASSUMED (review): core-19: the second tab does not take over saving when the first closes - because it would overwrite the first tab's stored work, which the ruling protects. Alternatives: take over at close (advisor).
+- [2026-12-22 08:58] ASSUMED (review): privacy-2: after a true edit or OCR layer on a locked source, the saved session holds the edited bytes locked again with the same password - because the ruling is that nothing unlocked is stored. Alternatives: refuse those two edits on a locked source (advisor).
+- [2026-12-22 08:58] ASSUMED (review): export-11: an export with any redaction carries no bookmarks and says so - because a title on another page can name the redacted text, and a leak filter errs towards dropping. Alternatives: drop only the bookmarks of redacted pages (advisor).
 
 ## Formal Plan
 
