@@ -236,6 +236,11 @@ function parseTable(tbl: Element, cx: ReadCtx): DocTable {
     if (after > 0) cells.push(padCell(after));
     rows.push({ cells, src: cx.ix.idOf(tr) });
   }
+  // A row may end early without a w:gridAfter. Left so, the editor's table plugin adds the missing cells at the first
+  // edit, outside the undo history, whose older steps then point at the wrong text.
+  const covered = rowCoverage(rows);
+  const width = Math.max(0, ...covered);
+  rows.forEach((r, i) => { if (covered[i] < width) r.cells.push(padCell(width - covered[i])); });
   return { kind: 'table', rows, src: cx.ix.idOf(tbl) };
 }
 
@@ -564,8 +569,9 @@ class SavePass {
   placed = new Map<DocBlock, Element>();
   /** Adds the bytes of a new picture to the package and gives its relationship id. */
   mintImage: MintImage | undefined;
-  /** `wp:docPr` id for the next new picture. */
-  private nextPicture = 0;
+  /** `wp:docPr` id for the next new picture. Read before the save changes anything: a picture on its way to another
+   * place is in no container, so the body does not show its id. */
+  private nextPicture: number;
   private readonly inline: InlineWriter;
   private readonly baseParas = new Map<string, DocParagraph>();
   private readonly baseTables = new Map<string, DocTable>();
@@ -591,12 +597,13 @@ class SavePass {
     private readonly dom: Document,
     private readonly ix: SourceIndex,
     private readonly ids: DocApplyIds | undefined,
-    private readonly bodyEl: Element,
+    bodyEl: Element,
     model: DocBlock[],
     baseline: DocBlock[],
     /** The model was not read from this document by the editor. */
     private readonly handBuilt: boolean,
   ) {
+    this.nextPicture = nextDocPrId(bodyEl);
     for (const tbl of Array.from(bodyEl.getElementsByTagName('w:tbl'))) {
       const before = tableRightBefore(tbl);
       this.tableRows.set(tbl, before ? this.tableRows.get(before) ?? before : tbl);
@@ -772,7 +779,6 @@ class SavePass {
   private newPicture(image: NonNullable<DocImageBlock['image']>): Element | undefined {
     if (!this.mintImage) return undefined;
     const rId = this.mintImage(b64ToBytes(image.dataB64), image.mime);
-    this.nextPicture = Math.max(this.nextPicture, nextDocPrId(this.bodyEl));
     return buildDrawingParagraph(this.dom, rId, toEmu(image.widthPt), toEmu(image.heightPt), this.nextPicture++);
   }
   /** A paragraph the editor shows but does not edit, a second time: without what stands once in a document
@@ -956,7 +962,7 @@ class SavePass {
     }
     const tbl = mk('w:tbl');
     tbl.append(tblPr, grid);
-    this.restructure(tbl, rows, new Set(), homes);
+    this.restructure(tbl, rows, homes);
     return tbl;
   }
 
@@ -964,15 +970,10 @@ class SavePass {
   private table(tbl: Element, table: DocTable): void {
     const base = table.src ? this.baseTables.get(table.src) : undefined;
     if (!base) return;
-    // A table whose rows do not all cover the grid is irregular; the editor squares it with blank cells
-    // as soon as it is edited. Those are not the user's.
-    const covered = rowCoverage(base.rows);
-    const width = Math.max(0, ...covered);
-    const short = new Set(base.rows.filter((_, i) => covered[i] < width).map(r => r.src));
-    const rows = table.rows.map(r => (short.has(r.src) ? { ...r, cells: r.cells.filter(c => c.src || c.pad || !isBlankCell(c)) } : r));
+    const { rows } = table;
     const shape = (rs: DocRow[]): string => JSON.stringify(rs.map(r =>
       [r.src, r.cells.map(c => [c.src, c.pad ? isBlankCell(c) : 0, spans(c)])]));
-    if (shape(rows) !== shape(base.rows)) { this.restructure(tbl, rows, short); return; }
+    if (shape(rows) !== shape(base.rows)) { this.restructure(tbl, rows); return; }
     for (const r of rows) for (const c of r.cells) this.cell(this.ix.elOf(c.src, 'w:tc'), c);
   }
   private cell(tc: Element | undefined, c: DocCell): void {
@@ -986,10 +987,11 @@ class SavePass {
    * a column covered from above gets its `w:vMerge` placeholder. w:tblPr is never touched. `homes` (for a
    * table made in the editor) says which source cell a cell is a copy of: it takes that one's properties.
    */
-  private restructure(tbl: Element, rows: DocRow[], short: Set<string | undefined>, homes?: Map<DocCell, Home | undefined>): void {
+  private restructure(tbl: Element, rows: DocRow[], homes?: Map<DocCell, Home | undefined>): void {
     const { dom } = this;
     const width = Math.max(0, ...rowCoverage(rows));
     const oldRows = childEls(tbl, 'w:tr');
+    const oldCells = oldRows.flatMap(tr => childEls(tr, 'w:tc'));
     const placeholders = new Map(oldRows.map(tr => [tr, rowGridCells(tr).filter(c => c.vMerge === 'continue')]));
     const taken = new Set<Element>();
     const take = (el: Element | undefined): Element | undefined => { if (!el || taken.has(el)) return undefined; taken.add(el); return el; };
@@ -1037,7 +1039,6 @@ class SavePass {
         }
         const cell = row.cells[next++];
         if (!cell) {
-          if (short.has(row.src) && !down.slice(col).some(n => n > 0)) break; // the row was never full
           const tc = newCell(undefined);
           tc.appendChild(dom.createElementNS(W_NS, 'w:p'));
           put(tc, 1, null);
@@ -1076,7 +1077,32 @@ class SavePass {
     });
     placeInOrder(tbl, written, oldRows[0] ?? null);
     for (const tr of oldRows) if (!written.includes(tr)) tr.remove();
+    const now = written.flatMap(tr => childEls(tr, 'w:tc'));
+    this.keepLooseParts(oldCells.filter(tc => !now.includes(tc)), now);
     syncTableGrid(tbl, width);
+  }
+  /** What the rest of the document needs of the cells taken out of a table (see `retire`) goes, in its place, into the
+   * nearest cell that stays: before the text of a later one, else after the text of an earlier one. */
+  private keepLooseParts(gone: Element[], now: Element[]): void {
+    if (gone.length === 0) return;
+    const all = this.dom.createElementNS(W_NS, 'w:tbl'); // together: what lies in two of them is not loose
+    for (const tc of gone) { this.takeOutAlive(tc); all.appendChild(tc); }
+    const parts = brokenFieldParts(all);
+    const loose = [...neededEnds(all), ...parts].filter(e => !this.inline.written.has(e));
+    if (loose.length === 0) return;
+    const old = now.filter(tc => this.ix.order(tc) >= 0);
+    const kept = old.length > 0 ? old : now;
+    const starts = new Map<Element, Node | null>(); // the text of a paragraph, before which several go in their order
+    for (const e of loose.sort((a, b) => this.ix.order(a) - this.ix.order(b))) {
+      const later = kept.find(tc => this.ix.order(tc) > this.ix.order(e));
+      const ps = childEls(later ?? kept[kept.length - 1], 'w:p');
+      const p = later ? ps[0] : ps[ps.length - 1];
+      if (!p) continue;
+      const el = parts.includes(e) ? this.dom.createElementNS(W_NS, 'w:r') : e.cloneNode(true) as Element;
+      if (parts.includes(e)) el.appendChild(e.cloneNode(true));
+      if (!starts.has(p)) starts.set(p, childEl(p, 'w:pPr')?.nextSibling ?? (childEl(p, 'w:pPr') ? null : p.firstChild));
+      p.insertBefore(el, later ? starts.get(p) ?? null : null);
+    }
   }
 }
 

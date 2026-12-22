@@ -6,6 +6,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { TextSelection } from 'prosemirror-state';
 import type { Node as PMNode } from 'prosemirror-model';
 import { CellSelection, mergeCells, splitCell } from 'prosemirror-tables';
+import { docxSchema } from '../../src/docx/docxSchema';
 import { docModelToPdfBytes } from '../../src/docx/docxToPdf';
 import { mountDocxEditor, type DocxEditorHandle } from '../../src/docx/docxProseMirror';
 import { makeDocx, bodyBlocks, part, parts, P, R, L, TC, TR, TBL, SECT, DRAWING } from './docxPackage';
@@ -504,4 +505,17 @@ describe('splitting an empty merged cell', () => {
     expect(splitCell(h.view.state, h.view.dispatch)).toBe(true);
     expect(cells(h.save())).toEqual([['w:p'], ['w:p']]);
   });
+});
+
+it('a font name cannot add styles of its own to the editor', () => {
+  const css = (family: string): string => {
+    const spec = docxSchema.marks.fontFamily.spec.toDOM?.(docxSchema.marks.fontFamily.create({ family }), true) as unknown as [string, { style: string }];
+    const el = document.createElement('span');
+    el.setAttribute('style', spec[1].style);
+    return `${el.style.length} ${el.style.fontFamily} ${el.style.backgroundImage}`;
+  };
+  expect(css('a;background-image:url(https://x.example/a.png)')).toMatch(/^1 .*url.* $/);
+  expect(css('a";background-image:url(https://x.example/a.png);x:"')).toMatch(/^1 /);
+  expect(css('Times New Roman')).toContain('Times New Roman');
+  expect(css('Arial, sans-serif')).toBe('1 Arial, sans-serif ');
 });

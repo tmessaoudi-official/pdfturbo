@@ -118,3 +118,20 @@ describe('findReplace — expandReplacement', () => {
     expect(expandReplacement('$1$3', ['a', 'b'])).toBe('a');
   });
 });
+
+describe('a letter whose small form is longer', () => {
+  it('İ before a match does not move it', () => {
+    const d = doc(para(s.text('İzmir and Ankara today')));
+    const r = findMatches(d, 'ankara', PLAIN);
+    expect(r.ok && r.matches.map(m => d.textBetween(m.from, m.to))).toEqual(['Ankara']);
+  });
+  it('and is still found itself', () => {
+    const d = doc(para(s.text('to İzmir')));
+    const r = findMatches(d, 'İZMIR', PLAIN);
+    expect(r.ok && r.matches.map(m => d.textBetween(m.from, m.to))).toEqual(['İzmir']);
+  });
+  it('letters outside the first 65,536 match in either case', () => {
+    const r = findMatches(doc(para(s.text('a \u{10400} b'))), '\u{10428}', PLAIN);
+    expect(r.ok && r.matches.length).toBe(1);
+  });
+});

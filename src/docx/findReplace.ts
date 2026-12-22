@@ -50,6 +50,11 @@ interface BlockHit {
   groups?: string[];
 }
 
+/** `text` in small letters with every character in its place: one whose small form is longer (İ) stays as it is. */
+function lowerInPlace(text: string): string {
+  return text.replace(/./gsu, ch => { const low = ch.toLowerCase(); return low.length === ch.length ? low : ch; });
+}
+
 /**
  * All hits of `query` within a single block string, stopping after `limit` hits so a
  * broad query can't build an unbounded array for one giant block. May throw on invalid
@@ -66,8 +71,8 @@ function matchBlock(text: string, query: string, opts: FindOptions, limit: numbe
     }
     return out;
   }
-  const hay = opts.caseSensitive ? text : text.toLowerCase();
-  const needle = opts.caseSensitive ? query : query.toLowerCase();
+  const hay = opts.caseSensitive ? text : lowerInPlace(text);
+  const needle = opts.caseSensitive ? query : lowerInPlace(query);
   for (let i = hay.indexOf(needle); i !== -1 && out.length < limit; i = hay.indexOf(needle, i + needle.length)) {
     const end = i + needle.length;
     if (!opts.wholeWord || (!isWordChar(text[i - 1]) && !isWordChar(text[end]))) {

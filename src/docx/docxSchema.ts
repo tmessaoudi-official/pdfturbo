@@ -155,6 +155,12 @@ nodes = nodes.append({
 /** What an atom with no text of its own shows in the editor. */
 const ATOM_GLYPH: Record<string, string> = { footnoteReference: '†', endnoteReference: '†', softHyphen: '¬', sym: '�' };
 
+/** A font list as CSS. The names come from a file or a paste, so one that is not a plain word is quoted. */
+function fontFamilyCss(family: string): string {
+  return family.split(',').map(name => name.trim()).filter(Boolean)
+    .map(name => (/^[A-Za-z-][\w-]*$/.test(name) ? name : `"${name.replace(/["\\\p{Cc}]/gu, '')}"`)).join(', ');
+}
+
 const COLOR_ATTR = 'data-docx-color';
 const marks = basicSchema.spec.marks.append({
   underline: {
@@ -172,7 +178,7 @@ const marks = basicSchema.spec.marks.append({
       },
     ],
     toDOM(mark: Mark): DOMOutputSpec {
-      return ['span', { style: `font-family: ${mark.attrs.family as string}` }, 0];
+      return ['span', { style: `font-family: ${fontFamilyCss(mark.attrs.family as string)}` }, 0];
     },
   },
   fontSize: {
