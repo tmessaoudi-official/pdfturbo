@@ -4,7 +4,7 @@
 # from the workspace root, before Claude starts, as `timeout -k 5 <seconds left> .claude/cloud-setup.sh` with its output
 # appended to /tmp/ccs-setup.log, inside ONE time budget shared by every workspace's hook (CCS_HOOK_BUDGET, 120 s).
 #
-#   1. Node 26.13.1 (the gate needs >= 26: package.json engines, .nvmrc), only when `node` is not v26: the nodejs.org
+#   1. Node 26.15.1 (the gate needs >= 26: package.json engines, .nvmrc), only when `node` is not v26: the nodejs.org
 #      tarball, sha256-pinned, unpacked under /usr/local/lib/nodejs and linked into /usr/local/bin. Foreground (~63 MB).
 #   2. ONE detached chain (setsid, its own log, a done-marker), started whatever step 1 did, because together it is
 #      far over the budget: npm ci -> npm run ocr:assets -> npx playwright install --with-deps --no-shell chromium (the
@@ -25,10 +25,10 @@ LOGDIR="${PDFTURBO_CLOUD_SETUP_LOGDIR:-/tmp}"
 LOG="$LOGDIR/pdfturbo-cloud-setup.log"
 DONE="$LOGDIR/pdfturbo-cloud-setup.done"
 LOCK="$LOGDIR/pdfturbo-cloud-setup.lock"
-NODE_VER=26.13.1
+NODE_VER=26.15.1
 NODE_DIR="node-v$NODE_VER-linux-x64"
 NODE_URL="https://nodejs.org/dist/v$NODE_VER/$NODE_DIR.tar.gz"
-NODE_SHA=518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778   # SHASUMS256.txt, read 2026-11-16
+NODE_SHA=1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd   # SHASUMS256.txt, read 2026-12-22
 CHAIN=("npm ci" "npm run ocr:assets" "npx playwright install --with-deps --no-shell chromium")
 
 say() { printf '%s | pdfturbo-cloud-setup | %s | %s\n' "$(date -u +%FT%TZ)" "$1" "$2"; }

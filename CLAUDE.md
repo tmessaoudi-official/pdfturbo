@@ -154,7 +154,7 @@ checkout path — is `CLAUDE_CODE_REMOTE=true` AND `HOME` resolving to `/root`. 
   pre-push hook for this repo, so a push a script makes is checked only by `.githooks/pre-push` (type-check, lint,
   jsdom) and the ruleset; Claude's own pushes still meet the kit's Bash push guard.
 - **Toolchain — `.claude/cloud-setup.sh`.** The kit's setup runs it as root at environment setup, inside a 120 s
-  budget shared by every workspace. It installs Node 26.13.1 when `node` is not v26 (sha256-pinned), then starts ONE
+  budget shared by every workspace. It installs Node 26.15.1 when `node` is not v26 (sha256-pinned), then starts ONE
   detached chain — `npm ci` → `npm run ocr:assets` → `npx playwright install --with-deps --no-shell chromium` —
   logging to `/tmp/pdfturbo-cloud-setup.log` and writing `/tmp/pdfturbo-cloud-setup.done` (`ok` or `failed`, the
   failed step, `package-lock.json`'s sha256). **Before the first gate**: `node --version` says v26 and the marker says
@@ -458,7 +458,7 @@ Where each entry went (a `CLAUDE.md § "<heading>"` citation elsewhere resolves 
   `tests/tools/cloudReadiness.test.ts`.
 - **Supply chain (#37)**: the audit gate (`node scripts/audit-gate.mjs` — `npm audit --audit-level=high`
   plus an expiring-exemption list, empty since 2026-11-10) runs first in CI and is **deploy-blocking**; keep it on. The `overrides`
-  block in `package.json` (`brace-expansion`, `fast-uri`, `source-map-js`; `undici` left it 2026-11-10) is a LIVING pin:
+  block in `package.json` (`brace-expansion`, `fast-uri`, `glob`, `source-map-js`; `undici` left it 2026-11-10) is a LIVING pin:
   re-audit before every push, never with `--offline` (a false green), and never widen
   `scripts/audit-gate-allowlist.json` for convenience. The seven occurrences and the former exemption's evidence:
   `.claude/rules/audit-gate.md`. OCR traineddata stays SHA-256-pinned (`scripts/prepare-ocr-assets.mjs`);

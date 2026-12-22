@@ -22,6 +22,8 @@ All notable changes to PDFturbo are documented here. This project follows
 - The signature dialog has a **⛶ Full screen** button, as the phone pad does: the pad takes the whole screen with only
   Clear, Exit full screen and Save, and comes back to its normal size with the drawing unchanged (an imported image
   and the line width included). Esc leaves full screen without closing the dialog; Save leaves it first.
+- Every library and build tool is at its newest version that works here, Node 26.15.1 included (one test-only tool,
+  jsdom, stays one release back); no known security advisory is left.
 
 ### Fixed
 - **The page stayed completely blank on browsers that are not from the last few months.** pdf.js was shipped in its

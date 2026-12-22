@@ -39,7 +39,7 @@ function workspace(f: Fakes = {}) {
     );
     chmodSync(p, 0o755);
   };
-  rec('node', `[[ "$1" == --version ]] && echo ${f.nodeVersion ?? 'v26.13.1'}`);
+  rec('node', `[[ "$1" == --version ]] && echo ${f.nodeVersion ?? 'v26.15.1'}`);
   rec('npm', `[[ "$1" == ci ]] && mkdir -p node_modules${f.slowNpmCi ? ` && sleep ${f.slowNpmCi}` : ''}`);
   rec('npx');
   rec('curl', 'for a in "$@"; do [[ "$prev" == -o ]] && printf "not the node tarball" > "$a"; prev=$a; done');
@@ -106,13 +106,13 @@ describe('.claude/cloud-setup.sh', () => {
     expect(marker).toBe(`ok\nlock=${w.lockHash}\n`);
     const calls = w.calls().split('\n').filter((l) => !l.startsWith('node '));
     expect(calls.filter(Boolean)).toEqual(CHAIN);
-    expect(w.log()).toMatch(/node: .*v26\.13\.1/);
+    expect(w.log()).toMatch(/node: .*v26\.15\.1/);
   });
 
   it('a Node that is not v26 is replaced from the pinned tarball; a bad download is refused, logged, and the chain still runs', async () => {
     const w = workspace({ nodeVersion: 'v20.19.0' });
     expect(w.run().status).toBe(0);
-    expect(w.calls()).toMatch(/^curl .*--max-time \d+ .*https:\/\/nodejs\.org\/dist\/v26\.13\.1\/node-v26\.13\.1-linux-x64\.tar\.gz$/m);
+    expect(w.calls()).toMatch(/^curl .*--max-time \d+ .*https:\/\/nodejs\.org\/dist\/v26\.15\.1\/node-v26\.15\.1-linux-x64\.tar\.gz$/m);
     expect(w.log()).toMatch(/ERROR \| node: .*sha256/);
     expect(w.log()).toMatch(/ERROR \| node: .*v20\.19\.0 is not v26/);
     expect(existsSync(join(w.root, 'prefix', 'usr', 'local', 'bin', 'node'))).toBe(false);

@@ -49,27 +49,27 @@ its reader wasm is compiled from, bar the Emscripten runtime — not listed for 
 - Copyright © 2011-2026 Mark Warren
 
 ### docx
-- **Version**: ^9.15.4 · **License**: MIT
+- **Version**: ^9.19.0 · **License**: MIT
 - **Repository**: https://github.com/dolanmiu/docx
 - Copyright © 2016 Dolan Miu
 
 ### i18next
-- **Version**: ^27.1.1 · **License**: MIT
+- **Version**: ^27.2.16 · **License**: MIT
 - **Repository**: https://github.com/i18next/i18next
 - Copyright © 2011-present i18next
 
 ### i18next-browser-languagedetector
-- **Version**: ^8.3.0 · **License**: MIT
+- **Version**: ^8.3.2 · **License**: MIT
 - **Repository**: https://github.com/i18next/i18next-browser-languageDetector
 - Copyright © i18next
 
 ### node-forge
-- **Version**: ^1.4.3 · **License**: BSD-3-Clause (dual-licensed `BSD-3-Clause OR GPL-2.0`; PDFturbo elects **BSD-3-Clause**)
+- **Version**: ^1.4.5 · **License**: BSD-3-Clause (dual-licensed `BSD-3-Clause OR GPL-2.0`; PDFturbo elects **BSD-3-Clause**)
 - **Repository**: https://github.com/digitalbazaar/forge
 - Copyright © 2010-2022 Digital Bazaar, Inc.
 
 ### ProseMirror (prosemirror-commands, -history, -keymap, -model, -schema-basic, -schema-list, -state, -tables, -view)
-- **Versions**: commands ^1.7.1 · history ^1.5.1 · keymap ^1.2.3 · model ^1.25.13 · schema-basic ^1.2.5 · schema-list ^1.6.0 · state ^1.4.4 · tables 1.8.5 · view ^1.42.9
+- **Versions**: commands ^1.7.2 · history ^1.5.3 · keymap ^1.2.3 · model ^1.25.13 · schema-basic ^1.2.5 · schema-list ^1.6.1 · state ^1.4.4 · tables 1.8.5 · view ^1.44.4
 - **License**: MIT (all)
 - **Repository**: https://github.com/ProseMirror
 - Copyright © 2015-2017 by Marijn Haverbeke and others
@@ -92,7 +92,7 @@ its reader wasm is compiled from, bar the Emscripten runtime — not listed for 
 - Copyright © 2019 All contributors to Sortable
 
 ### fflate
-- **Version**: ^0.8.3 · **License**: MIT
+- **Version**: ^0.8.4 · **License**: MIT
 - **Repository**: https://github.com/101arrowz/fflate
 - Copyright © 2026 Arjun Barrett
 
@@ -102,7 +102,7 @@ its reader wasm is compiled from, bar the Emscripten runtime — not listed for 
 - Copyright © 2015 Project Naptha and Tesseract.js contributors
 
 ### zxing-wasm (the QR scanner, phone signature pad)
-- **Version**: ^3.1.6 · **License**: MIT
+- **Version**: ^3.1.9 · **License**: MIT
 - **Repository**: https://github.com/Sec-ant/zxing-wasm
 - Copyright © 2023 Ze-Zheng Wu
 - **Compiled into `zxing_reader.wasm`** (served from `assets/`, loaded lazily on the first scan). Only the READER build
@@ -126,12 +126,12 @@ Each grade says how its presence in the built application was established.
 
 - **culori** 4.0.2 · MIT · https://github.com/Evercoder/culori · Copyright © 2018 Dan Burzo —
   *verified*: its colour-space names are in the entry bundle.
-- **html-entities** 2.6.0 · MIT · https://github.com/mdevils/html-entities · Copyright © 2021 Dulin Marat —
+- **html-entities** 2.6.1 · MIT · https://github.com/mdevils/html-entities · Copyright © 2021 Dulin Marat —
   *verified*: its entity table is in the entry bundle.
 - **node-html-better-parser** 1.5.9 · MIT · https://github.com/Sharcoux/node-html-parser ·
   Copyright 2019 Tao Qiufeng — *inferred*: imported by pdf-lib's `PDFDocument`, which the application
   uses; its warning strings were not found, so presence rests on the import, not on a string match.
-- **tslib** 2.8.1 · 0BSD · https://github.com/Microsoft/tslib · Copyright © Microsoft Corporation —
+- **tslib** 2.9.1 · 0BSD · https://github.com/Microsoft/tslib · Copyright © Microsoft Corporation —
   *inferred*: pdf-lib's ES build imports its helpers, which carry no string a bundle search can match.
 
 ### Bundled transitively (runtime dependencies of the other libraries)
@@ -142,16 +142,16 @@ without a string match. Licence texts and copyright lines are in each package's 
 
 - **pako** 1.0.11 · MIT AND Zlib · https://github.com/nodeca/pako — *verified*: `pako deflate (from
   Nodeca project)` is in the fontkit chunk (`fontkit.es-*.js`). Reached through @pdf-lib/fontkit.
-- docx's own dependency **nanoid** 6.0.1 (MIT) — *inferred*. Since docx dropped jszip (out of the lockfile on
+- docx's own dependency **nanoid** 6.0.2 (MIT) — *inferred*. Since docx dropped jszip (out of the lockfile on
   2026-11-10) it depends only on nanoid and fflate (listed above); jszip, docx's former hash.js, xml and xml-js (with
   sax), and the packages beneath jszip and hash.js left this list on 2026-11-15, when a test began comparing it with
   `package-lock.json`.
-- ProseMirror's own dependencies — **prosemirror-transform** 1.12.0, **orderedmap** 2.1.1,
+- ProseMirror's own dependencies — **prosemirror-transform** 1.13.0, **orderedmap** 2.1.1,
   **rope-sequence** 1.3.4, **w3c-keyname** 2.2.8 (all MIT) — *inferred*.
 - **qrcode-generator** 1.5.2 · MIT — a dependency of qr-code-styling (the 2.0.4 direct dependency is listed above) —
   *verified* 2026-11-11: its `bad maskPattern` string is in the entry chunk, beside 2.0.4's in the signature chunk.
-- **@babel/runtime** 7.29.7 · MIT — a dependency of i18next-browser-languagedetector — *inferred*.
-- tesseract.js's dependencies — **idb-keyval** 6.3.0 (Apache-2.0), **wasm-feature-detect** 1.8.0
+- **@babel/runtime** 7.29.20 · MIT — a dependency of i18next-browser-languagedetector — *inferred*.
+- tesseract.js's dependencies — **idb-keyval** 6.3.0 (Apache-2.0), **wasm-feature-detect** 1.10.1
   (Apache-2.0), **is-url** 1.2.4, **bmp-js** 0.1.0, **zlibjs** 0.3.1, **regenerator-runtime** 0.13.11
   (all MIT) and **tesseract.js-core** 7.0.0 (Apache-2.0, served from `public/tesseract/`) — *inferred*:
   their names appear in the bundle only inside tesseract.js's embedded package manifest, which is not
@@ -161,7 +161,7 @@ In the production graph but **not bundled**: `@napi-rs/canvas` (pdf.js loads it 
 through `createRequire`), `node-fetch` with `whatwg-url`, `tr46` and `webidl-conversions`
 (tesseract.js's Node path), `require-from-string` (bidi-js's CommonJS build; checked absent from
 `dist/` in WS7 round 10), `opencollective-postinstall` (an install script), and `@types/node` /
-`undici-types` (type declarations). Also zxing-wasm's `type-fest`, `tagged-tag` and `@types/emscripten` (type-level only). zxing-wasm itself moved to
+`undici-types` (type declarations). Also zxing-wasm's `@types/emscripten` (type-level only). zxing-wasm itself moved to
 the bundled list on 2026-11-11, when the pad's Start camera button shipped it.
 
 ---

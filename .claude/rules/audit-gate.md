@@ -88,3 +88,11 @@ looks exactly like a real one [measured 2026-09-04].
 
 OCR traineddata stays SHA-256-pinned (`scripts/prepare-ocr-assets.mjs`); no other remote assets are
 fetched at build.
+
+**2026-12-22 — `glob` joins the overrides (moderate, not blocking).** `npm audit` reported 4 moderate advisories, one chain:
+`minimatch` 7–11.0.7 ← `glob` 9–13.0.7 ← `workbox-build` 7.4.1 (declares `^11.0.1`) ← `vite-plugin-pwa` 2.0.0. No
+release inside that range is fixed, and `npm audit fix` offers a DOWNGRADE of the plugin. The override `"glob": "^15.0.9"`
+goes past the declared range on purpose; the witness is the build: the precache holds the same files (the 3 fewer entries
+are chunks vite 8.4 folds into others). Drop it when workbox-build declares a fixed glob. The other three pins moved to
+their newest compatible release: `brace-expansion` 5.1.6, `source-map-js` 1.3.0, `fast-uri` 3.1.9 — not 4.x, `ajv` 8 declares
+`^3.0.1` and 3.1.9 carries no advisory. Audit after: 0 vulnerabilities of any severity.
