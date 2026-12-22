@@ -8,7 +8,7 @@ import { PDFDocument, PDFDict, PDFName, PDFString } from '@cantoo/pdf-lib';
 import {
   replaceTextAt, deleteTextAt, addDecorationAt, changeSizeAt, changeColorAt, getEditableTextAt, findTextOpAt, isByteSwapUnsafeFont, locateTextOps, groupOps, tokenizeContentStream,
 } from '../../src/utils/contentStreamEditor';
-import { loadContentPdf, shownText, pageStream } from './_contentPdfFixture';
+import { loadContentPdf, shownText, strokesOf, pageStream } from './_contentPdfFixture';
 
 const at = (x: number, y: number) => ({ x, y });
 /** A style that asks for nothing new but forces the standard-font redraw (Path 3). */
@@ -69,6 +69,33 @@ describe('a redraw at the end of a stream that leaves its graphics state on (tru
     expect(Number(m?.[3]) - 96).toBeCloseTo(width, 0);
     // The line starts from the page's own state: everything before it is closed.
     expect(s.slice(0, s.lastIndexOf('\nq '))).toMatch(/^q\n[\s\S]*\nQ$/);
+  });
+
+  it.each([
+    ['a clip', '100 100 50 50 re W n', undefined],
+    ['a graphics-state entry', '/GS0 gs', { ExtGState: { GS0: { ca: 0.1 } } }],
+  ])('closes %s left on before it draws', async (_n, state, resources) => {
+    const src = `BT /F1 12 Tf 72 700 Td (Hello) Tj ET\n${state}`;
+    const doc = await loadContentPdf(src, { resources });
+    await replaceTextAt(doc, 0, at(72, 700), 'Howdy', 5, REDRAW);
+    expect(pageStream(doc).startsWith(`q\n${src.replace('(Hello)', '()')}\n\nQ\nq\n`)).toBe(true);
+  });
+
+  // The space of a stroke colour is part of it: a bare `1 SCN` is white in DeviceGray, the space a page starts in.
+  const SPOT = { ColorSpace: { CS0: ['Separation', 'Red', 'DeviceRGB', { FunctionType: 2, Domain: [0, 1], N: 1, C0: [1, 1, 1], C1: [1, 0, 0] }] } };
+  it.each([
+    ['left on', '/CS0 CS 1 SCN 2 w 1 Tr BT /F1 40 Tf 72 700 Td (Hello) Tj ET'],
+    ['closed', 'q /CS0 CS 1 SCN 2 w 1 Tr BT /F1 40 Tf 72 700 Td (Hello) Tj ET Q'],
+  ])('keeps the spot colour of an outline, %s', async (_n, src) => {
+    const doc = await loadContentPdf(src, { resources: SPOT });
+    await replaceTextAt(doc, 0, at(72, 700), 'Howdy', 5, REDRAW);
+    expect(await strokesOf(doc)).toEqual(['#ff0000', '#ff0000']); // the emptied original's, and the redraw's
+  });
+
+  it('an outline in the page’s own black does not take the stroke colour of a later line', async () => {
+    const doc = await loadContentPdf('BT 1 Tr /F1 40 Tf 72 700 Td (Hello) Tj 0 Tr ET 1 0 0 RG 72 600 m 90 600 l S');
+    await replaceTextAt(doc, 0, at(72, 700), 'Howdy', 5, REDRAW);
+    expect((await strokesOf(doc)).at(-1)).toBe('#000000');
   });
 
   // Control: the byte-identity the rules claim — an ordinary stream gets the tail and nothing else.

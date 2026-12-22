@@ -978,6 +978,8 @@ interface GraphicsState {
   /** The space of the last `cs`, until a device colour operator replaces it. */
   fillSpace?: string;
   strokeColor?: string;
+  /** The space of the last `CS`, until a device stroke colour operator replaces it. */
+  strokeSpace?: string;
   lineWidth?: number;
   extGStateName?: string;
   dashPattern?: string;
@@ -1123,8 +1125,10 @@ function walkTextOps(ops: CsOp[], advanceOf?: AdvanceReader): { found: TextOpInf
       case 'SC':
       case 'SCN':
         st.strokeColor = rawOp(op);
+        if (!op.operator.startsWith('SC')) st.strokeSpace = undefined;
         break;
       case 'CS':
+        st.strokeSpace = rawOp(op);
         // Stroke color space change — stroke color no longer reliable; reset.
         st.strokeColor = undefined;
         break;
@@ -1184,6 +1188,7 @@ function walkTextOps(ops: CsOp[], advanceOf?: AdvanceReader): { found: TextOpInf
         ...(st.textRise !== 0 ? { textRise: st.textRise } : {}),
         ...(st.fillSpace !== undefined ? { fillSpace: st.fillSpace } : {}),
         ...(st.strokeColor !== undefined ? { strokeColor: st.strokeColor } : {}),
+        ...(st.strokeSpace !== undefined ? { strokeSpace: st.strokeSpace } : {}),
         ...(st.lineWidth !== undefined ? { lineWidth: st.lineWidth } : {}),
         ...(tilted ? { tilted: true as const } : {}),
         ...(st.extGStateName !== undefined ? { extGStateName: st.extGStateName } : {}),
@@ -3005,7 +3010,7 @@ export async function replaceTextAt(
       originX: target.origin.x, originY: target.origin.y, showOperand,
       charSpacing: target.charSpacing, wordSpacing: target.wordSpacing,
       hScale: target.hScale, textRise: target.textRise,
-      renderMode: target.renderMode, strokeColor: target.strokeColor,
+      renderMode: target.renderMode, strokeColor: strokeColorOf(target, found.xObjectName !== undefined),
       lineWidth: target.lineWidth, gsName, textMatrix: target.textMatrix,
       dashPattern: target.dashPattern, lineCap: target.lineCap, lineJoin: target.lineJoin,
     });
@@ -3045,6 +3050,17 @@ export async function replaceTextAt(
   // there is nothing to warn about → return plain `true`. Path 1/2 also return
   // `true` (original font kept); refuse paths return `false`.
   return byteSwapUnsafe ? 'substituted' : true;
+}
+
+/**
+ * The operators that set the target's stroke colour again, its space first: a bare `1 SCN` is read in whatever space is
+ * on, and that is DeviceGray at the start of a page. An outline that sets no colour is black on a page, whatever a
+ * later line left on; in a form it takes the colour of the page that draws it, which the form's stream cannot name.
+ */
+function strokeColorOf(target: TextOpInfo, inForm: boolean): string | undefined {
+  const set = [target.strokeSpace, target.strokeColor].filter(Boolean).join('\n');
+  if (set) return set;
+  return [1, 2, 5, 6].includes(target.renderMode ?? 0) && !inForm ? '0 G' : undefined;
 }
 
 /**

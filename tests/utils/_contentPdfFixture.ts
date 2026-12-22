@@ -59,6 +59,25 @@ export async function shownText(source: PDFDocument | Uint8Array): Promise<Shown
   }
 }
 
+/** The stroke colour in force at each show op of page 1, as pdf.js resolves it. */
+export async function strokesOf(doc: PDFDocument): Promise<string[]> {
+  const task = pdfjs.getDocument({ data: await doc.save(), verbosity: 0 });
+  try {
+    const { fnArray, argsArray } = await (await (await task.promise).getPage(1)).getOperatorList();
+    const out: string[] = [], stack: string[] = [];
+    let stroke = '#000000';
+    fnArray.forEach((fn: number, i: number) => {
+      if (fn === pdfjs.OPS.save) stack.push(stroke);
+      else if (fn === pdfjs.OPS.restore) stroke = stack.pop() ?? stroke;
+      else if (fn === pdfjs.OPS.setStrokeRGBColor) [stroke] = argsArray[i];
+      else if (fn === pdfjs.OPS.showText) out.push(stroke);
+    });
+    return out;
+  } finally {
+    await task.destroy();
+  }
+}
+
 /** The page's decoded content, as a byte string. */
 export function pageStream(doc: PDFDocument): string {
   const c = doc.getPage(0).node.Contents();

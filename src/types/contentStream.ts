@@ -80,6 +80,8 @@ export interface TextOpInfo {
    * stroke color preceded the show op (F2).
    */
   strokeColor?: string;
+  /** The `CS` op `strokeColor` (or, with none, the outline) is drawn in; absent for a device colour. */
+  strokeSpace?: string;
   /** Active line width (`w`) when this op was shown — re-emitted by a Path-3 redraw
    * so stroked text keeps its outline weight. Absent when left at the default (F2). */
   lineWidth?: number;
