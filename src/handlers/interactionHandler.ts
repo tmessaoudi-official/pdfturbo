@@ -16,6 +16,8 @@ interface PendingDrag {
 
 /** Nudges closer together than this are one run, hence one undo step (a held key is one run whatever its first delay). */
 const NUDGE_PAUSE_MS = 500;
+/** The smallest width or height a resize leaves. */
+const MIN_SIZE = 5;
 
 export class InteractionHandler {
   private app: IAppContext;
@@ -28,8 +30,7 @@ export class InteractionHandler {
   private offsetY = 0;
   private startX = 0;
   private startY = 0;
-  private startWidth = 0;
-  private startHeight = 0;
+  private _startBox = { x: 0, y: 0, width: 0, height: 0 };
   private _beforeState: Record<string, unknown> | null = null;
   private _pendingDrag: PendingDrag | null = null;
   private static readonly _DRAG_THRESHOLD = 5;
@@ -155,7 +156,7 @@ export class InteractionHandler {
     this._activePointerId = e.pointerId;
     this._beforeState = this._captureState(element);
     this.startX = e.clientX; this.startY = e.clientY;
-    this.startWidth = element.width; this.startHeight = element.height;
+    this._startBox = { x: element.x, y: element.y, width: element.width, height: element.height };
     try { (e.target as Element).setPointerCapture(e.pointerId); } catch { /* pointer already released */ }
     e.preventDefault(); e.stopPropagation();
   }
@@ -226,28 +227,69 @@ export class InteractionHandler {
     }
   }
 
+  /**
+   * The corner under the handle follows the pointer and the one across from it stays put, whatever the turn. A turned box is
+   * drawn turned about its centre, and growing it moves the centre, so x/y change with the size (not at 0°).
+   */
   private resize(e: PointerEvent): void {
     const el = this.currentElement;
     if (!el) return;
-    const canvas = this.app.renderer.canvas;
+    const start = this._startBox;
     const scale = this.app.zoomScale;
-    const deltaX = (e.clientX - this.startX) / scale;
-    const deltaY = (e.clientY - this.startY) / scale;
-    const minW = 5, minH = 5;
-    const page = cssSize(canvas);
-    const maxW = (page.width  / scale) - el.x;
-    const maxH = (page.height / scale) - el.y;
-    if (e.shiftKey && this.startWidth > 0 && this.startHeight > 0) {
-      const scaleX = Math.max(minW, this.startWidth  + deltaX) / this.startWidth;
-      const scaleY = Math.max(minH, this.startHeight + deltaY) / this.startHeight;
-      const s = Math.max(scaleX, scaleY);
-      el.width  = Math.min(this.startWidth  * s, maxW);
-      el.height = Math.min(this.startHeight * s, maxH);
+    const dx = (e.clientX - this.startX) / scale, dy = (e.clientY - this.startY) / scale;
+    // Exact at a quarter turn: a cosine of 6e-17 there would read as a side the page edge limits.
+    const exact = (n: number): number => (Math.abs(n) < 1e-9 ? 0 : n);
+    const rad = (el.rotation || 0) * Math.PI / 180, cos = exact(Math.cos(rad)), sin = exact(Math.sin(rad));
+    // The pointer's movement along the box's own width and height.
+    const wantW = Math.max(MIN_SIZE, start.width + dx * cos + dy * sin);
+    const wantH = Math.max(MIN_SIZE, start.height - dx * sin + dy * cos);
+
+    const limits = this._resizeLimits(start, cos, sin);
+    let width = wantW, height = wantH;
+    if (e.shiftKey && start.width > 0 && start.height > 0) {
+      const s = Math.min(Math.max(wantW / start.width, wantH / start.height),
+        ...limits.map(l => l.max / (l.w * start.width + l.h * start.height)));
+      width = start.width * s;
+      height = start.height * s;
     } else {
-      el.width  = Math.min(Math.max(minW, this.startWidth  + deltaX), maxW);
-      el.height = Math.min(Math.max(minH, this.startHeight + deltaY), maxH);
+      for (const l of limits) {
+        // Past an edge the corner goes to the nearest point the page allows, so it slides along that edge.
+        const over = l.w * width + l.h * height - l.max;
+        if (over <= 0) continue;
+        const n = l.w * l.w + l.h * l.h;
+        width -= l.w * over / n;
+        height -= l.h * over / n;
+        if (l.w === 0 || l.h === 0) continue; // one side only: `max` already leaves it MIN_SIZE
+        if (width < MIN_SIZE) { width = MIN_SIZE; height = (l.max - l.w * width) / l.h; }
+        else if (height < MIN_SIZE) { height = MIN_SIZE; width = (l.max - l.h * height) / l.w; }
+      }
     }
+    const growW = (width - start.width) / 2, growH = (height - start.height) / 2;
+    el.width = width;
+    el.height = height;
+    el.x = start.x + growW * (cos - 1) - growH * sin;
+    el.y = start.y + growW * sin + growH * (cos - 1);
     this._applyLiveUpdate();
+  }
+
+  /**
+   * How far each page edge lets a box grow from its fixed corner: `w * width + h * height <= max`. Every weight is >= 0,
+   * so meeting one limit by shrinking never breaks another; those on one side alone come first, or the one that holds both
+   * would give up more than it has to. A box already past an edge (turning is not stopped there) keeps the size it has.
+   */
+  private _resizeLimits(start: { x: number; y: number; width: number; height: number }, cos: number, sin: number): { w: number; h: number; max: number }[] {
+    const page = cssSize(this.app.renderer.canvas), scale = this.app.zoomScale;
+    const fixedX = start.x + (start.width * (1 - cos) + start.height * sin) / 2;
+    const fixedY = start.y + (start.height * (1 - cos) - start.width * sin) / 2;
+    const pos = (n: number): number => Math.max(0, n);
+    return [
+      { w: pos(cos), h: pos(-sin), max: page.width / scale - fixedX },
+      { w: pos(-cos), h: pos(sin), max: fixedX },
+      { w: pos(sin), h: pos(cos), max: page.height / scale - fixedY },
+      { w: pos(-sin), h: pos(-cos), max: fixedY },
+    ].filter(l => l.w > 0 || l.h > 0)
+      .map(l => ({ ...l, max: Math.max(l.max, l.w * Math.max(start.width, MIN_SIZE) + l.h * Math.max(start.height, MIN_SIZE)) }))
+      .sort((a, b) => a.w * a.h - b.w * b.h);
   }
 
   handlePointerUp(e: PointerEvent): void {
