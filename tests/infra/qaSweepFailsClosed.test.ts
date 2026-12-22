@@ -24,6 +24,12 @@ describe('qa-sweep fails closed', () => {
     expect(sweep.match(/await saves\(pg, \(\) => pg\.click\('#downloadBtn'\), '%PDF-'\)/g)).toHaveLength(4);
   });
 
+  it('the shortcuts are read from the help table, and the app is reloaded with the network off', () => {
+    expect(sweep).toContain("pg.$$eval('#helpModal tr td:first-child'");
+    expect(sweep).toContain('await offlinePass(ctx);');
+    expect(sweep).toContain('await ctx.setOffline(true);');
+  });
+
   it('the four information pages are opened', () => {
     expect(sweep).toContain('await staticPagesPass(ctx);');
     for (const p of ['accessibility', 'privacy', 'terms', 'mentions-legales']) expect(sweep).toContain(`'${p}'`);

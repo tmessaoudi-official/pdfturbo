@@ -652,3 +652,7 @@ bytes, one scenario saves a file from six of the export menu's buttons (never re
 information pages are opened and audited in three languages. The first run found four contrast failures, a missing icon and
 two Label-in-Name buttons in the find bar, all fixed the same day. **XFDF writes elements only: pen strokes are not in it**, so
 that scenario draws a highlight. Wiring pinned by `tests/infra/qaSweepFailsClosed.test.ts`.
+Same day: every row of the help table is pressed for real (the rows are read from the dialog, so a new shortcut without a
+check fails; sabotage: K dead and Shift = 5 px were both reported), and the built app is reloaded and draws a PDF with the
+network off (sabotage: no `.js` in the precache reds it). A key sent within one frame of closing a dialog goes to its hidden
+field: wait for the focus to leave.

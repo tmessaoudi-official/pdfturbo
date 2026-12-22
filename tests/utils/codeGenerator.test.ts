@@ -3,7 +3,7 @@
  * bwip-js is fully mocked (ESM namespace cannot be spied on).
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { CodeFormat } from '../../src/utils/codeGenerator';
 
 // Must be called before any import that pulls in bwip-js — Vitest hoists vi.mock calls.
@@ -88,30 +88,24 @@ describe('getCodeFormat', () => {
 // ── dataUriToBlobUrl ──────────────────────────────────────────────────────────
 
 describe('dataUriToBlobUrl', () => {
-  it('converts a data: URI to a blob: URL', async () => {
-    const { dataUriToBlobUrl } = await import('../../src/utils/codeGenerator');
-    // 1×1 transparent PNG in base64
-    const dataUri = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-    const blobUrl = dataUriToBlobUrl(dataUri);
-    expect(blobUrl).toMatch(/^blob:/);
-    URL.revokeObjectURL(blobUrl);
+  // What the function hands to the browser is the Blob, so the Blob is what these read: its type and its bytes. The
+  // browser's own createObjectURL stays out of it (vitest's stand-in cannot read a Blob of jsdom 31.3, toolchain.md).
+  let handed: Blob[] = [];
+  beforeEach(() => {
+    handed = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => { handed.push(b as Blob); return `blob:test/${handed.length}`; });
   });
+  afterEach(() => { vi.restoreAllMocks(); });
 
-  it('extracts the MIME type correctly from the data URI header', async () => {
+  it.each([
+    ['a PNG', 'data:image/png;base64,iVBORw0KGgo=', 'image/png', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
+    ['a JPEG', 'data:image/jpeg;base64,/9j/4AAQ', 'image/jpeg', [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]],
+    ['no type: octet-stream', 'data:;base64,dGVzdA==', 'application/octet-stream', [0x74, 0x65, 0x73, 0x74]],
+  ])('%s keeps its type and every byte', async (_name, uri, type, bytes) => {
     const { dataUriToBlobUrl } = await import('../../src/utils/codeGenerator');
-    // We cannot directly inspect the Blob's type from a blob: URL in jsdom,
-    // but we can verify the function returns a valid blob URL without throwing.
-    const dataUri = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFgABAQEAAAAAAAAAAAAAAAAABgUE/8QAIhAAAQMEAgMAAAAAAAAAAAAAAQIDBAAFERIhMUH/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AoOo6tarUZcjDFuFpRQEALb4lJIBPnNVc0baqS4tlk4kkNtqCQo+ySQBn7oopAP/Z';
-    const blobUrl = dataUriToBlobUrl(dataUri);
-    expect(blobUrl).toMatch(/^blob:/);
-    URL.revokeObjectURL(blobUrl);
-  });
-
-  it('falls back to octet-stream for malformed MIME in data URI', async () => {
-    const { dataUriToBlobUrl } = await import('../../src/utils/codeGenerator');
-    const dataUri = 'data:;base64,dGVzdA==';
-    const blobUrl = dataUriToBlobUrl(dataUri);
-    expect(blobUrl).toMatch(/^blob:/);
-    URL.revokeObjectURL(blobUrl);
+    expect(dataUriToBlobUrl(uri)).toBe('blob:test/1');
+    expect(handed).toHaveLength(1);
+    expect(handed[0].type).toBe(type);
+    expect([...new Uint8Array(await handed[0].arrayBuffer())]).toEqual(bytes);
   });
 });

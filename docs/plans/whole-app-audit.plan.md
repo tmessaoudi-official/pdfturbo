@@ -97,7 +97,7 @@ panel on a frozen commit (cap 5 rounds).
 | core-7 | P2 | History eviction destroys a pdf.js document that a later command still needs | `src/core/commands/sourcePdfCmds.ts` | 1/1 | todo |
 | core-8 | P2 | A rotated element jumps when a drag starts | `src/handlers/interactionHandler.ts` | 1/1 | todo |
 | core-9 | P2 | Dragging in the colour picker fills the undo stack and evicts earlier work | `src/ui/binders/formattingBinder.ts` | 1/1 | todo |
-| evidence-15 | P2 | What no automated check covers (named list) | `tests/ui/keyboardBinder.test.ts` | 1/1 | partial: (3) (6) (8) done, (5) six of the menu |
+| evidence-15 | P2 | What no automated check covers (named list) | `tests/ui/keyboardBinder.test.ts` | 1/1 | partial: (1) (3) (6) (7) (8) done, (5) six of the menu |
 | evidence-3 | P2 | In Arabic, copying the page-range example into Extract pages selects no pages | `src/utils/pageRange.ts` | 1/1 | todo |
 | evidence-4 | P2 | Keyboard nudge is neither undoable nor saved | `src/ui/binders/keyboardBinder.ts` | 1/1 | todo |
 | evidence-5 | P2 | README says the eraser does not affect annotation elements; it deletes them, redactions included | `README.md` | 1/1 | ask |

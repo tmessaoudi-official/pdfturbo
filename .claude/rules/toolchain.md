@@ -113,10 +113,13 @@ a missing feature, ask who else has that browser before calling it the environme
 
 ### `jsdom` is held at 30.0.x — vitest 5.0.2's Blob shim cannot read 30.1's Blob (2026-09-29)
 
-**HELD AGAIN 2026-12-22 — `jsdom` `~31.2.0`.** jsdom 31.3.0 moved `lib/generated/idl/utils.js`, the file vitest 5.1.2 (its
-latest) reads `implForWrapper` from, so the same three `codeGenerator` cases throw « Vitest cannot read the bytes of a
-jsdom Blob ». 31.2.0 still has the file (measured: `implForWrapper(blob)` returns the impl on 31.1.0 and 31.2.0,
-MODULE_NOT_FOUND on 31.3.0). Dev-only. Go back to `^` when a vitest release passes those three on the newest jsdom.
+**RESOLVED FOR GOOD 2026-12-22 — `jsdom` ^31.3.0, no hold.** jsdom 31.3.0 moved `lib/generated/idl/utils.js`, the file
+vitest 5.1.2 (its latest) reads `implForWrapper` from, so the three `codeGenerator` cases threw « Vitest cannot read the
+bytes of a jsdom Blob » and jsdom was held at `~31.2.0` for a few hours. Only `URL.createObjectURL(<jsdom Blob>)`, a jsdom
+Blob in a `Request`/`fetch` body and `FormData` go through that shim, and those three cases were the suite's only users.
+They could not read what they asserted on (« we cannot directly inspect the Blob's type »): they now capture the Blob handed to
+`createObjectURL` and check its type and bytes. **A new test that passes a jsdom Blob to `createObjectURL` or `fetch` meets
+the same error until a vitest release reads jsdom 31.3**: capture the Blob the same way, never hold jsdom back for it.
 
 **RESOLVED 2026-11-10 — `jsdom` ^31.0.0, the `undici` override dropped.** vitest 5.1.0 reads a Blob's bytes through
 jsdom's own `implForWrapper` (`jsdom/lib/generated/idl/utils.js`) and keeps the own-symbol lookup only for jsdom < 30.1,

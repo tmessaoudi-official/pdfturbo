@@ -141,7 +141,7 @@ async function generateStyledQR(data: string, opts: QRStyleOptions): Promise<str
 /** Converts a data: URI to a short-lived blob: URL for use in XHR-based image loaders. */
 export function dataUriToBlobUrl(dataUri: string): string {
   const [header, b64] = dataUri.split(',');
-  const mime = header.match(/:(.*?);/)?.[1] ?? 'application/octet-stream';
+  const mime = header.match(/:(.*?);/)?.[1] || 'application/octet-stream';
   const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   return URL.createObjectURL(new Blob([bytes], { type: mime }));
 }

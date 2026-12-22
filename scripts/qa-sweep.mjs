@@ -205,6 +205,7 @@ async function main() {
   // (see "RESET IN-PAGE, NEVER BY NAVIGATION" below), and the pad page loads no pdf.js at all.
   await padPass(ctx, page);
   await staticPagesPass(ctx);
+  await offlinePass(ctx);
 
   // ── the editor on phone screens (mobile-editor-layout step 4) ───────────────────
   if (PHONE) {
@@ -651,6 +652,147 @@ async function main() {
         },
       },
       {
+        name: 'every shortcut in the help table does what it says',
+        // Real key presses against the app. The rows are read from the help dialog, so a shortcut added there without a
+        // check here fails, and so does one removed from it.
+        run: async (pg) => {
+          const badges = JSON.parse(readFileSync('locales/en.json', 'utf8')).badge;
+          const until = async (what, fn, arg) => {
+            await pg.waitForFunction(fn, arg, { timeout: 5_000 }).catch(() => { throw new Error(what); });
+          };
+          const badge = (text) => until(`the mode is not "${text}"`, t => document.getElementById('modeBadge').textContent === t, text);
+          const open = (id, want) => until(`#${id} did not ${want ? 'open' : 'close'}`,
+            ([i, w]) => document.getElementById(i).checkVisibility() === w, [id, want]);
+          const mode = (key, name) => async () => {
+            await pg.keyboard.press(key);
+            await badge(badges[name]);
+            await pg.keyboard.press(key); // the same key puts the tool away
+            await badge(badges.select);
+          };
+          const dialog = (key, id) => async () => {
+            await pg.keyboard.press(key);
+            await open(id, true);
+            await pg.keyboard.press('Escape');
+            await open(id, false);
+            // Chrome takes the focus off a hidden field one frame later; a key pressed inside that frame still goes to the
+            // field. No person types that fast, this driver does.
+            await until(`the focus stayed in #${id}`, i => !document.getElementById(i).contains(document.activeElement), id);
+          };
+          const shapes = () => pg.locator('.shape-element').count();
+          const shapeCount = (want) => until(`expected ${want} shape(s)`, k => document.querySelectorAll('.shape-element').length === k, want);
+          const at = () => pg.$eval('.shape-element.selected', e => ({ x: parseFloat(e.style.left), y: parseFloat(e.style.top) }));
+          const nudge = async (prefix, step) => {
+            for (const [key, dx, dy] of [['ArrowRight', 1, 0], ['ArrowDown', 0, 1], ['ArrowLeft', -1, 0], ['ArrowUp', 0, -1]]) {
+              const a = await at();
+              await pg.keyboard.press(prefix + key);
+              await until(`${prefix}${key} did not move the shape`, p => {
+                const e = document.querySelector('.shape-element.selected');
+                return e && (parseFloat(e.style.left) !== p.x || parseFloat(e.style.top) !== p.y);
+              }, a);
+              const b = await at();
+              const [mx, my] = [b.x - a.x, b.y - a.y];
+              if (Math.sign(mx) !== dx || Math.sign(my) !== dy) throw new Error(`${prefix}${key} moved the shape by ${mx}, ${my}`);
+              nudge.sizes[step] = Math.max(Math.abs(mx), Math.abs(my));
+            }
+          };
+          nudge.sizes = {};
+          // Listened for before any key: the driver starts catching file dialogs a moment after it is asked to.
+          const chosen = new Promise((yes) => { pg.once('filechooser', yes); });
+          const pageIs = (want) => until(`not on page ${want}`, k => document.getElementById('pageInput').value === String(k), want);
+
+          const rows = {
+            'T': mode('t', 'addText'),
+            'S': async () => { await dialog('s', 'signatureModal')(); await badge(badges.select); },
+            'I': async () => {
+              await pg.keyboard.press('i');
+              const chooser = await Promise.race([chosen, new Promise((_, no) => { setTimeout(no, 5_000, new Error('no file dialog')); })]);
+              if (await chooser.element().getAttribute('id') !== 'addImageInput') throw new Error('the wrong file dialog opened');
+            },
+            'A': mode('a', 'drawArrow'),
+            'R': mode('r', 'drawRect'),
+            'C': mode('c', 'drawEllipse'),
+            'B': mode('b', 'fillBucket'),
+            'D / F': async () => { await mode('d', 'drawFreehand')(); await mode('f', 'drawFreehand')(); },
+            'E': mode('e', 'drawErase'),
+            'H': mode('h', 'drawHighlight'),
+            'N': mode('n', 'addComment'),
+            'X': mode('x', 'editText'),
+            'K': mode('k', 'drawRedaction'),
+            'W': dialog('w', 'watermarkModal'),
+            'Q': dialog('q', 'codeModal'),
+            'P': mode('p', 'crop'),
+            'Esc': async () => {
+              await pg.keyboard.press('r');
+              await badge(badges.drawRect);
+              await pg.keyboard.press('Escape');
+              await badge(badges.select);
+            },
+            '←↑→↓': async () => {
+              await pg.keyboard.press('r');
+              await dragOnCanvas(pg);
+              await pg.keyboard.press('Escape');
+              await pg.locator('.shape-element').first().click();
+              await until('a click did not select the shape', () => document.querySelector('.shape-element.selected'));
+              await nudge('', 1);
+            },
+            'Shift + ←↑→↓': async () => {
+              await nudge('Shift+', 10);
+              const ratio = nudge.sizes[10] / nudge.sizes[1];
+              if (Math.abs(ratio - 10) > 0.5) throw new Error(`Shift moved the shape ${ratio} times as far, expected 10`);
+            },
+            'Ctrl+C': async () => { await pg.keyboard.press('Control+c'); },
+            'Ctrl+V': async () => {
+              const had = await shapes();
+              await pg.keyboard.press('Control+v');
+              await shapeCount(had + 1); // also the proof that Ctrl+C copied
+            },
+            'Del / Backspace': async () => {
+              for (const key of ['Delete', 'Backspace']) {
+                const had = await shapes();
+                await pg.locator('.shape-element').first().click({ position: { x: 2, y: 2 } });
+                await until('a click did not select the shape', () => document.querySelector('.shape-element.selected'));
+                await pg.keyboard.press(key);
+                await shapeCount(had - 1).catch(() => { throw new Error(`${key} did not remove the shape`); });
+              }
+            },
+            'Ctrl+Z': async () => { await pg.keyboard.press('Control+z'); await shapeCount(1); },
+            'Ctrl+Y / Ctrl+Shift+Z': async () => {
+              await pg.keyboard.press('Control+y');
+              await shapeCount(0);
+              await pg.keyboard.press('Control+z');
+              await shapeCount(1);
+              await pg.keyboard.press('Control+Shift+z');
+              await shapeCount(0);
+            },
+            'Ctrl+F': dialog('Control+f', 'findBar'),
+            'Ctrl+← / Ctrl+→': async () => {
+              // The fixture has two pages; the crawl may have left either one open.
+              const from = Number(await pg.inputValue('#pageInput'));
+              const [there, back, step] = await pg.isEnabled('#nextPage') ? ['ArrowRight', 'ArrowLeft', 1] : ['ArrowLeft', 'ArrowRight', -1];
+              await pg.keyboard.press(`Control+${there}`);
+              await pageIs(from + step);
+              await pg.keyboard.press(`Control+${back}`);
+              await pageIs(from);
+            },
+            '?': async () => {
+              await pg.keyboard.press('?');
+              await open('helpModal', true);
+              await pg.keyboard.press('?');
+              await open('helpModal', false);
+            },
+          };
+          const listed = await pg.$$eval('#helpModal tr td:first-child', c => c.map(x => x.textContent.trim()));
+          const diff = [...listed.filter(k => !(k in rows)).map(k => `${k} (in the help, not tested)`),
+            ...Object.keys(rows).filter(k => !listed.includes(k)).map(k => `${k} (tested, not in the help)`)];
+          if (diff.length) throw new Error(`help table and this check differ: ${diff.join(', ')}`);
+          const broken = [];
+          for (const [key, check] of Object.entries(rows)) {
+            await check().catch((e) => { broken.push(`${key}: ${String(e.message).split('\n')[0]}`); });
+          }
+          if (broken.length) throw new Error(broken.join(' | '));
+        },
+      },
+      {
         name: 'signature: draw → full screen → exit → clear → cancel',
         // R4-3 (ruled 2026-11-12 22:57). With the phonePad flag ON the crawl reaches the ✍ modal's Sign on phone and
         // Import image, and the unwind after that leaf presses Escape, which CLOSES the modal — so the crawl finds
@@ -890,6 +1032,46 @@ async function staticPagesPass(ctx) {
     }
   }
   await pg.close().catch(() => {});
+}
+
+/**
+ * The installed app with the network off: it opens, and a PDF is drawn. Needs the built worker (padPass has waited for
+ * it by now); on a dev server there is none and padPass has already recorded that.
+ */
+async function offlinePass(ctx) {
+  const pg = await ctx.newPage();
+  const errors = [];
+  pg.on('pageerror', e => errors.push(`uncaught: ${e.message}`));
+  try {
+    await pg.goto(URL_, { waitUntil: 'load', timeout: 30_000 });
+    // The first visit registers the worker without being controlled by it; the next load is.
+    if (!(await pg.evaluate(async () => Boolean(await navigator.serviceWorker?.getRegistration())))) {
+      record(REQUIRE_SW ? 'FAIL' : 'SKIP', 'offline', 'no service worker is registered (dev server)');
+      return;
+    }
+    await ctx.setOffline(true);
+    // The control: without it, a harness that failed to cut the network would pass this check for nothing.
+    if (await pg.evaluate(() => fetch('./robots-offline-probe.txt', { cache: 'no-store' }).then(() => true, () => false))) {
+      throw new Error('the network was still reachable, so nothing was tested');
+    }
+    await pg.reload({ waitUntil: 'load', timeout: 30_000 });
+    await pg.setInputFiles('#fileInput', resolve(FIXTURE));
+    const drawn = await pg.waitForFunction(() => {
+      const c = document.querySelector('#canvasContainer canvas');
+      if (!c || !c.width || document.getElementById('progress-overlay')?.classList.contains('active')) return false;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      for (let i = 0; i < d.length; i += 4) if (d[i + 3] === 255 && d[i] + d[i + 1] + d[i + 2] < 300) return true;
+      return false;
+    }, null, { timeout: 30_000 }).then(() => true).catch(() => false);
+    await pg.screenshot({ path: join(OUT, '002-offline.png') });
+    record(drawn && !errors.length ? 'PASS' : 'FAIL', 'offline',
+      errors.join(' | ') || (drawn ? 'reloaded and drew a PDF with the network off' : 'no page was drawn with the network off'), '002-offline.png');
+  } catch (e) {
+    record('FAIL', 'offline', String(e.message).split('\n')[0]);
+  } finally {
+    await ctx.setOffline(false);
+    await pg.close().catch(() => {});
+  }
 }
 
 async function finish(browser) {
