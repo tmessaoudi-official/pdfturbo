@@ -573,7 +573,8 @@ export class TextEditHandler {
     input.spellcheck = false;
 
     const zoom = app.zoomScale;
-    const fontPx = Math.max(10, Math.round(opts.fontSize * zoom));
+    // An iPhone zooms into a field whose text is under 16 px, and that zoom pushes the end of the box off the screen.
+    const fontPx = Math.max(isPhoneUi() ? 16 : 10, Math.round(opts.fontSize * zoom));
     const psName     = extractPsName(opts.fontName);
     const baseFontName = getPageFontBaseName(opts.libDoc, opts.pageIndex, opts.fontKey);
     const combined = `${psName} ${opts.pdfjsFontFamily} ${baseFontName}`;
@@ -581,7 +582,8 @@ export class TextEditHandler {
     const italic = /italic|oblique/i.test(combined);
     const fontFamily = psNameToCssFontFamily(combined);
     input.style.font = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fontPx}px ${fontFamily}`;
-    input.style.minWidth = `${Math.max(160, Math.round(opts.originalText.length * fontPx * 0.6))}px`;
+    const textWidth = Math.max(160, Math.round(opts.originalText.length * fontPx * 0.6));
+    input.style.minWidth = `${textWidth}px`;
 
     // A1: capture the overlay context NOW (geometry from the matched origin +
     // colors sampled from the canvas), while the original is still on screen. If
@@ -638,12 +640,18 @@ export class TextEditHandler {
     ui.colorInput.value = originalColorHex;
 
     const rect = app.ui.canvas.getBoundingClientRect();
-    if (opts.box.rotation === 0) {
-      input.style.left = `${rect.left + opts.box.annX * zoom}px`;
-      input.style.top = `${rect.top + opts.box.annY * zoom - 4}px`;
-    } else {
-      input.style.left = `${e.clientX}px`;
-      input.style.top = `${e.clientY - fontPx}px`;
+    const level = opts.box.rotation === 0;
+    const left = level ? rect.left + opts.box.annX * zoom : e.clientX;
+    input.style.left = `${left}px`;
+    input.style.top = `${level ? rect.top + opts.box.annY * zoom - 4 : e.clientY - fontPx}px`;
+    if (isPhoneUi()) {
+      // The box is fixed, so nothing scrolls its end into view: it is kept between the edges of the screen, and longer
+      // text scrolls inside it. The style does the sum, not this code, so it still holds after the phone is turned.
+      const edge = (side: 'left' | 'right'): string => `max(8px, env(safe-area-inset-${side}))`;
+      const width = `min(max(${textWidth}px, 10em), 100vw - ${edge('left')} - ${edge('right')})`;
+      input.style.minWidth = '0';
+      input.style.width = width;
+      input.style.left = `clamp(${edge('left')}, ${left}px, 100vw - ${edge('right')} - ${width})`;
     }
 
     // B1: during a true content-stream edit nothing is a selected TextElement, so the
