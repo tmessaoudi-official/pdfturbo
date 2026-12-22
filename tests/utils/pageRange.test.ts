@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parsePageRange } from '../../src/utils/pageRange';
+import { parsePageRange, unreadablePageParts } from '../../src/utils/pageRange';
 import en from '../../locales/en.json';
 import fr from '../../locales/fr.json';
 import ar from '../../locales/ar.json';
@@ -44,5 +44,22 @@ describe('parsePageRange', () => {
     expect(parsePageRange('', 10)).toEqual([]);
     expect(parsePageRange('   ', 10)).toEqual([]);
     expect(parsePageRange('foo,-,9-', 10)).toEqual([]);
+  });
+});
+
+describe('unreadablePageParts', () => {
+  it('names the parts that are neither a page nor a range, as they were typed', () => {
+    expect(unreadablePageParts('1, x, 3')).toEqual(['x']);
+    expect(unreadablePageParts('1/3, 2 - , ٣ص، 5')).toEqual(['1/3', '2 -', '٣ص']);
+  });
+
+  it('finds nothing in a list that reads, empty parts and pages the document lacks included', () => {
+    expect(unreadablePageParts(' 2 - 4 ,, ١-٣؛ 99 ')).toEqual([]);
+    expect(unreadablePageParts('')).toEqual([]);
+  });
+
+  it('two numbers with only a space between them are not one page', () => {
+    expect(parsePageRange('1 3', 20)).toEqual([]);
+    expect(unreadablePageParts('1 3, 5')).toEqual(['1 3']);
   });
 });

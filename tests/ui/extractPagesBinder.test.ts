@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
 import { bindExtractPagesModal, type ExtractPagesHost } from '../../src/ui/binders/extractPagesBinder';
+import { initI18n, t } from '../../src/utils/i18n';
 
 function mountModal() {
   document.body.innerHTML = `
@@ -11,10 +12,11 @@ function mountModal() {
     </div>`;
 }
 
-function host(pageCount: number): ExtractPagesHost & { downloadPageRange: ReturnType<typeof vi.fn> } {
+function host(pageCount: number): ExtractPagesHost & { downloadPageRange: ReturnType<typeof vi.fn>; reportError: { warn: Mock<ExtractPagesHost['reportError']['warn']> } } {
   return {
     documentModel: { pageCount },
     downloadPageRange: vi.fn(() => Promise.resolve()),
+    reportError: { warn: vi.fn<ExtractPagesHost['reportError']['warn']>() },
     ui: { extractPagesBtn: document.getElementById('extractPagesBtn') as HTMLButtonElement },
   };
 }
@@ -68,5 +70,30 @@ describe('bindExtractPagesModal', () => {
     input().value = '1-99';
     $('extractPagesConfirmBtn').click();
     expect(app.downloadPageRange).toHaveBeenCalledWith([0, 1, 2]);
+  });
+
+  it('a part it cannot read is named, and nothing is exported until it is corrected', () => {
+    const app = host(10);
+    bindExtractPagesModal(app);
+    app.ui.extractPagesBtn.click();
+    input().value = '1, x, 3, 4&5';
+    $('extractPagesConfirmBtn').click();
+    expect(app.downloadPageRange).not.toHaveBeenCalled();
+    expect(app.reportError.warn).toHaveBeenCalledWith('toast.extractUnreadable', { parts: 'x, 4&5' });
+    expect(modal().style.display).toBe('flex');
+    expect(input().value).toBe('1, x, 3, 4&5');
+    expect(document.activeElement).toBe(input());
+
+    input().value = '1, 3';
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(app.downloadPageRange).toHaveBeenCalledWith([0, 2]);
+    expect(modal().style.display).toBe('none');
+  });
+
+  it('the message shows the part as it was typed, in every language', async () => {
+    for (const lng of ['en', 'fr', 'ar']) {
+      await initI18n({ lng });
+      expect(t('toast.extractUnreadable', { parts: '4&5' })).toContain('4&5');
+    }
   });
 });

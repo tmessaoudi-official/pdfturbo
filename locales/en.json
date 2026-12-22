@@ -602,6 +602,7 @@
     "pdfSaved": "Saved to {{name}}",
     "extractDone": "Extracted {{count}} page(s)",
     "extractNoPages": "No valid pages in that range",
+    "extractUnreadable": "Not understood: {{- parts}}. Use page numbers and ranges, like 1-3, 5",
     "formValueDropped": "{{count}} form value(s) didn't match the field's options and were skipped",
     "charsNotDrawn": "These characters could not be drawn and are printed as “?”: {{chars}}",
     "tableExtracted": "Table extracted — {{rows}} rows × {{cols}} columns",
