@@ -2012,15 +2012,16 @@ function writeBack(doc: PDFDocument, pageIndex: number, found: EditTarget, appen
   return true;
 }
 
-/** The entries of a marked-content property list that repeat, in clear, the text the marks enclose. */
+/** The entries of a marked-content property list, or of a structure element, that repeat in clear the text it encloses. */
 const REPLACEMENT_TEXT_KEYS = new Set(['/ActualText', '/Alt', '/E']);
 const isReplacementTextKey = (raw: string): boolean =>
   REPLACEMENT_TEXT_KEYS.has(raw.replace(/#([0-9A-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))));
 
 /**
- * Drop /ActualText, /Alt and /E from every marked-content list around text the edit changed. A reader copies and reads
- * aloud that entry in place of the glyphs, so deleted text stayed in the file and replaced text still read as before.
- * The rest of the list (the /MCID the structure tree uses, /Lang …) stays. Call it once the ops are final.
+ * Drop /ActualText, /Alt and /E from every marked-content list around text the edit changed, and from the elements of
+ * the structure tree that hold it. A reader copies and reads aloud that entry in place of the glyphs, so deleted text
+ * stayed in the file and replaced text still read as before. The rest (the /MCID that ties the two, /Lang …) stays.
+ * Call it once the ops are final.
  */
 function dropReplacementText(doc: PDFDocument, pageIndex: number, found: EditTarget): void {
   const { ops, origSerialized, textOps, host, xObjectName } = found;
@@ -2036,30 +2037,82 @@ function dropReplacementText(doc: PDFDocument, pageIndex: number, found: EditTar
       else if (op.operator === 'EMC') open.pop();
       if (indices.includes(i)) for (const mark of open) around.add(mark);
     });
+    const mcids: number[] = [];
     for (const { operands: [, props] } of around) {
       if (props?.type === 'dict') {
         const tokens = tokenizeContentStream(props.raw.slice(2, -2));
         const kept: string[] = [];
         for (let i = 0; i < tokens.length; i += 2) {
+          if (tokens[i].raw === '/MCID') mcids.push(tokens[i + 1]?.value ?? -1);
           if (!isReplacementTextKey(tokens[i].raw)) kept.push(...tokens.slice(i, i + 2).map(t => t.raw));
         }
         if (kept.length < tokens.length) props.raw = `<<${kept.join(' ')}>>`;
       } else if (props?.type === 'name') {
         const lists = getStreamResources(doc, pageIndex, form)?.lookup(PDFName.of('Properties'));
         const list = lists instanceof PDFDict ? lists.lookup(PDFName.of(props.raw.slice(1))) : undefined;
-        if (list instanceof PDFDict) for (const key of list.keys()) if (isReplacementTextKey(key.asString())) list.delete(key);
+        if (!(list instanceof PDFDict)) continue;
+        const mcid = list.lookup(PDFName.of('MCID'));
+        if (mcid instanceof PDFNumber) mcids.push(mcid.asNumber());
+        deleteReplacementText(list);
       }
     }
+    const content = form ? getFormStream(doc, pageIndex, form)?.dict : doc.getPage(pageIndex).node;
+    if (content) for (const element of structureElements(doc, content, mcids)) deleteReplacementText(element);
   }
+}
+
+function deleteReplacementText(dict: PDFDict): void {
+  for (const key of dict.keys()) if (isReplacementTextKey(key.asString())) dict.delete(key);
+}
+
+/**
+ * The structure elements that hold the marked content `mcids` of a page, or of a form (`content` is the dictionary with
+ * the /StructParents), found through the /ParentTree, and every element above them: its text is part of theirs.
+ */
+function structureElements(doc: PDFDocument, content: PDFDict, mcids: number[]): Set<PDFDict> {
+  const out = new Set<PDFDict>();
+  const root = doc.catalog.lookup(PDFName.of('StructTreeRoot'));
+  const key = content.lookup(PDFName.of('StructParents'));
+  if (mcids.length === 0 || !(root instanceof PDFDict) || !(key instanceof PDFNumber)) return out;
+  const parents = numberTreeEntry(root.lookup(PDFName.of('ParentTree')), key.asNumber());
+  if (!(parents instanceof PDFArray)) return out;
+  for (const mcid of mcids) {
+    let element = Number.isInteger(mcid) && mcid >= 0 && mcid < parents.size() ? parents.lookup(mcid) : undefined;
+    while (element instanceof PDFDict && element !== root && !out.has(element)) {
+      out.add(element);
+      element = element.lookup(PDFName.of('P'));
+    }
+  }
+  return out;
+}
+
+/** The value a number tree (PDF 32000 §7.9.7) holds for `key`. */
+function numberTreeEntry(tree: PDFObject | undefined, key: number): PDFObject | undefined {
+  const nodes = new Set([tree]); // a set: a tree that names a node twice, or itself, is read once
+  for (const node of nodes) {
+    if (!(node instanceof PDFDict)) continue;
+    const nums = node.lookup(PDFName.of('Nums'));
+    for (let i = 0; nums instanceof PDFArray && i + 1 < nums.size(); i += 2) {
+      const n = nums.lookup(i);
+      if (n instanceof PDFNumber && n.asNumber() === key) return nums.lookup(i + 1);
+    }
+    const kids = node.lookup(PDFName.of('Kids'));
+    for (let i = 0; kids instanceof PDFArray && i < kids.size(); i++) nodes.add(kids.lookup(i));
+  }
+  return undefined;
 }
 
 /** The resources a page's stream, or a form's, resolves its names in. A form without its own uses the page's. */
 function getStreamResources(doc: PDFDocument, pageIndex: number, xObjectName?: string): PDFDict | undefined {
-  const page = doc.getPage(pageIndex).node.Resources();
-  const forms = xObjectName ? page?.lookup(PDFName.of('XObject')) : undefined;
-  const form = forms instanceof PDFDict && xObjectName ? forms.lookup(PDFName.of(xObjectName)) : undefined;
-  const own = form instanceof PDFRawStream ? form.dict.lookup(PDFName.of('Resources')) : undefined;
-  return own instanceof PDFDict ? own : page;
+  const own = xObjectName ? getFormStream(doc, pageIndex, xObjectName)?.dict.lookup(PDFName.of('Resources')) : undefined;
+  return own instanceof PDFDict ? own : doc.getPage(pageIndex).node.Resources();
+}
+
+/** The form XObject a page's resources name. */
+function getFormStream(doc: PDFDocument, pageIndex: number, xObjectName: string): PDFRawStream | undefined {
+  const forms = doc.getPage(pageIndex).node.Resources()?.lookup(PDFName.of('XObject'));
+  const form = forms instanceof PDFDict ? forms.lookup(PDFName.of(xObjectName)) : undefined;
+  return form instanceof PDFRawStream ? form : undefined;
 }
 
 /** How far a text op is from a point on the page. */

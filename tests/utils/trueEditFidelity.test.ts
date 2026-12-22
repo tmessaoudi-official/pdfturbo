@@ -4,7 +4,7 @@
  * /ActualText. Every position and string comes from pdf.js (`shownText`), never from the engine under test.
  */
 import { describe, it, expect } from 'vitest';
-import { PDFDocument, PDFDict, PDFName, PDFString } from '@cantoo/pdf-lib';
+import { PDFArray, PDFDocument, PDFDict, PDFName, PDFRawStream, PDFString } from '@cantoo/pdf-lib';
 import {
   replaceTextAt, deleteTextAt, addDecorationAt, changeSizeAt, changeColorAt, getEditableTextAt, findTextOpAt, isByteSwapUnsafeFont, locateTextOps, groupOps, tokenizeContentStream,
 } from '../../src/utils/contentStreamEditor';
@@ -437,6 +437,67 @@ describe('/ActualText around edited text (trueedit-11)', () => {
     const doc = await loadContentPdf('/Span <</ActualText (Jane Secret)>> BDC q /Fm0 Do Q EMC', { form: { content: span('<</ActualText (Jane Secret)>>') } });
     expect(await deleteTextAt(doc, 0, at(72, 700))).toBe(true);
     expect(await everyByte(doc)).not.toContain('Jane Secret');
+  });
+
+  /** Tag marked content 3 and 4 of the page (or of its form) with a P each, both in one Sect. Every element repeats a text. */
+  const tagged = (doc: PDFDocument, form = false, nested = false) => {
+    const ctx = doc.context;
+    const [root, sect, p3, p4] = [ctx.nextRef(), ctx.nextRef(), ctx.nextRef(), ctx.nextRef()];
+    const texts = (t: string) => ({ ActualText: PDFString.of(t), Alt: PDFString.of(t), E: PDFString.of(t), Lang: PDFString.of('en') });
+    ctx.assign(sect, ctx.obj({ Type: 'StructElem', S: 'Sect', P: root, K: [p3, p4], ...texts('Jane Secret and Bob Public') }));
+    ctx.assign(p3, ctx.obj({ Type: 'StructElem', S: 'P', P: sect, K: 3, ...texts('Jane Secret') }));
+    ctx.assign(p4, ctx.obj({ Type: 'StructElem', S: 'P', P: sect, K: 4, ...texts('Bob Public') }));
+    const entry = [7, ctx.register(ctx.obj([null, null, null, p3, p4]))];
+    const ParentTree = nested ? { Kids: [{ Limits: [0, 2], Nums: [0, [sect]] }, { Limits: [5, 9], Nums: entry }] } : { Nums: entry };
+    ctx.assign(root, ctx.obj({ Type: 'StructTreeRoot', K: [sect], ParentTree } as never));
+    doc.catalog.set(PDFName.of('StructTreeRoot'), root);
+    const page = doc.getPage(0).node;
+    const holder = form ? page.Resources()?.lookup(PDFName.of('XObject'), PDFDict).lookup(PDFName.of('Fm0')) as PDFRawStream : undefined;
+    (holder?.dict ?? page).set(PDFName.of('StructParents'), ctx.obj(7));
+    return () => [sect, p3, p4].map(r => ctx.lookup(r, PDFDict).keys().map(k => k.asString()).filter(k => ['/ActualText', '/Alt', '/E', '/Lang'].includes(k)).join(' '));
+  };
+  const TAGGED = '/P <</MCID 3>> BDC BT /F1 12 Tf 72 700 Td (Jane Secret) Tj ET EMC /P <</MCID 4>> BDC BT /F1 12 Tf 72 600 Td (Bob Public) Tj ET EMC';
+  const ALL = '/ActualText /Alt /E /Lang';
+
+  it.each([
+    ['deleted', async (d: PDFDocument) => deleteTextAt(d, 0, at(72, 700))],
+    ['replaced', async (d: PDFDocument) => replaceTextAt(d, 0, at(72, 700), 'Redacted')],
+  ])('is dropped from the structure elements that hold the text, when it is %s', async (_n, edit) => {
+    for (const nested of [false, true]) {
+      const doc = await loadContentPdf(TAGGED);
+      const kept = tagged(doc, false, nested);
+      expect(await edit(doc)).toBe(true);
+      expect(kept()).toEqual(['/Lang', '/Lang', ALL]);
+    }
+  });
+
+  it('and from those of a form, and of a named property list', async () => {
+    const inForm = await loadContentPdf('q /Fm0 Do Q', { form: { content: TAGGED } });
+    const kept = tagged(inForm, true);
+    expect(await deleteTextAt(inForm, 0, at(72, 700))).toBe(true);
+    expect(kept()).toEqual(['/Lang', '/Lang', ALL]);
+    const around = await loadContentPdf('/P <</MCID 3>> BDC q /Fm0 Do Q EMC', { form: { content: span('<</Lang (en)>>') } });
+    const keptAround = tagged(around);
+    expect(await deleteTextAt(around, 0, at(72, 700))).toBe(true);
+    expect(keptAround()).toEqual(['/Lang', '/Lang', ALL]);
+    const named = await loadContentPdf(TAGGED.replace('<</MCID 3>>', '/MC0'), { resources: { Properties: { MC0: { MCID: 3 } } } });
+    const keptNamed = tagged(named);
+    expect(await deleteTextAt(named, 0, at(72, 700))).toBe(true);
+    expect(keptNamed()).toEqual(['/Lang', '/Lang', ALL]);
+  });
+
+  it('control: a structure tree that loops or is broken does not stop an edit, and a size change leaves it alone', async () => {
+    const doc = await loadContentPdf(TAGGED);
+    const kept = tagged(doc);
+    await changeSizeAt(doc, 0, at(72, 700), 20);
+    expect(kept()).toEqual([ALL, ALL, ALL]);
+    const root = doc.catalog.lookup(PDFName.of('StructTreeRoot'), PDFDict);
+    const [sect] = root.lookup(PDFName.of('K'), PDFArray).asArray();
+    doc.context.lookup(sect, PDFDict).set(PDFName.of('P'), sect);
+    expect(await deleteTextAt(doc, 0, at(72, 700))).toBe(true);
+    expect(kept()).toEqual(['/Lang', '/Lang', ALL]);
+    root.set(PDFName.of('ParentTree'), PDFString.of('broken'));
+    expect(await deleteTextAt(doc, 0, at(72, 600))).toBe(true);
   });
 
   it('control: a size or colour change keeps it, and a stream without one is spliced as before', async () => {
