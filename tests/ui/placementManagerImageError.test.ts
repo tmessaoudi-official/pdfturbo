@@ -66,3 +66,14 @@ describe('PlacementManager image upload error handling (M0 #11)', () => {
     expect(ctx.setMode).not.toHaveBeenCalled();
   });
 });
+
+describe('PlacementManager image upload: a file that is not an image', () => {
+  it.each(['application/pdf', 'text/plain', ''])('type "%s" is refused before it is read', (type) => {
+    const { ctx, reportError } = makeCtx();
+    const read = vi.spyOn(FileReader.prototype, 'readAsDataURL');
+    new PlacementManager(ctx).handleImageFileSelect({ target: { files: [new File(['x'], 'x', { type })], value: '' } } as unknown as Event);
+    expect(reportError.warn).toHaveBeenCalledWith('toast.selectImageFile');
+    expect(read).not.toHaveBeenCalled();
+    read.mockRestore();
+  });
+});

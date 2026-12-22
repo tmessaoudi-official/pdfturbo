@@ -346,3 +346,18 @@ describe('UndoRedoController.undo flushes a pending text edit', () => {
     vi.useRealTimers();
   });
 });
+
+describe('UndoRedoController: a render that fails after the change is reported', () => {
+  it.each([['undo', 'toast.renderFailedUndo'], ['redo', 'toast.renderFailedRedo']] as const)('%s', async (op, key) => {
+    const te = new TextElement(0, 0, 'p1');
+    te.text = 'after';
+    const ctx = makeCtx();
+    ctx.elements.push(te);
+    ctx.historyManager.record(new TextEditCmd(ctx.elements, te.id, 'before', 'after'));
+    if (op === 'redo') ctx.historyManager.undo();
+    const lost = new Error('canvas lost');
+    vi.mocked(ctx.renderCurrentPage).mockRejectedValue(lost);
+    new UndoRedoController(ctx)[op]();
+    await vi.waitFor(() => expect(ctx.reportError.error).toHaveBeenCalledWith(key, lost));
+  });
+});

@@ -641,3 +641,14 @@ toolbars with 14 px page buttons.
   differ by the two fixes in the CHANGELOG only.
 - **Bounds:** emulated phones (Chromium), never a real one; no Safari run; the canvas is still drawn at CSS pixels, so
   text is soft on a dense screen until step 5.
+
+### The sweep's own three false greens — it now fails closed (whole-app audit, 2026-12-22)
+
+`scripts/qa-sweep.mjs` recorded `WARN`, exit 0, when axe-core was missing or `axe.run` threw; ran the `wcag2a`/`wcag2aa`
+tags only under a "WCAG 2.1 AA" label (the paragraphs above about « the QA sweep's one axe pass » describe that state);
+and passed an export scenario that saved no file. Now a missing or broken audit is a FAIL (`--no-a11y` is the way to
+leave it out), both tag sets run, a failing rule names its elements, each Download waits for the file and reads its first
+bytes, one scenario saves a file from six of the export menu's buttons (never reached by the crawl), and the four
+information pages are opened and audited in three languages. The first run found four contrast failures, a missing icon and
+two Label-in-Name buttons in the find bar, all fixed the same day. **XFDF writes elements only: pen strokes are not in it**, so
+that scenario draws a highlight. Wiring pinned by `tests/infra/qaSweepFailsClosed.test.ts`.

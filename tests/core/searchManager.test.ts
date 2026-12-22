@@ -126,3 +126,15 @@ describe('SearchManager.run — whole-document search (G13)', () => {
     expect(sm.count).toBe(0);
   });
 });
+
+describe('SearchManager.run — a newer search wins', () => {
+  it('the older one stops and leaves only the newer results', async () => {
+    const sm = new SearchManager();
+    const ctx = makeCtx();
+    vi.mocked(ctx.textSearchHandler.search).mockImplementation((q: string, pageId: string): MatchResult[] =>
+      [{ pageId, x: q.length, y: 0, width: 1, height: 1 }]);
+    const [older, newer] = await Promise.all([sm.run('he', ctx), sm.run('hello', ctx)]);
+    expect([older, newer]).toEqual([false, true]);
+    expect(sm.matches.map(m => m.x)).toEqual([5, 5]);
+  });
+});

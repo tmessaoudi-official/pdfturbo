@@ -97,12 +97,12 @@ panel on a frozen commit (cap 5 rounds).
 | core-7 | P2 | History eviction destroys a pdf.js document that a later command still needs | `src/core/commands/sourcePdfCmds.ts` | 1/1 | todo |
 | core-8 | P2 | A rotated element jumps when a drag starts | `src/handlers/interactionHandler.ts` | 1/1 | todo |
 | core-9 | P2 | Dragging in the colour picker fills the undo stack and evicts earlier work | `src/ui/binders/formattingBinder.ts` | 1/1 | todo |
-| evidence-15 | P2 | What no automated check covers (named list) | `tests/ui/keyboardBinder.test.ts` | 1/1 | todo |
+| evidence-15 | P2 | What no automated check covers (named list) | `tests/ui/keyboardBinder.test.ts` | 1/1 | partial: (3) (6) (8) done, (5) six of the menu |
 | evidence-3 | P2 | In Arabic, copying the page-range example into Extract pages selects no pages | `src/utils/pageRange.ts` | 1/1 | todo |
 | evidence-4 | P2 | Keyboard nudge is neither undoable nor saved | `src/ui/binders/keyboardBinder.ts` | 1/1 | todo |
 | evidence-5 | P2 | README says the eraser does not affect annotation elements; it deletes them, redactions included | `README.md` | 1/1 | ask |
 | evidence-6 | P2 | Forms with a button or signature field tell the user checkboxes and dropdowns are unsupported | `locales/en.json` | 1/1 | todo |
-| evidence-7 | P2 | 39 unit tests re-implement the code they claim to guard and cannot fail when the app breaks | `tests/core/pdfTurboApp.unit.test.ts` | 1/1 | todo |
+| evidence-7 | P2 | 39 unit tests re-implement the code they claim to guard and cannot fail when the app breaks | `tests/core/pdfTurboApp.unit.test.ts` | 1/1 | fixed |
 | evidence-8 | P2 | The published accessibility statement claims keyboard-only use; no annotation can be placed or selected by keyboard | `public/accessibility.html` | 1/1 | ask |
 | export-10 | P2 | XFDF export writes a highlight or box perpendicular to its text once the page has been rotated | `src/export/xfdfMapping.ts` | 1/1 | todo |
 | export-11 | P2 | Every PDF download drops the source's bookmarks and page labels without saying so | `src/export/exportService.ts` | 1/1 | ask |
@@ -137,7 +137,7 @@ panel on a frozen commit (cap 5 rounds).
 | evidence-11 | P3 | Success messages state false facts: JPEG export says PNG, DOCX export says text only | `src/export/exportService.ts` | 1/1 | todo |
 | evidence-12 | P3 | Align button is announced as the raw identifier 'align-left' in every language | `src/ui/uiController.ts` | 1/1 | todo |
 | evidence-13 | P3 | 'Cached the first time they are used' is not true during the very first visit | `README.md` | 1/1 | ask |
-| evidence-14 | P3 | The deploy-blocking accessibility check passes when axe could not run | `scripts/qa-sweep.mjs` | 1/1 | todo |
+| evidence-14 | P3 | The deploy-blocking accessibility check passes when axe could not run | `scripts/qa-sweep.mjs` | 1/1 | fixed |
 | evidence-9 | P3 | FEATURES.md advertises page duplication, which does not exist | `FEATURES.md` | 1/1 | todo |
 | export-13 | P3 | A hyperlink URL with an unbalanced parenthesis or a backslash is lost or truncated | `src/export/pdfElementRenderer.ts` | 1/1 | todo |
 | export-14 | P3 | Shape drawing differs between editor and export: arrow head, border position, and freehand fill | `src/export/pdfElementRenderer.ts` | 1/1 | todo |

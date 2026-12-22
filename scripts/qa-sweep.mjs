@@ -79,6 +79,12 @@ const ALLOW_DESTRUCTIVE = has('--allow-destructive');
 // The deploy gate sweeps a BUILT app, so there a missing service worker is a defect, not a dev server: FAIL, not SKIP.
 const REQUIRE_SW = has('--require-sw');
 const A11Y = !has('--no-a11y');
+// 2.1 is what the report line claims; until 2026-12-22 only the 2.0 rules ran.
+/** The elements a rule fired on: a count alone sends the reader back to a browser to find them. */
+const axeWhere = x => x.nodes.map(n => n.target.join(' ')).slice(0, 4).join(' ') + (x.nodes.length > 4 ? ` +${x.nodes.length - 4}` : '');
+const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
+// An audit that could not run is a red gate, not a warning: nothing was checked (--no-a11y leaves it out on purpose).
+const NO_AXE = 'axe-core is not installed, so nothing was audited (npm i -D axe-core, or pass --no-a11y)';
 const SCENARIOS = !has('--no-scenarios');
 const PHONE = !has('--no-phone');
 const PHONE_ONLY = has('--phone-only'); // the phone screens alone, ~20 s: while working on them
@@ -198,6 +204,7 @@ async function main() {
   // Runs BEFORE any document is loaded: a second page in this context is safe only while no pdf.js document is live
   // (see "RESET IN-PAGE, NEVER BY NAVIGATION" below), and the pad page loads no pdf.js at all.
   await padPass(ctx, page);
+  await staticPagesPass(ctx);
 
   // ── the editor on phone screens (mobile-editor-layout step 4) ───────────────────
   if (PHONE) {
@@ -431,7 +438,7 @@ async function main() {
   if (A11Y) {
     const axePath = join('node_modules', 'axe-core', 'axe.min.js');
     if (!existsSync(axePath)) {
-      record('WARN', 'a11y', 'axe-core not installed — skipped (npm i -D axe-core to enable)');
+      record('FAIL', 'a11y (WCAG 2.1 AA)', NO_AXE);
     } else {
       try {
         // SETTLE FIRST. axe reads COMPOSITED colour, so a control caught mid fade-in reports the
@@ -448,9 +455,9 @@ async function main() {
 
         const src = readFileSync(axePath, 'utf8');
         await page.evaluate(src);
-        const res = await page.evaluate(async () => await window.axe.run(document, {
-          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] },
-        }));
+        const res = await page.evaluate(async (values) => await window.axe.run(document, {
+          runOnly: { type: 'tag', values },
+        }), AXE_TAGS);
         const v = res.violations || [];
         // SEVERITY GATES THE EXIT CODE. Until 2026-07-29 every violation was recorded as 'A11Y',
         // which is not 'FAIL', so the process still exited 0 — this script advertised itself as a
@@ -462,7 +469,7 @@ async function main() {
         const accepted = severe.filter(x => isAccepted(x.id, x.nodes.flatMap(node => node.target)));
         const blocking = severe.filter(x => !accepted.includes(x));
         const detail = v.length
-          ? v.map(x => `${x.id}:${x.impact}(${x.nodes.length})`).join(', ')
+          ? v.map(x => `${x.id}:${x.impact}(${axeWhere(x)})`).join(', ')
           : '0 violations';
         for (const a of accepted) {
           const why = A11Y_ACCEPTED.find(e => e.rule === a.id)?.why ?? '';
@@ -475,7 +482,7 @@ async function main() {
             accepted.length ? `${detail} (${accepted.length} accepted by decision)` : detail);
         }
       } catch (e) {
-        record('WARN', 'a11y', `axe injection failed: ${String(e.message).split('\n')[0]}`);
+        record('FAIL', 'a11y (WCAG 2.1 AA)', `axe did not run: ${String(e.message).split('\n')[0]}`);
       }
     }
   }
@@ -557,6 +564,18 @@ async function main() {
     };
 
 
+    // A click that raises no error can still save nothing. `want` is how the file must begin.
+    const saves = async (pg, click, want) => {
+      const [file] = await Promise.all([
+        pg.waitForEvent('download', { timeout: 30_000 }).catch(() => { throw new Error('no file was saved within 30 s'); }),
+        click(),
+      ]);
+      const bytes = readFileSync(await file.path());
+      if (bytes.length < 40 || bytes.subarray(0, want.length).toString('latin1') !== want) {
+        throw new Error(`${file.suggestedFilename()}: ${bytes.length} bytes, begins ${JSON.stringify(bytes.subarray(0, 8).toString('latin1'))}, expected "${want}"`);
+      }
+    };
+
     const scenarios = [
       {
         name: 'draw → undo → redo',
@@ -581,8 +600,7 @@ async function main() {
         run: async (pg) => {
           await pg.click('#freehandBtn');
           await dragOnCanvas(pg);
-          await pg.click('#downloadBtn');
-          await pg.waitForTimeout(2500);
+          await saves(pg, () => pg.click('#downloadBtn'), '%PDF-');
         },
       },
       {
@@ -593,8 +611,7 @@ async function main() {
         run: async (pg) => {
           await pg.click('#redactBtn');
           await dragOnCanvas(pg, 0.3, 0.6);
-          await pg.click('#downloadBtn');
-          await pg.waitForTimeout(3000);
+          await saves(pg, () => pg.click('#downloadBtn'), '%PDF-');
         },
       },
       {
@@ -604,8 +621,7 @@ async function main() {
         run: async (pg) => {
           await pg.click('#cropBtn');
           await dragOnCanvas(pg, 0.2, 0.7);
-          await pg.click('#downloadBtn');
-          await pg.waitForTimeout(3000);
+          await saves(pg, () => pg.click('#downloadBtn'), '%PDF-');
         },
       },
       {
@@ -615,8 +631,23 @@ async function main() {
           if (!await rot.count()) throw new Error('no thumbnail rotate control found');
           await rot.click({ force: true });
           await pg.waitForTimeout(700);
-          await pg.click('#downloadBtn');
-          await pg.waitForTimeout(3000);
+          await saves(pg, () => pg.click('#downloadBtn'), '%PDF-');
+        },
+      },
+      {
+        name: 'every download in the export menu saves a file',
+        // The crawl never reaches these: the menu shuts after one click. The two table buttons need a page with a table
+        // and are left out (tests/browser/borderless-table and the xlsxWriter suite hold them).
+        run: async (pg) => {
+          await pg.click('#highlightBtn'); // an annotation, so XFDF has something to write
+          await dragOnCanvas(pg);
+          for (const [id, want] of [['exportDocxBtn', 'PK'], ['exportMdBtn', ''], ['sanitizeBtn', '%PDF-'], ['flattenBtn', '%PDF-'], ['exportXfdfBtn', '<?xml']]) {
+            await pg.click('#exportChevronBtn');
+            await saves(pg, () => pg.click(`#${id}`), want).catch((e) => { throw new Error(`${id}: ${e.message}`); });
+          }
+          await pg.click('#exportChevronBtn');
+          await pg.click('#compressBtn');
+          await saves(pg, () => pg.click('#compressApply'), '%PDF-').catch((e) => { throw new Error(`compress: ${e.message}`); });
         },
       },
       {
@@ -744,17 +775,18 @@ async function main() {
 /** axe on the pad page as it is now, same tags and same policy as the editor's pass; animations settled first. */
 async function padAxe(pad, label, shot) {
   const axePath = join('node_modules', 'axe-core', 'axe.min.js');
-  if (!A11Y || !existsSync(axePath)) return;
+  if (!A11Y) return;
+  if (!existsSync(axePath)) { record('FAIL', label, NO_AXE); return; }
   await pad.waitForFunction(
     () => Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))).then(() => true),
     null, { timeout: 15_000 },
   ).catch(() => {});
   if (!(await pad.evaluate(() => Boolean(window.axe)))) await pad.evaluate(readFileSync(axePath, 'utf8'));
-  const v = (await pad.evaluate(async () => (await window.axe.run(document, {
-    runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] },
-  })).violations)) || [];
+  const v = (await pad.evaluate(async (values) => (await window.axe.run(document, {
+    runOnly: { type: 'tag', values },
+  })).violations, AXE_TAGS)) || [];
   const severe = v.filter(x => x.impact === 'critical' || x.impact === 'serious');
-  const detail = v.length ? v.map(x => `${x.id}:${x.impact}(${x.nodes.length})`).join(', ') : '0 violations';
+  const detail = v.length ? v.map(x => `${x.id}:${x.impact}(${axeWhere(x)})`).join(', ') : '0 violations';
   record(severe.length ? 'FAIL' : v.length ? 'A11Y' : 'PASS', label, detail, shot);
 }
 
@@ -832,6 +864,32 @@ async function padPass(ctx, editor) {
   } finally {
     await pad.close().catch(() => {});
   }
+}
+
+/** The four information pages, in the three languages: they open without an error and pass the same audit. */
+async function staticPagesPass(ctx) {
+  const pg = await ctx.newPage();
+  let errors = [];
+  pg.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  pg.on('pageerror', e => errors.push(`uncaught: ${e.message}`));
+  pg.on('response', r => { if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`); });
+  for (const name of ['accessibility', 'privacy', 'terms', 'mentions-legales']) {
+    for (const lang of ['en', 'fr', 'ar']) {
+      const label = `page: ${name} (${lang})`;
+      errors = [];
+      try {
+        await pg.goto(new URL(`${name}.html`, URL_).href, { waitUntil: 'load', timeout: 30_000 });
+        await pg.click(`.lang-btn[data-lang="${lang}"]`);
+        const shown = await pg.evaluate(() => document.documentElement.lang);
+        record(shown === lang && !errors.length ? 'PASS' : 'FAIL', label,
+          errors.join(' | ') || (shown === lang ? 'opened, 0 errors' : `shows "${shown}"`));
+        await padAxe(pg, `${label} a11y`);
+      } catch (e) {
+        record('FAIL', label, String(e.message).split('\n')[0]);
+      }
+    }
+  }
+  await pg.close().catch(() => {});
 }
 
 async function finish(browser) {

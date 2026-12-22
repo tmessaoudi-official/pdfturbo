@@ -41,9 +41,9 @@ describe('Label in Name — the title that becomes the accessible name starts wi
 // every-disclosure pass. This reads the REAL index.html wiring — the visible text a user sees after
 // `applyTranslations()` (the list buttons' word is translated through a `data-i18n` span) against the name it gets —
 // so a title that drifts from its button, or a visible word left in English, fails here in all three locales.
-describe('Label in Name — the flyout and text-options buttons, wired from index.html', () => {
+describe('Label in Name — the flyout, text-options and find-bar buttons, wired from index.html', () => {
   const IDS = ['editTextBtn', 'exportDocxBtn', 'exportMdBtn', 'superscriptBtn', 'subscriptBtn',
-    'bulletListBtn', 'numberedListBtn'] as const;
+    'bulletListBtn', 'numberedListBtn', 'findHighlight', 'replaceBtn', 'replaceAllBtn'] as const;
   afterAll(async () => { await i18next.changeLanguage('en'); document.body.innerHTML = ''; });
 
   it('each name starts with the button\'s visible text, and the list word is in the UI language', async () => {
