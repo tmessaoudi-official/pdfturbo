@@ -575,8 +575,8 @@
     "imageMixedError": "Please select a PDF file or one or more images (not both)",
     "fileTooLarge": "This file is too large to open safely",
     "tooManyPages": "This PDF has too many pages to open safely",
-    "unsupportedFields_one": "This PDF has {{count}} checkbox/dropdown field — only text fields are supported",
-    "unsupportedFields_other": "This PDF has {{count}} checkbox/dropdown fields — only text fields are supported",
+    "unsupportedFields_one": "This PDF has {{count}} button or signature field that can't be filled in here",
+    "unsupportedFields_other": "This PDF has {{count}} button or signature fields that can't be filled in here",
     "modeHint": {
       "addText": "Text tool — drag to define size and place. Press Esc to cancel.",
       "addSignature": "Signature tool — drag to define size and place. Press Esc to cancel.",

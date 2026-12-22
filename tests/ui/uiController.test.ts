@@ -148,6 +148,16 @@ describe('UIController', () => {
     expect(addTextBtn.getAttribute('aria-pressed')).toBe('false');
   });
 
+  it.each([
+    ['left', 'formatting.alignLeftTitle'], ['center', 'formatting.alignCenterTitle'],
+    ['right', 'formatting.alignRightTitle'], ['justify', 'formatting.justify'],
+  ] as const)('the align button is named in words for %s, not by an identifier', (align, key) => {
+    const te = new TextElement(0, 0, 'p1');
+    te.align = align;
+    ctrl.updateFormattingToolbar(te, 'select');
+    expect(document.getElementById('alignBtn')?.getAttribute('aria-label')).toBe(key);
+  });
+
   // FIX 1 — inline align buttons active-state
   describe('updateFormattingToolbar() align active-state (FIX 1)', () => {
     it('sets btn-active-fmt on alignCenterBtn only when selected TextElement has align=center', () => {

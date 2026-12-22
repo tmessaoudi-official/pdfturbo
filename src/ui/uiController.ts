@@ -8,6 +8,14 @@ import { t } from '../utils/i18n';
 import type { AppDOMRefs } from '../contracts/appDomRefs';
 export type { AppDOMRefs } from '../contracts/appDomRefs';
 
+/** The align button cycles, so its accessible name says the alignment in force. */
+const ALIGN_NAME_KEYS: Record<TextElement['align'], string> = {
+  left: 'formatting.alignLeftTitle',
+  center: 'formatting.alignCenterTitle',
+  right: 'formatting.alignRightTitle',
+  justify: 'formatting.justify',
+};
+
 export class UIController {
   refs: AppDOMRefs;
   private _toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -448,7 +456,7 @@ fillBucketBtn:    document.getElementById('fillBucketBtn')    as HTMLButtonEleme
       r.italicBtn.setAttribute('aria-pressed', String(!!te.italic));
       r.underlineBtn.setAttribute('aria-pressed', String(!!te.underline));
       r.strikeBtn.setAttribute('aria-pressed', String(!!te.strikethrough));
-      r.alignBtn.setAttribute('aria-label', `align-${te.align}`);
+      r.alignBtn.setAttribute('aria-label', t(ALIGN_NAME_KEYS[te.align]));
       r.alignLeftBtn.classList.toggle('btn-active-fmt',    te.align === 'left');
       r.alignCenterBtn.classList.toggle('btn-active-fmt',  te.align === 'center');
       r.alignRightBtn.classList.toggle('btn-active-fmt',   te.align === 'right');

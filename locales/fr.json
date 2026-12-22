@@ -575,8 +575,8 @@
     "imageMixedError": "Veuillez sélectionner un fichier PDF ou des images (pas les deux)",
     "fileTooLarge": "Ce fichier est trop volumineux pour être ouvert en toute sécurité",
     "tooManyPages": "Ce PDF comporte trop de pages pour être ouvert en toute sécurité",
-    "unsupportedFields_one": "Ce PDF contient {{count}} champ case/liste déroulante — seuls les champs texte sont pris en charge",
-    "unsupportedFields_other": "Ce PDF contient {{count}} champs cases/listes déroulantes — seuls les champs texte sont pris en charge",
+    "unsupportedFields_one": "Ce PDF contient {{count}} bouton ou champ de signature qui ne peut pas être rempli ici",
+    "unsupportedFields_other": "Ce PDF contient {{count}} boutons ou champs de signature qui ne peuvent pas être remplis ici",
     "modeHint": {
       "addText": "Outil texte — faites glisser pour définir la taille et placer. Appuyez sur Échap pour annuler.",
       "addSignature": "Outil signature — faites glisser pour définir la taille et placer. Appuyez sur Échap pour annuler.",
