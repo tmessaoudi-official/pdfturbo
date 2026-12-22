@@ -533,6 +533,8 @@ landed rather than a bare "todo". Full lens reports: `var/claude/ws5/` (gitignor
   (5), `tests/browser/text-extent-ink.browser.test.ts` (33 — every inked pixel inside the footprint
   across 26 configs, and the drop's decisions both ways) and `tests/export/textExtent.test.ts` (6).
   Stated over-drop bounds are in `SECURITY.md` § "Dropping is blunt by design".
+- **A page thumbnail shows the page, not everything on it** (P3): typed form values never appear in it, and a watermark
+  added or changed after a drawing shows only once that page is edited again. The exported file is right in both cases.
 - ~~**A failed redaction render degrades to an un-redacted THUMBNAIL** (P3).~~ **CLOSED 2026-09-26**
   (limits walkthrough A6). `renderThumbnailWithOverlays` now REJECTS when a page carrying a redaction
   cannot be rendered — a bake error, a refused source load, a missing source document or no canvas
