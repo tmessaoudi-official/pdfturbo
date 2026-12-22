@@ -1,5 +1,7 @@
 import type { Command } from './commands/command';
+import { AddElementCmd, type RemoveElementCmd } from './commands/elementCmds';
 import { MacroCmd } from './commands/macroCmds';
+import { MoveResizeCmd, RotateElementCmd, TextEditCmd } from './commands/moveCmds';
 
 // Re-export everything so existing importers keep working unchanged
 export type { Command } from './commands/command';
@@ -45,21 +47,44 @@ export class HistoryManager {
     return this.redoStack.length ? null : this.undoStack[this.undoStack.length - 1] ?? null;
   }
 
-  /** Execute `cmd` as part of the newest step, so one undo reverts both. */
-  extendLatest(cmd: Command): void {
-    const top = this.latest;
-    if (!top) { this.execute(cmd); return; }
-    cmd.execute();
-    this.undoStack[this.undoStack.length - 1] = new MacroCmd([top, cmd]);
+  /**
+   * Take a text box left empty off the page, without a step of its own: nobody asked for one, and undoing it would only
+   * bring the empty box back.
+   *  - Never typed into: the steps that made it (placed, formatted) leave the undo stack with it.
+   *  - Otherwise its removal joins the newest step, so one undo reverts both and the text before it is one more away.
+   *  - A step waiting to be redone was undone with the box on the page: it puts the box back first.
+   */
+  removeEmptyBox(remove: RemoveElementCmd): void {
+    remove.execute();
+    const kept = this._stepsWithoutUntyped(remove.el.id);
+    const top = this.undoStack.length - 1;
+    if (kept) this.undoStack = kept;
+    else if (top >= 0) this.undoStack[top] = new MacroCmd([this.undoStack[top], remove]);
+    const next = this.redoStack.length - 1;
+    if (next >= 0) {
+      const putBack: Command = { execute: () => { remove.undo(); }, undo: () => { remove.execute(); } };
+      this.redoStack[next] = new MacroCmd([putBack, this.redoStack[next]]);
+    }
+    this.onChange(this.canUndo(), this.canRedo());
   }
 
-  /** Undo the newest step for good: it leaves no redo. */
-  discardLatest(): void {
-    if (!this.latest) return;
-    const cmd = this.undoStack.pop();
-    cmd?.undo();
-    cmd?.dispose?.();
-    this.onChange(this.undoStack.length > 0, false);
+  /**
+   * The undo stack without the steps of a box that was never typed into; null when it was, or when a later step is of a
+   * kind that may hold positions in the element list (a removal, a page delete): those count the box.
+   */
+  private _stepsWithoutUntyped(id: number): Command[] | null {
+    const added = this.undoStack.findIndex(c => c instanceof AddElementCmd && c.el.id === id);
+    if (added === -1) return null;
+    const later: Command[] = [];
+    for (const cmd of this.undoStack.slice(added + 1)) {
+      if (cmd instanceof TextEditCmd) {
+        if (cmd.elementId === id) return null;
+      } else if (cmd instanceof MoveResizeCmd || cmd instanceof RotateElementCmd) {
+        if (cmd.el.id === id) continue;
+      } else if (!(cmd instanceof AddElementCmd)) return null;
+      later.push(cmd);
+    }
+    return [...this.undoStack.slice(0, added), ...later];
   }
 
   private _push(cmd: Command): void {

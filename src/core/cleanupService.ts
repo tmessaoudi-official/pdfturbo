@@ -1,6 +1,6 @@
 import { TextElement } from '../elements/textElement';
 import type { PDFElement } from '../elements/annotationElement';
-import { AddElementCmd, RemoveElementCmd, TextEditCmd, type HistoryManager } from './historyManager';
+import { RemoveElementCmd, type HistoryManager } from './historyManager';
 
 export interface ICleanupContext {
   readonly elements: PDFElement[];
@@ -26,16 +26,7 @@ export class CleanupService {
     if (!empty.length) return;
     const history = this._ctx.historyManager;
     history.settlePendingEdits(); // the edit that emptied the box may still be waiting for its idle
-    // A box empty because its typing was undone: a redo fills it again, and a new step here would drop that redo.
-    // It goes at the first cleanup after the user has moved on.
-    if (history.canRedo()) return;
-    for (const el of empty) {
-      const latest = history.latest;
-      const remove = new RemoveElementCmd(this._ctx.elements, el);
-      if (latest instanceof AddElementCmd && latest.el.id === el.id) history.discardLatest(); // never typed into
-      else if (latest instanceof TextEditCmd && latest.elementId === el.id) history.extendLatest(remove);
-      else history.execute(remove);
-    }
+    for (const el of empty) history.removeEmptyBox(new RemoveElementCmd(this._ctx.elements, el));
     this._ctx.rebuildElementLayer();
     this._ctx.autosave();
   }

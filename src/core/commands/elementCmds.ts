@@ -14,7 +14,7 @@ export class AddElementCmd implements Command {
 
 export class RemoveElementCmd implements Command {
   private index: number;
-  constructor(private elements: PDFElement[], private el: PDFElement) {
+  constructor(private elements: PDFElement[], readonly el: PDFElement) {
     this.index = elements.indexOf(el);
   }
   execute() {

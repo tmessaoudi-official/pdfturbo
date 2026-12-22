@@ -4,7 +4,7 @@ import type { Command } from './command';
 export class MoveResizeCmd implements Command {
   constructor(
     private elements: PDFElement[],
-    private el: PDFElement,
+    readonly el: PDFElement,
     private before: Record<string, unknown>,
     private after: Record<string, unknown>
   ) {}
@@ -76,7 +76,7 @@ export class FillColorCmd implements Command {
 export class RotateElementCmd implements Command {
   constructor(
     private elements: PDFElement[],
-    private el: PDFElement,
+    readonly el: PDFElement,
     private before: number,
     private after: number,
   ) {}

@@ -6,7 +6,7 @@ import { AddElementCmd } from '../../src/core/historyManager';
 import { TextElement } from '../../src/elements/textElement';
 import { CommentElement } from '../../src/elements/commentElement';
 import { ShapeElement } from '../../src/elements/shapeElement';
-import { clearState } from '../../src/infra/storage';
+import { clearState, loadState } from '../../src/infra/storage';
 import type { PDFElement } from '../../src/elements/annotationElement';
 
 vi.mock('pdfjs-dist', async (orig) => ({
@@ -119,6 +119,91 @@ describe('an emptied text box is removed through the history (core-2)', () => {
     app.selectElement(null);
     expect(app.elements).toEqual([]);
     expect(app.historyManager.canUndo()).toBe(false);
+  });
+
+  it('a box left empty, then another placed and typed into: the empty one never comes back', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    place(new TextElement(10, 10, p)); // A, never typed into
+    type(place(new TextElement(50, 50, p)), 'B');
+    app.selectElement(null);
+    expect(texts()).toEqual(['B']);
+    app.undo();
+    expect(texts()).toEqual(['']); // B before its typing
+    app.undo();
+    expect(app.elements).toEqual([]);
+    expect(app.historyManager.canUndo()).toBe(false);
+    app.redo(); app.redo();
+    expect(texts()).toEqual(['B']);
+  });
+
+  it('a box only formatted, never typed into, leaves nothing to undo but what was there before', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    place(textBox(p, 'keep'));
+    place(new TextElement(10, 10, p));
+    app.toggleBold();
+    app.selectElement(null);
+    expect(texts()).toEqual(['keep']);
+    app.undo();
+    expect(app.elements).toEqual([]);
+    expect(app.historyManager.canUndo()).toBe(false);
+  });
+
+  it('a box emptied, then formatted or followed by another: its removal is part of the last step, not one more', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    const a = place(textBox(p, 'Hello'));
+    type(a, '');
+    app.historyManager.settlePendingEdits();
+    place(textBox(p, 'other'));
+    expect(texts()).toEqual(['other']);
+    app.undo();
+    expect(texts()).toEqual(['']);
+    app.undo();
+    expect(texts()).toEqual(['Hello']);
+    app.redo(); app.redo();
+    expect(texts()).toEqual(['other']);
+  });
+
+  it('a removal whose index was taken with the empty box in the list is undone to the right place', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    const empty = new TextElement(10, 10, p);
+    const [y, z] = [textBox(p, 'Y'), textBox(p, 'Z')];
+    for (const el of [empty, y, z]) app.historyManager.execute(new AddElementCmd(app.elements, el));
+    app.rebuildElementLayer();
+    app.removeElement(y.id); // Y sat between the empty box and Z
+    app.cleanEmptyTextElements();
+    expect(texts()).toEqual(['Z']);
+    app.undo();
+    expect(texts()).toEqual(['', 'Y', 'Z']);
+  });
+
+  it('a box empty because its typing was undone goes, is not saved, and one redo brings it back with its text', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    place(textBox(p, 'first'));
+    type(place(new TextElement(10, 10, p)), 'abc');
+    app.undo();
+    await settle();
+    app.cleanEmptyTextElements();
+    expect(texts()).toEqual(['first']);
+    await vi.waitFor(async () => expect((await loadState())?.elements.length).toBe(1), { timeout: 5000 });
+    app.redo();
+    expect(texts()).toEqual(['first', 'abc']);
+    app.undo();
+    expect(texts()).toEqual(['first']);
+    app.undo();
+    expect(app.elements).toEqual([]);
+    app.redo(); app.redo();
+    expect(texts()).toEqual(['first', 'abc']);
+  });
+
+  it('a removal alone is saved', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    place(textBox(p, 'kept'));
+    app.elements.push(new TextElement(10, 10, p)); // an empty box from a stored session: no step names it
+    app.rebuildElementLayer();
+    const saved = vi.spyOn(app, 'autosave');
+    app.cleanEmptyTextElements();
+    expect(texts()).toEqual(['kept']);
+    expect(saved).toHaveBeenCalledOnce();
   });
 
   it('undoing the first typing then clicking away keeps the redo', async () => {
