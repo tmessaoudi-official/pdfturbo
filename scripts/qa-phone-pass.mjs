@@ -11,6 +11,7 @@
 // Its own browser, so no second pdf.js document lives in the crawl's one (see qa-sweep.mjs "RESET IN-PAGE").
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { strToU8, zipSync } from 'fflate';
 
 const FINGER = 44;
 const UA = 'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36';
@@ -21,6 +22,18 @@ export const PHONES = [
   { name: 'sideways', width: 854, height: 384, lang: 'en', share: 0.75 },
   { name: 'arabic', width: 390, height: 760, lang: 'ar', share: 0.75 },
 ];
+
+/** A Word file with a heading, a few paragraphs and a table. */
+function wordFile() {
+  const p = text => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
+  const cell = text => `<w:tc><w:tcPr/>${p(text)}</w:tc>`;
+  const body = Array.from({ length: 12 }, (_, i) => p(`Paragraph ${i + 1} of a letter long enough to wrap on a phone.`)).join('');
+  return Buffer.from(zipSync({
+    '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+    '_rels/.rels': strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
+    'word/document.xml': strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid><w:tr>${cell('A')}${cell('B')}</w:tr></w:tbl>${p('End')}<w:sectPr/></w:body></w:document>`),
+  }));
+}
 
 /** In the page: what a finger would find wrong. Handles on the page are bigger to hit than to see, hence the exception. */
 function measure(finger) {
@@ -173,6 +186,31 @@ async function drive(browser, phone, { url, fixture, out, record, a11y }) {
     await page.waitForTimeout(700);
     const turned = await page.evaluate(measure, FINGER);
     record(turned.fits && turned.overflow <= 0 ? 'PASS' : 'FAIL', `phone ${name}: turned`, `page ${turned.canvas} px wide, ${turned.fits ? 'fits' : 'does NOT fit'}`);
+    // The Word editor is opened from the phone's own menu: its text needs the screen as much as a page does.
+    await page.setViewportSize({ width, height });
+    step = 'opening a Word file';
+    await page.locator('.phone-bar .phone-icon-btn').first().tap();
+    const chooser = page.waitForEvent('filechooser');
+    await page.locator('.phone-sheet [data-target="fileMenuEditDocx"]').tap();
+    await (await chooser).setFiles({ name: 'letter.docx', mimeType: 'application/octet-stream', buffer: wordFile() });
+    await page.locator('.docx-editor-mount .ProseMirror').waitFor();
+    await look('word');
+    const part = () => page.evaluate(() => {
+      const r = document.querySelector('.docx-editor-mount').getBoundingClientRect();
+      const bar = document.querySelector('.docx-toolbar');
+      return { share: (r.width * r.height) / (innerWidth * innerHeight), shut: document.querySelector('.docx-editor-close').getBoundingClientRect().right <= innerWidth, scrolls: bar.scrollWidth > bar.clientWidth };
+    });
+    const word = await part();
+    // Under the keyboard, what is left is still mostly text.
+    await page.evaluate(() => document.documentElement.style.setProperty('--phone-keyboard', '180px'));
+    const typing = await part();
+    const least = width > height ? 0.6 : 0.75;
+    const bad = [
+      word.share < least && `the text has ${Math.round(word.share * 100)} % of the screen, under ${least * 100} %`,
+      typing.share > word.share - 0.15 && 'the text stays under the keyboard',
+      !word.shut && 'the close button is off the screen',
+    ].filter(Boolean);
+    record(bad.length ? 'FAIL' : 'PASS', `phone ${name}: word text area`, bad.join(' | ') || `${Math.round(word.share * 100)} % of the screen, ${Math.round(typing.share * 100)} % above the keyboard`);
   } catch (e) {
     await page.screenshot({ path: join(out, `phone-${name}-broken.png`) }).catch(() => {});
     record('FAIL', `phone ${name}: after "${step}"`, `${String(e.message).split('\n')[0]}${errors.length ? ` | ${errors.join(' | ')}` : ''}`, `phone-${name}-broken.png`);
@@ -226,6 +264,8 @@ async function olderBrowser(browser, { url, fixture, out, record, requireSw }) {
   } catch (e) {
     record('FAIL', 'phone: older browser', String(e.message).split('\n')[0]);
   } finally {
+    // A worker request still being answered when the context closes would throw outside every catch and end the sweep.
+    await ctx.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
     await ctx.close().catch(() => {});
   }
 }

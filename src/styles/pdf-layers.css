@@ -236,9 +236,10 @@
   .thumb-rotate, .thumb-dl, .thumb-delete { display: none; }
   .thumb-more { display: flex; width: 40px; height: 40px; }
   .thumb-item { width: 104px; height: 132px; }
-  .lang-globe-btn, .toolbar .lang-btn { min-height: 44px; }
-  .toolbar .color-swatch { width: 28px; height: 28px; }
-  .toolbar :is(.btn, .lang-btn, select, input:not([type="checkbox"], [type="range"], [type="color"], [type="file"])) { min-height: 44px; }
+  .lang-btn { min-height: 44px; min-width: 44px; }
+  .color-swatch-row { gap: 8px; }
+  .color-swatch { width: 36px; height: 36px; }
+  .toolbar :is(.btn, select, input:not([type="checkbox"], [type="range"], [type="color"], [type="file"])) { min-height: 44px; }
   .toolbar .btn { min-width: 44px; }
 }
 

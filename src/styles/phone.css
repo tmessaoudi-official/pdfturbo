@@ -325,10 +325,29 @@ html.phone-ui [role="dialog"]:not(.phone-sheet) :is(input:not([type="checkbox"],
 }
 html.phone-ui [role="dialog"]:not(.phone-sheet) :is([type="checkbox"], [type="radio"]) { width: 22px; height: 22px; }
 html.phone-ui [role="dialog"]:not(.phone-sheet) input[type="color"] { width: 44px; height: 44px; }
-html.phone-ui [role="dialog"]:not(.phone-sheet) input[type="range"] { min-height: 32px; }
+html.phone-ui [role="dialog"]:not(.phone-sheet) input[type="range"] { min-height: 44px; }
 html.phone-ui [role="dialog"]:not(.phone-sheet) .color-swatch-row { gap: 8px; }
 html.phone-ui [role="dialog"]:not(.phone-sheet) .color-swatch { width: 44px; height: 44px; }
 html.phone-ui :is(.watermark-content, .signature-content, .code-modal-content) { max-height: 92dvh; overflow-y: auto; }
+
+/* ── The Word editor: the whole screen, one row of tools that slides, the text above the keyboard ── */
+html.phone-ui .docx-editor-modal { align-items: flex-start; }
+html.phone-ui .docx-editor-panel {
+  width: 100%; height: calc(100dvh - var(--phone-keyboard, 0px)); border-radius: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+html.phone-ui .docx-editor-header { padding: 2px 6px; gap: 6px; }
+html.phone-ui .docx-editor-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.phone-ui .docx-editor-header .btn { min-width: 44px; padding: 0 10px; }
+html.phone-ui .docx-toolbar { flex: none; flex-wrap: nowrap; overflow-x: auto; padding: 2px 6px; scrollbar-width: none; }
+html.phone-ui .docx-toolbar > * { flex: none; }
+html.phone-ui :is(.docx-tb-btn, .fr-btn, .fr-toggle) { min-width: 44px; height: 44px; font-size: 15px; }
+html.phone-ui .docx-tb-select { max-width: 130px; }
+html.phone-ui .fr-bar { flex: none; padding: 2px 6px; }
+html.phone-ui .fr-row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+html.phone-ui .fr-row > * { flex: none; }
+html.phone-ui :is(.fr-find, .fr-replace) { flex: 1 0 150px; min-width: 0; }
+html.phone-ui .docx-editor-mount { padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); }
 
 /* ── Handles on the page: small to see, big to hit ───── */
 html.phone-ui .resize-handle { width: 24px; height: 24px; bottom: -12px; right: -12px; border-radius: 50%; }

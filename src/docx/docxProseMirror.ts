@@ -416,6 +416,7 @@ export function mountDocxEditor(container: HTMLElement, bytes: Uint8Array, notif
 
   const view = new EditorView(container, {
     state,
+    attributes: { tabindex: '0' }, // reached and scrolled with the keyboard, which axe asks of a scrolling area
     nodeViews: { docx_image: (node, v, getPos) => createDocxImageView(node, v, getPos) },
     transformPastedHTML: (html: string): string => {
       picturesLeftOut = 0;
