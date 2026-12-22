@@ -938,7 +938,7 @@ export function serializeOp(op: CsOp): string {
   const own = op.operator === 'INLINE_IMAGE'
     ? op.operands[0].raw
     : [...op.operands.map(t => t.raw), op.operator].join(' ');
-  return op.after === undefined ? own : `${own} ${op.after}`;
+  return [op.before, own, op.after].filter(part => part !== undefined).join(' ');
 }
 
 /** Serialize a grouped ops list back to a content stream string. */
@@ -975,6 +975,8 @@ interface GraphicsState {
   hScale: number;
   textRise: number;
   fillColor?: string;
+  /** The space of the last `cs`, until a device colour operator replaces it. */
+  fillSpace?: string;
   strokeColor?: string;
   lineWidth?: number;
   extGStateName?: string;
@@ -982,7 +984,6 @@ interface GraphicsState {
   lineCap?: number;
   lineJoin?: number;
   tfOpIndex?: number;
-  colorOpIndex?: number;
   /** A clip path is in force. */
   clipped?: true;
 }
@@ -1107,12 +1108,12 @@ function walkTextOps(ops: CsOp[], advanceOf?: AdvanceReader): { found: TextOpInf
       case 'sc':
       case 'scn':
         st.fillColor = rawOp(op);
-        st.colorOpIndex = opIndex;
+        if (!op.operator.startsWith('sc')) st.fillSpace = undefined;
         break;
       case 'cs':
+        st.fillSpace = rawOp(op);
         // Color space change — color value no longer reliable; reset.
         st.fillColor = undefined;
-        st.colorOpIndex = undefined;
         break;
       // Stroke color operators (uppercase) — tracked so a Path-3 redraw of
       // stroked/outline text keeps its stroke color (F2).
@@ -1175,13 +1176,13 @@ function walkTextOps(ops: CsOp[], advanceOf?: AdvanceReader): { found: TextOpInf
         fontSize: Math.abs(st.fontSize) * (sy || 1),
         fillColor: st.fillColor,
         tfOpIndex: st.tfOpIndex,
-        colorOpIndex: st.colorOpIndex,
         renderMode: st.renderMode,
         // Only carry non-default graphics state (keeps unaffected ops byte-identical).
         ...(st.charSpacing !== 0 ? { charSpacing: st.charSpacing } : {}),
         ...(st.wordSpacing !== 0 ? { wordSpacing: st.wordSpacing } : {}),
         ...(st.hScale !== 100 ? { hScale: st.hScale } : {}),
         ...(st.textRise !== 0 ? { textRise: st.textRise } : {}),
+        ...(st.fillSpace !== undefined ? { fillSpace: st.fillSpace } : {}),
         ...(st.strokeColor !== undefined ? { strokeColor: st.strokeColor } : {}),
         ...(st.lineWidth !== undefined ? { lineWidth: st.lineWidth } : {}),
         ...(tilted ? { tilted: true as const } : {}),
@@ -1797,28 +1798,28 @@ function showOpPayload(op: CsOp): string {
 }
 
 /**
- * Blank only the show ops that are genuine shadow/outline DUPLICATES of the
- * target: within SHADOW_RADIUS of `primaryOrigin` AND sharing the target's font
- * key, font size, and shown-text payload. Proximity alone is NOT enough — a
- * distinct neighbour word sharing the origin must survive (BUG A4). The target op itself
- * is skipped (handled separately by the caller). `newLength` is the length of the text the
- * edit leaves there (null when it is not known, or when the text is deleted).
+ * Blank the target's duplicates (`isDuplicate`); the target op itself is handled by the caller. `newLength` is the
+ * length of the text the edit leaves there (null when it is not known, or when the text is deleted).
  */
 function blankAllNearby(found: EditTarget, targetPayload: string, newLength: number | null): void {
   const { ops, textOps, target } = found;
-  const primaryOrigin = target.origin;
   for (const t of textOps) {
-    if (t.opIndex === target.opIndex || t.unplaced) continue;
-    const dist = Math.hypot(t.origin.x - primaryOrigin.x, t.origin.y - primaryOrigin.y);
-    if (dist > SHADOW_RADIUS) continue;
-    // Same logical text only: a true shadow repeats the identical glyph payload
-    // in the same font at the same size. Differ on any of these → keep it.
-    if (t.fontKey !== target.fontKey) continue;
-    if (Math.abs(t.fontSize - target.fontSize) > 0.01) continue;
-    if (showOpPayload(ops[t.opIndex]) !== targetPayload) continue;
+    if (!isDuplicate(ops, t, target, targetPayload)) continue;
     blankShowOp(ops[t.opIndex]);
     if (newLength !== null) holdPlace(ops, t, newLength);
   }
+}
+
+/**
+ * Whether `t` is a genuine shadow/outline DUPLICATE of the target: within SHADOW_RADIUS of its origin AND sharing its
+ * font key, font size and shown-text payload. Proximity alone is NOT enough — a distinct neighbour word sharing the
+ * origin must survive (BUG A4).
+ */
+function isDuplicate(ops: CsOp[], t: TextOpInfo, target: TextOpInfo, targetPayload: string): boolean {
+  return t.opIndex !== target.opIndex && !t.unplaced &&
+    Math.hypot(t.origin.x - target.origin.x, t.origin.y - target.origin.y) <= SHADOW_RADIUS &&
+    t.fontKey === target.fontKey && Math.abs(t.fontSize - target.fontSize) <= 0.01 &&
+    showOpPayload(ops[t.opIndex]) === targetPayload;
 }
 
 /** The index of the show op that starts where the one at `from` ends, or -1 when the line is positioned anew or over. */
@@ -1873,6 +1874,8 @@ interface EditTarget {
   source: string;
   /** serializeOp(op) for each op, captured BEFORE any mutation — the diff baseline. */
   origSerialized: string[];
+  /** The transform from the stream's user space to the page's: a form's placement, identity for the page stream. */
+  toPage: Matrix;
   /** For a target in a form: the page stream that draws it, and the index of its `Do` there. */
   host?: Pick<EditTarget, 'ops' | 'source' | 'origSerialized'> & { doIndex: number };
   /** The widths of this stream's fonts, to measure the target again once its string changed. */
@@ -2044,7 +2047,7 @@ function findTarget(
   if (best) {
     return {
       ops: pageOps, target: withSpan(best, IDENTITY), textOps: directTextOps,
-      source: pageContent, origSerialized: pageOps.map(serializeOp), advanceOf,
+      source: pageContent, origSerialized: pageOps.map(serializeOp), advanceOf, toPage: IDENTITY,
     };
   }
 
@@ -2052,7 +2055,7 @@ function findTarget(
   // through its /Matrix and then the page CTM at the `Do` (limits row 48 — the CTM used to be left out, so a form
   // placed with `cm` hit-tested at its unplaced position). An edit writes the form's ONE stream, so a form drawn
   // more than once, or named by another page, is not a target: editing it would change text the user did not click.
-  interface XCandidate { dist: number; target: TextOpInfo; ops: CsOp[]; textOps: TextOpInfo[]; xObjectName: string; source: string; advanceOf: AdvanceReader; doIndex: number }
+  interface XCandidate { dist: number; target: TextOpInfo; ops: CsOp[]; textOps: TextOpInfo[]; xObjectName: string; source: string; advanceOf: AdvanceReader; doIndex: number; toPage: Matrix }
   let bestX: XCandidate | null = null;
   const placements = formPlacements(pageOps);
   // Count placements by the STREAM drawn, not the name: two names for one stream are two placements.
@@ -2074,7 +2077,7 @@ function findTarget(
         // Flag the target as XObject-sourced so callers (textEditHandler) can
         // treat it as not-truly-editable and fall back to an overlay (A1).
         const xObjectName = raw.replace(/^\//, '');
-        bestX = { dist, target: { ...withSpan(t, toPage), inXObject: true, xObjectName }, ops: xOps, textOps: xTextOps, xObjectName, source: xContent, advanceOf: xAdvanceOf, doIndex };
+        bestX = { dist, target: { ...withSpan(t, toPage), inXObject: true, xObjectName }, ops: xOps, textOps: xTextOps, xObjectName, source: xContent, advanceOf: xAdvanceOf, doIndex, toPage };
       }
     }
   }
@@ -2082,7 +2085,7 @@ function findTarget(
     return {
       ops: bestX.ops, target: bestX.target, textOps: bestX.textOps,
       xObjectName: bestX.xObjectName, source: bestX.source,
-      origSerialized: bestX.ops.map(serializeOp), advanceOf: bestX.advanceOf,
+      origSerialized: bestX.ops.map(serializeOp), advanceOf: bestX.advanceOf, toPage: bestX.toPage,
       host: { ops: pageOps, source: pageContent, origSerialized: pageOps.map(serializeOp), doIndex: bestX.doIndex },
     };
   }
@@ -2569,8 +2572,28 @@ function buildEffectiveFlags(baseFlags: number, style: TextStyle): number {
 }
 
 /**
- * Change only the font size for the text op nearest `point` (in-stream Tf mutation).
- * Returns false when no op is found, or when the op has no tracked tfOpIndex.
+ * The `Tf` operand that draws the target at `size` points on the page. `1 Tf` under a `12 0 0 12` matrix is 12-point
+ * text, so the wanted size is divided by the scale of the text matrix, the CTM and a form's placement. The sign of the
+ * original stays: with a flipped matrix it is what keeps the glyphs upright.
+ */
+function tfSizeFor({ target, toPage }: EditTarget, size: number): number {
+  const [a, b, c, d] = target.textMatrix ?? [1, 0, 0, 1];
+  const m = multiplyMatrix([a, b, c, d, 0, 0], toPage);
+  const scale = Math.hypot(m[2], m[3]) || 1;
+  // Six digits, not `fmtNum`'s three decimals: a large scale makes for a small operand.
+  return Number(((size / scale) * (Math.sign(target.baseFontSize ?? 1) || 1)).toPrecision(6));
+}
+
+/** The target and the duplicates drawn under it (a shadow, or a second pass that fakes bold). */
+function targetAndDuplicates({ ops, textOps, target }: EditTarget): TextOpInfo[] {
+  const payload = showOpPayload(ops[target.opIndex]);
+  return textOps.filter(t => t.opIndex === target.opIndex || isDuplicate(ops, t, target, payload));
+}
+
+/**
+ * Change only the font size of the text op nearest `point`, to `newSize` points on the page. The `Tf` in force may set
+ * the size of a whole paragraph, so it is left alone: a new one is written right before the show, and the old one again
+ * right after it. Returns false when no op is found, or when no `Tf` in this stream set its font.
  */
 export function changeSizeAt(
   doc: PDFDocument,
@@ -2582,13 +2605,12 @@ export function changeSizeAt(
   const found = findTarget(doc, pageIndex, point, tolerance);
   if (!found) return false;
   const { ops, target } = found;
-  if (target.tfOpIndex === undefined) return false;
-  const tfOp = ops[target.tfOpIndex];
-  if (!tfOp || tfOp.operator !== 'Tf') return false;
-  const sizeToken = tfOp.operands[1];
-  if (!sizeToken) return false;
-  sizeToken.raw = String(newSize);
-  sizeToken.value = newSize;
+  const tf = target.tfOpIndex === undefined ? undefined : ops[target.tfOpIndex];
+  if (tf?.operator !== 'Tf' || !tf.operands[1]) return false;
+  for (const t of targetAndDuplicates(found)) {
+    ops[t.opIndex].before = `${target.fontKey} ${tfSizeFor(found, newSize)} Tf`;
+    ops[t.opIndex].after = serializeOp(tf);
+  }
   return writeBack(doc, pageIndex, found);
 }
 
@@ -2598,8 +2620,10 @@ function fmtColorComponent(v: number): string {
 }
 
 /**
- * Change only the fill color for the text op nearest `point` (in-stream rg mutation).
- * Returns false when no op is found, or when the op has no tracked colorOpIndex.
+ * Change only the fill color of the text op nearest `point`: the new `rg` is written right before the show and the
+ * colour in force right after it, so nothing else drawn with that colour changes. A page starts in black. Returns
+ * false when no op is found, or inside a form that sets no colour of its own: it takes the colour of the page that
+ * draws it, which the form's stream cannot name.
  */
 export function changeColorAt(
   doc: PDFDocument,
@@ -2611,18 +2635,14 @@ export function changeColorAt(
   const found = findTarget(doc, pageIndex, point, tolerance);
   if (!found) return false;
   const { ops, target } = found;
-  if (target.colorOpIndex === undefined) return false;
-  const colorOp = ops[target.colorOpIndex];
-  if (!colorOp) return false;
-  const r = fmtColorComponent(color.r);
-  const g = fmtColorComponent(color.g);
-  const b = fmtColorComponent(color.b);
-  colorOp.operator = 'rg';
-  colorOp.operands = [
-    { type: 'number', raw: r, value: color.r },
-    { type: 'number', raw: g, value: color.g },
-    { type: 'number', raw: b, value: color.b },
-  ];
+  const inForce = [target.fillSpace, target.fillColor].filter(Boolean).join(' ');
+  if (!inForce && found.xObjectName) return false;
+  for (const t of targetAndDuplicates(found)) {
+    // A shadow keeps its own colour.
+    if (t.fillColor !== target.fillColor || t.fillSpace !== target.fillSpace) continue;
+    ops[t.opIndex].before = `${[color.r, color.g, color.b].map(fmtColorComponent).join(' ')} rg`;
+    ops[t.opIndex].after = inForce || '0 g';
+  }
   return writeBack(doc, pageIndex, found);
 }
 
@@ -2890,8 +2910,8 @@ export async function replaceTextAt(
     if (!resName) return false;
     // A1: a transformed run emits its full textMatrix as the redraw Tm, which already
     // carries the scale — so Tf must use the BASE size (raw Tf operand), or the scale
-    // double-applies. A style fontSize override still wins (sets the new on-page size).
-    const size = style?.fontSize ?? target.baseFontSize ?? target.fontSize;
+    // double-applies. A style fontSize override still wins: it is the new size on the page.
+    const size = style?.fontSize !== undefined ? tfSizeFor(found, style.fontSize) : target.baseFontSize ?? target.fontSize;
     // Encode through the embedded font so its (WinAnsi) encoding is honoured —
     // handles accented Latin text, not just pure ASCII.
     const showOperand = font.encodeText(newText).toString();

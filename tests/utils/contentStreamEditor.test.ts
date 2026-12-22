@@ -1544,9 +1544,9 @@ describe('getPageFontDescriptor', () => {
   });
 });
 
-// ── New: tfOpIndex + colorOpIndex tracking ─────────────────────────────────────
+// ── New: tfOpIndex + fill colour tracking ─────────────────────────────────────
 
-describe('locateTextOps — tfOpIndex and colorOpIndex', () => {
+describe('locateTextOps — tfOpIndex and fill colour', () => {
   it('captures tfOpIndex pointing to the Tf op index in the ops array', () => {
     // Indices: 0=BT, 1=Tf, 2=Td, 3=Tj, 4=ET
     const opList = ops('BT /F1 12 Tf 100 200 Td (Hello) Tj ET');
@@ -1554,16 +1554,15 @@ describe('locateTextOps — tfOpIndex and colorOpIndex', () => {
     expect(info.tfOpIndex).toBe(1);
   });
 
-  it('colorOpIndex is undefined when no color op precedes the show op', () => {
+  it('fillColor is undefined when no color op precedes the show op', () => {
     const [info] = locateTextOps(ops('BT /F1 12 Tf 0 0 Td (Hello) Tj ET'));
-    expect(info.colorOpIndex).toBeUndefined();
+    expect(info.fillColor).toBeUndefined();
   });
 
-  it('captures colorOpIndex pointing to the rg op', () => {
-    // Indices: 0=BT, 1=Tf, 2=rg, 3=Td, 4=Tj, 5=ET
-    const opList = ops('BT /F1 12 Tf 1 0 0 rg 100 200 Td (Hello) Tj ET');
-    const [info] = locateTextOps(opList);
-    expect(info.colorOpIndex).toBe(2);
+  it('keeps the colour space a scn colour belongs to, until a device colour replaces it', () => {
+    const [spot, red] = locateTextOps(ops('BT /F1 12 Tf /CS0 cs 0.5 scn (Spot) Tj 1 0 0 rg (Red) Tj ET'));
+    expect([spot.fillSpace, spot.fillColor]).toEqual(['/CS0 cs', '0.5 scn']);
+    expect([red.fillSpace, red.fillColor]).toEqual([undefined, '1 0 0 rg']);
   });
 
   it('tfOpIndex updates when Tf changes before a second show op', () => {
@@ -1574,19 +1573,18 @@ describe('locateTextOps — tfOpIndex and colorOpIndex', () => {
     expect(second.tfOpIndex).toBe(3);
   });
 
-  it('colorOpIndex tracks the last color op before each individual show op', () => {
-    // Indices: 0=BT, 1=Tf, 2=rg(red), 3=Tj, 4=rg(blue), 5=Tj, 6=ET
+  it('fillColor tracks the last color op before each individual show op', () => {
     const opList = ops('BT /F1 12 Tf 1 0 0 rg (Red) Tj 0 0 1 rg (Blue) Tj ET');
     const [red, blue] = locateTextOps(opList);
-    expect(red.colorOpIndex).toBe(2);
-    expect(blue.colorOpIndex).toBe(4);
+    expect(red.fillColor).toBe('1 0 0 rg');
+    expect(blue.fillColor).toBe('0 0 1 rg');
   });
 });
 
 // ── New: changeSizeAt ──────────────────────────────────────────────────────────
 
 describe('changeSizeAt', () => {
-  it('modifies the Tf op fontSize in-place for text near the point', async () => {
+  it('sets the font size of the text near the point', async () => {
     const doc = await PDFDocument.load(await makeThreeStringPdf());
     const ok = await changeSizeAt(doc, 0, { x: 50, y: 300 }, 24, 5);
     expect(ok).toBe(true);
@@ -1617,7 +1615,7 @@ describe('changeSizeAt', () => {
 // ── New: changeColorAt ─────────────────────────────────────────────────────────
 
 describe('changeColorAt', () => {
-  it('changes the rg fill color op to the new color', async () => {
+  it('draws the text in the new color and puts the old one back after it', async () => {
     // pdf-lib buffers content until save() — must save+reload before reading content stream
     let doc = await PDFDocument.create();
     const page = doc.addPage([400, 400]);
@@ -1629,8 +1627,8 @@ describe('changeColorAt', () => {
     expect(ok).toBe(true);
     const saved = await doc.save();
     const content = await pageContentText(saved);
-    expect(content).toMatch(/0\s+0\s+1\s+rg/);
-    expect(content).not.toMatch(/1\s+0\s+0\s+rg/);
+    expect(locateTextOps(ops(content)).map(t => t.fillColor)).toEqual(['0 0 1 rg']);
+    expect(content).toMatch(/Tj\s+1 0 0 rg/);
   });
 
   it('returns false when no text op is within tolerance', async () => {
@@ -1639,7 +1637,7 @@ describe('changeColorAt', () => {
     expect(ok).toBe(false);
   });
 
-  it('returns false for a stream with no fill color op before the show op', async () => {
+  it('colours text that no fill color op precedes, and puts the page\'s black back after it', async () => {
     // Manually craft a content stream that has text but no color op
     const doc = await PDFDocument.create();
     const page = doc.addPage([400, 400]);
@@ -1660,7 +1658,8 @@ describe('changeColorAt', () => {
     p2.node.set(PDFName.of('Contents'), ref2);
 
     const ok = await changeColorAt(doc2, 0, { x: 50, y: 300 }, { r: 1, g: 0, b: 0 }, 5);
-    expect(ok).toBe(false);
+    expect(ok).toBe(true);
+    expect(await pageContentText(await doc2.save())).toMatch(/1 0 0 rg [^\n]* Tj 0 g/);
   });
 });
 

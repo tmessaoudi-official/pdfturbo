@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { PDFDocument, PDFDict, PDFName, PDFString } from '@cantoo/pdf-lib';
 import {
-  replaceTextAt, deleteTextAt, addDecorationAt, changeSizeAt, getEditableTextAt, findTextOpAt, isByteSwapUnsafeFont, locateTextOps, groupOps, tokenizeContentStream,
+  replaceTextAt, deleteTextAt, addDecorationAt, changeSizeAt, changeColorAt, getEditableTextAt, findTextOpAt, isByteSwapUnsafeFont, locateTextOps, groupOps, tokenizeContentStream,
 } from '../../src/utils/contentStreamEditor';
 import { loadContentPdf, shownText, pageStream } from './_contentPdfFixture';
 
@@ -291,6 +291,66 @@ describe('/ActualText around edited text (trueedit-11)', () => {
     const plain = await loadContentPdf(src);
     await deleteTextAt(plain, 0, at(72, 700));
     expect(pageStream(plain).trim()).toBe(src.replace('(Hello)', '()'));
+  });
+});
+
+describe('the size of a run whose matrix scales it (trueedit-12)', () => {
+  const SCALED = 'BT /F1 1 Tf 12 0 0 12 72 700 Tm (Hello) Tj ET';
+  const FLIPPED = '.24 0 0 -.24 0 792 cm BT /F1 50 Tf 1 0 0 -1 300 383.33 Tm (Hello) Tj ET';
+  it.each([['a scaled Tm', SCALED], ['a scaled page', FLIPPED]])('is the size asked for: %s', async (_n, src) => {
+    for (const edit of [
+      async (d: PDFDocument) => changeSizeAt(d, 0, at(72, 700), 14),
+      async (d: PDFDocument) => replaceTextAt(d, 0, at(72, 700), 'Hello', 5, { fontSize: 14, bold: true }),
+    ]) {
+      const doc = await loadContentPdf(src);
+      expect((await shownText(doc))[0].size).toBe(12);
+      expect(await edit(doc)).toBe(true);
+      expect(await shownText(doc)).toMatchObject([{ str: 'Hello', x: 72, y: 700, size: 14 }]);
+    }
+  });
+
+  it('counts the matrix that places a form', async () => {
+    for (const style of [undefined, { fontSize: 14, bold: true }]) {
+      const doc = await loadContentPdf('q 2 0 0 2 0 0 cm /Fm0 Do Q', { form: { content: 'BT /F1 6 Tf 36 350 Td (Hello) Tj ET' } });
+      expect(style ? await replaceTextAt(doc, 0, at(72, 700), 'Hello', 5, style) : await changeSizeAt(doc, 0, at(72, 700), 14)).toBe(true);
+      expect(await shownText(doc)).toMatchObject([{ str: 'Hello', size: 14 }]);
+    }
+  });
+});
+
+describe('restyling one run of a block that shares its font and colour (trueedit-13)', () => {
+  const BLOCK = 'BT 0 0 1 rg /F1 12 Tf 14 TL 72 700 Td (Line one) Tj T* (Line two) Tj T* (Line three) Tj ET';
+  const fills = (doc: PDFDocument) => locateTextOps(groupOps(tokenizeContentStream(pageStream(doc)))).map(t => t.fillColor ?? 'none');
+
+  it('a size change touches that run only', async () => {
+    const doc = await loadContentPdf(BLOCK);
+    expect(await changeSizeAt(doc, 0, at(72, 686), 24)).toBe(true);
+    expect((await shownText(doc)).map(t => [t.str, t.size])).toEqual([['Line one', 12], ['Line two', 24], ['Line three', 12]]);
+  });
+
+  it('a colour change touches that run only', async () => {
+    const doc = await loadContentPdf(BLOCK);
+    expect(await changeColorAt(doc, 0, at(72, 686), { r: 1, g: 0, b: 0 })).toBe(true);
+    expect(fills(doc)).toEqual(['0 0 1 rg', '1 0 0 rg', '0 0 1 rg']);
+  });
+
+  it('a colour change does not recolour a closed box, and the black after it stays black', async () => {
+    const doc = await loadContentPdf('q 1 1 0 rg 60 690 300 30 re f Q BT /F1 12 Tf 72 700 Td (Hello) Tj ET 10 10 5 5 re f');
+    expect(await changeColorAt(doc, 0, at(72, 700), { r: 1, g: 0, b: 0 })).toBe(true);
+    const s = pageStream(doc);
+    expect(s).toContain('q 1 1 0 rg 60 690 300 30 re f Q');
+    expect(s).toMatch(/1 0 0 rg\s+\(Hello\) Tj\s+0 g/);
+  });
+
+  it('puts back a colour set through a colour space', async () => {
+    const doc = await loadContentPdf('/DeviceCMYK cs 0 1 0 0 scn BT /F1 12 Tf 72 700 Td (Hello) Tj 0 -14 Td (World) Tj ET');
+    await changeColorAt(doc, 0, at(72, 700), { r: 1, g: 0, b: 0 });
+    expect(pageStream(doc)).toMatch(/1 0 0 rg\s+\(Hello\) Tj\s+\/DeviceCMYK cs 0 1 0 0 scn/);
+  });
+
+  it('a form that sets no colour refuses: what to put back is the page’s to say', async () => {
+    const doc = await loadContentPdf('1 0 0 rg q /Fm0 Do Q', { form: { content: 'BT /F1 12 Tf 72 700 Td (Hello) Tj ET' } });
+    expect(await changeColorAt(doc, 0, at(72, 700), { r: 0, g: 0, b: 1 })).toBe(false);
   });
 });
 

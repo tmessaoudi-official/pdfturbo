@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest';
 import * as pdfjsLib from 'pdfjs-dist';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import pdfjsWorkerShimUrl from '../../src/utils/pdf-worker-shim?worker&url';
-import { replaceTextAt } from '../../src/utils/contentStreamEditor';
+import { replaceTextAt, changeSizeAt, changeColorAt } from '../../src/utils/contentStreamEditor';
 import { makeContentPdf, loadContentPdf } from '../utils/_contentPdfFixture';
 import chromeUrl from '../fixtures/corpus-public/arabic-allcases.pdf?url';
 
@@ -57,6 +57,11 @@ describe('a true edit draws what a page written with the new text draws', () => 
       replace(72, 700, 'Somme totale : ', REDRAW), 'BT /F1 24 Tf 72 700 Td (Somme totale : ) Tj /F2 24 Tf (42 euros) Tj /F1 24 Tf ( only) Tj ET'],
     ['trueedit-9: words spaced by TJ numbers', 'BT /F1 24 Tf 72 700 Td [(The)-333(resuls)-333(are)-333(clear)]TJ ET',
       replace(72, 700, 'The results are clear'), 'BT /F1 24 Tf 72 700 Td [(The)-333(results)-333(are)-333(clear)]TJ ET'],
+    ['trueedit-12: a size carried by the matrix', 'BT /F1 1 Tf 24 0 0 24 72 700 Tm (Hello) Tj ET',
+      async d => changeSizeAt(d, 0, { x: 72, y: 700 }, 40), 'BT /F1 40 Tf 72 700 Td (Hello) Tj ET'],
+    ['trueedit-13: one line of a coloured block', '0 0 1 rg BT /F1 24 Tf 40 TL 72 700 Td (One) Tj T* (Two) Tj T* (Three) Tj ET 72 500 90 30 re f',
+      async d => changeColorAt(d, 0, { x: 72, y: 660 }, { r: 1, g: 0, b: 0 }),
+      'BT /F1 24 Tf 0 0 1 rg 72 700 Td (One) Tj 1 0 0 rg 0 -40 Td (Two) Tj 0 0 1 rg 0 -40 Td (Three) Tj ET 72 500 90 30 re f'],
     ['trueedit-14: black text after a grey box', 'q 0.9 g 60 680 300 50 re f Q BT /F1 24 Tf 72 700 Td (Hello world) Tj ET',
       replace(72, 700, 'Hello there', REDRAW), 'q 0.9 g 60 680 300 50 re f Q BT /F1 24 Tf 72 700 Td (Hello there) Tj ET'],
   ])('%s', async (_name, source, edit, wanted) => {

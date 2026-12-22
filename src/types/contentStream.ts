@@ -28,7 +28,8 @@ export interface CsOp {
    *  Used by the hybrid byte-splice write-back to replace exactly this op's bytes. */
   byteStart?: number;
   byteEnd?: number;
-  /** Set by an edit: operators written right after this one. */
+  /** Set by an edit: operators written right before and right after this one. */
+  before?: string;
   after?: string;
 }
 
@@ -51,8 +52,8 @@ export interface TextOpInfo {
   fillColor?: string;
   /** Index of the Tf op (in the ops array) that set the current font+size. */
   tfOpIndex?: number;
-  /** Index of the last fill-color op (rg/g/k/sc/scn) before this show op. */
-  colorOpIndex?: number;
+  /** The `cs` op `fillColor` (or, with none, the text) is drawn in; absent for a device colour. */
+  fillSpace?: string;
   /** Set when this op was found inside a Form XObject (not directly editable). */
   inXObject?: true;
   /** Name (no leading slash) of the Form XObject this op was found in, when `inXObject`.
