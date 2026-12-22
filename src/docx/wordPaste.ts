@@ -144,6 +144,17 @@ export function cleanWordHtml(html: string, target: PasteTarget = {}): string {
     el.removeAttribute('lang');
   });
 
+  // The lines of a <pre> are lines of one paragraph.
+  body.querySelectorAll('pre').forEach(pre => {
+    const walker = doc.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    while (walker.nextNode()) texts.push(walker.currentNode as Text);
+    for (const text of texts) {
+      const lines = text.data.split(/\r\n?|\n/);
+      if (lines.length > 1) text.replaceWith(...lines.flatMap((line, i) => (i > 0 ? [doc.createElement('br'), line] : [line])));
+    }
+  });
+
   // Pass 3: remove empty block paragraphs (Word's MsoNormal spacers).
   body.querySelectorAll('p, div').forEach(el => {
     if (_isEmptyBlock(el)) el.remove();

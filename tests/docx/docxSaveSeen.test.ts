@@ -88,6 +88,16 @@ describe('the colour of pasted text', () => {
   });
 });
 
+describe('pasted text the document has no form for', () => {
+  it('is saved as plain paragraphs: a quotation, lines of code, one in a cell', () => {
+    const h = edit(makeDocx(P(R('Last '))));
+    select(h, find(h, 'Last ') + 5);
+    paste(h, '<p>a</p><blockquote><p>quoted</p><ul><li>point</li></ul></blockquote><hr><pre>one\n  two</pre><table><tr><td><blockquote>deep</blockquote></td></tr></table><p>z</p>');
+    const words = bodyBlocks(h.save()).map(x => x.replace(/<w:br\/>/g, '|').replace(/<[^>]*>/g, ''));
+    expect(words).toEqual(['Last a', 'quoted', 'point', 'one|  two', 'deep', 'z', '']);
+  });
+});
+
 describe('the address of a link', () => {
   const A = (rId: string, inner: string): string => `<w:hyperlink r:id="${rId}">${inner}</w:hyperlink>`;
   const LINKS = { rId30: 'tel:+3312345', rId31: 'file:///S:/share/x.docx', rId32: 'sms:+331', rId33: 'skype:bob?call' };

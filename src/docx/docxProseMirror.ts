@@ -222,7 +222,6 @@ function emitBlock(node: PMNode, depth: number, out: DocBlock[]): void {
       });
     });
   }
-  // other block types (blockquote, code_block, …) are not modeled → skipped
 }
 
 function cellOf(cellNode: PMNode): DocCell {

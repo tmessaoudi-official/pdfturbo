@@ -16,9 +16,11 @@ import { t } from '../utils/i18n';
 
 // list_item content = a paragraph followed by any block (allows nested lists).
 // schema.spec.{nodes,marks} are OrderedMaps (the prosemirror-example-setup pattern).
-// The basic `image` is not there: the save writes a picture only from a docx_image, and showing a remote
+// Without the basic nodes the save cannot write, so that nothing is shown that the file will not hold: what
+// is pasted in a quotation or a code block becomes paragraphs. A picture is a docx_image; showing a remote
 // one would fetch it.
-let nodes = addListNodes(basicSchema.spec.nodes.remove('image'), 'paragraph block*', 'block');
+const writable = ['blockquote', 'code_block', 'horizontal_rule', 'image'].reduce((map, name) => map.remove(name), basicSchema.spec.nodes);
+let nodes = addListNodes(writable, 'paragraph block*', 'block');
 
 /** Identity of the source element, carried through the clipboard so a cut and pasted paragraph is still
  * itself. It holds the document's key: pasted into another document it means nothing there. */
