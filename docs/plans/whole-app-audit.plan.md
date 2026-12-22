@@ -71,6 +71,7 @@ a picture and words shows and exports only its first picture.
 - [2026-12-22 08:58] ASSUMED (review): privacy-2: after a true edit or OCR layer on a locked source, the saved session holds the edited bytes locked again with the same password - because the ruling is that nothing unlocked is stored. Alternatives: refuse those two edits on a locked source (advisor).
 - [2026-12-22 08:58] ASSUMED (review): export-11: an export with any redaction carries no bookmarks and says so - because a title on another page can name the redacted text, and a leak filter errs towards dropping. Alternatives: drop only the bookmarks of redacted pages (advisor).
 - [2026-12-22 10:16] ASSUMED (review): Bookmarks: one whose page cannot be read is dropped when any page of its document is left out; an export of a document with a redaction anywhere, even off the exported pages, has none - because a title can name what was removed (SEC-1). Alternatives: drop only bookmarks to redacted pages (a title elsewhere can repeat the same words).
+- [2026-12-22 10:22] ASSUMED (review): A bookmark whose title repeats text replaced or deleted on the page stays as it was, and SECURITY.md says so - because the ruling is to keep bookmarks and only a redaction promises concealment. Alternatives: drop every bookmark once a page's text was edited, or edit the title too.
 
 ## Formal Plan
 

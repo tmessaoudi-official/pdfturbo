@@ -933,6 +933,8 @@ carries an ICC profile) and the form depth limit.
   `toast.bookmarksLeftOut` when there were some.
 - Compress → flatten to images builds a second document: it carries them again from the assembled one, with `redrawn`, since the
   old page's coordinates mean nothing there. A new path that builds a document page by page needs the same call.
+- Each dictionary with a string in it (a label, a web address) is registered as its own object: Lock PDF leaves the strings of an
+  inline one in clear. An address goes through `toPdfUri`, or a `)` in it ends the string and what follows is read as the action.
 - pdf-lib writes a title as UTF-16 hex: a scan of the exported bytes for a word must look for that form too
   (`redaction-orphan-leak.browser.test.ts` `hex16Of`; without it the case stayed green with the guard removed).
 - Guards: `tests/export/outline.test.ts`, `tests/browser/compress.browser.test.ts`.

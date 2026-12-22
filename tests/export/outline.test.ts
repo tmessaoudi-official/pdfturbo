@@ -3,7 +3,7 @@
  * Read back with pdf.js, which shares no code with the writer.
  */
 import { describe, it, expect } from 'vitest';
-import { PDFDocument, PDFHexString, PDFName, PDFString, type PDFObject, type PDFRef } from '@cantoo/pdf-lib';
+import { PDFDict, PDFDocument, PDFHexString, PDFName, PDFString, type PDFObject, type PDFRef } from '@cantoo/pdf-lib';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { ExportService, type IExportContext } from '../../src/export/exportService';
 import { carryOutline } from '../../src/export/outline';
@@ -125,6 +125,45 @@ describe('bookmarks in a download', () => {
     const bytes = await service({ s: await save(d) }, all('s', 1)).svc.assemblePdfBytes();
     expect((await read(bytes)).marks).toBe('web>https://example.com/a js>- bad>-');
     expect(Buffer.from(bytes).toString('latin1')).not.toMatch(/app\.alert|javascript:/);
+  });
+
+  it('writes an address so that nothing in it can end the string or add an action', async () => {
+    const urls = ['https://e.com/a)b', 'https://e.com/a\\b(', 'https://e.com/x) /S /JavaScript /JS (needle'];
+    const d = await blank(1);
+    mark(d, urls.map(u => ({ title: 'u', a: { S: 'URI', URI: PDFHexString.fromText(u) } })));
+    const bytes = await service({ s: await save(d) }, all('s', 1)).svc.assemblePdfBytes();
+    const re = await PDFDocument.load(bytes, { updateMetadata: false });
+    const got: string[] = [];
+    const root = re.catalog.lookup(PDFName.of('Outlines'), PDFDict);
+    for (let n = root.lookupMaybe(PDFName.of('First'), PDFDict); n; n = n.lookupMaybe(PDFName.of('Next'), PDFDict)) {
+      const a = n.lookup(PDFName.of('A'), PDFDict);
+      expect(a.keys().map(String)).toEqual(['/S', '/URI']);
+      expect(String(a.get(PDFName.of('S')))).toBe('/URI');
+      got.push(decodeURIComponent(a.lookup(PDFName.of('URI'), PDFString).decodeText()));
+    }
+    // An address is ASCII in a PDF: what is not allowed in one is percent-coded, and pdf.js opens the same place.
+    const place = (u: string | null): string => decodeURIComponent(new URL(u ?? '').href);
+    expect(got).toEqual(urls.map(place));
+    expect((await read(bytes)).tree.map(n => place(n.url))).toEqual(urls.map(place));
+  });
+
+  it('with a Lock PDF password: titles, addresses and labels are encrypted, and read back with it', async () => {
+    const d = await blank(2);
+    mark(d, [{ title: 'Title-needle', to: 1 }, { title: 'web', a: { S: 'URI', URI: PDFString.of('https://needle.example/') } }]);
+    d.catalog.set(PDFName.of('PageLabels'), d.context.obj({ Nums: [0, { P: PDFString.of('Label-needle-'), S: 'D' }] } as never));
+    const { svc } = service({ s: await save(d) }, all('s', 2));
+    const priv = svc as unknown as { _assemblePdfDoc(): Promise<PDFDocument>; _saveForExport(p: PDFDocument, l: unknown): Promise<Uint8Array> };
+    const bytes = await priv._saveForExport(await priv._assemblePdfDoc(), { user: 'u', owner: 'o' });
+    const raw = Buffer.from(bytes).toString('latin1');
+    for (const t of ['Title-needle', 'Label-needle-']) expect(has(bytes, t), t).toBe(false);
+    expect(raw).toContain('/Encrypt');
+    expect(raw).not.toMatch(/needle/);
+    const doc = await pdfjs.getDocument({ data: bytes.slice(), password: 'u' }).promise;
+    const tree = await doc.getOutline();
+    expect(tree.map(n => n.title)).toEqual(['Title-needle', 'web']);
+    expect(tree[1].url).toBe('https://needle.example/');
+    expect(await doc.getPageLabels()).toEqual(['Label-needle-1', 'Label-needle-2']);
+    await doc.loadingTask.destroy();
   });
 
   it('puts two documents one after the other, and points a repeated page at its first copy', async () => {

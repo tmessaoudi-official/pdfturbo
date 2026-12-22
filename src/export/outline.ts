@@ -6,7 +6,7 @@
  * dictionary reaches its siblings, their pages and the structure tree, which is how a removed page came back once (SEC-1).
  */
 import type { PDFDict, PDFDocument, PDFObject, PDFRef } from '@cantoo/pdf-lib';
-import { sanitizeLinkUrl } from '../utils/linkUrl';
+import { sanitizeLinkUrl, toPdfUri } from '../utils/linkUrl';
 
 type Lib = typeof import('@cantoo/pdf-lib');
 
@@ -188,6 +188,7 @@ function keep(items: Item[], at: Map<number, OutputPage>, whole: boolean): Kept[
   });
 }
 
+/** Every dictionary holding a string is its own object: Lock PDF encrypts no string of one written inside another. */
 function writeItems(lib: Lib, dest: PDFDocument, roots: Kept[]): PDFRef {
   const { PDFName, PDFHexString } = lib;
   const ctx = dest.context;
@@ -203,7 +204,7 @@ function writeItems(lib: Lib, dest: PDFDocument, roots: Kept[]): PDFRef {
         const view = item.target.redrawn ? [PDFName.of('XYZ'), lib.PDFNull, lib.PDFNull, lib.PDFNull] : item.view;
         d.set(PDFName.of('Dest'), ctx.obj([item.target.ref, ...(view.length ? view : [PDFName.of('Fit')])]));
       }
-      if (!item.target && item.url) d.set(PDFName.of('A'), ctx.obj({ S: 'URI', URI: lib.PDFString.of(item.url) }));
+      if (!item.target && item.url) d.set(PDFName.of('A'), ctx.register(ctx.obj({ S: 'URI', URI: lib.PDFString.of(toPdfUri(item.url)) })));
       if (item.flags) d.set(PDFName.of('F'), ctx.obj(item.flags));
       if (item.color) d.set(PDFName.of('C'), ctx.obj(item.color));
       if (item.kids.length) {
@@ -225,17 +226,17 @@ function writeItems(lib: Lib, dest: PDFDocument, roots: Kept[]): PDFRef {
 
 function writeLabels(lib: Lib, dest: PDFDocument, pages: OutputPage[], labels: Map<PDFDocument, Label[] | undefined>): void {
   if (![...labels.values()].some(Boolean)) return;
-  const nums: Array<number | PDFDict> = [];
+  const nums: Array<number | PDFRef> = [];
   let last: Label | undefined;
   pages.forEach((p, i) => {
     // A page of a document without labels, or a blank one: its place in the export, as a reader would show it.
     const l = (p.source && labels.get(p.source)?.[p.index]) ?? { style: 'D', prefix: '', number: i + 1 };
     if (!last || last.style !== l.style || last.prefix !== l.prefix || last.number + 1 !== l.number) {
-      nums.push(i, dest.context.obj({
+      nums.push(i, dest.context.register(dest.context.obj({
         ...(l.style ? { S: l.style } : {}),
         ...(l.prefix ? { P: lib.PDFHexString.fromText(l.prefix) } : {}),
         ...(l.style && l.number !== 1 ? { St: l.number } : {}),
-      }));
+      })));
     }
     last = l;
   });
