@@ -98,6 +98,38 @@ describe('typing into a box is undone to the text it had (core-1)', () => {
   });
 });
 
+describe('typing still waiting for its idle is settled by whatever comes next', () => {
+  it('formatting within the debounce: undo takes back the format first, then the typing', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    const el = place(textBox(p, 'abc'));
+    type(el, 'abcd');
+    app.toggleBold();
+    app.undo();
+    expect([el.text, el.bold]).toEqual(['abcd', false]);
+    app.undo();
+    expect(el.text).toBe('abc');
+  });
+
+  it('it is saved, though the idle that would have saved it is cancelled; settling nothing saves nothing', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    const el = place(textBox(p, 'abc'));
+    const saved = vi.spyOn(app, 'autosave');
+    app.historyManager.settlePendingEdits();
+    expect(saved).not.toHaveBeenCalled();
+    type(el, 'abcd');
+    app.historyManager.settlePendingEdits();
+    expect(saved).toHaveBeenCalledOnce();
+  });
+
+  it('a form fill cut short by closing the document is no undo step of the next one', async () => {
+    await openPages(app, [{ w: 600, h: 800 }]);
+    app.handleFormInput('src', 'name', 'typed');
+    app._closeDocument();
+    await settle(DEBOUNCE);
+    expect(app.historyManager.canUndo()).toBe(false);
+  });
+});
+
 describe('an emptied text box is removed through the history (core-2)', () => {
   it.each([['after the debounce', DEBOUNCE], ['within the debounce', 0]])(
     'clear, click away, undo once: the box and its text come back (%s)', async (_n, wait) => {

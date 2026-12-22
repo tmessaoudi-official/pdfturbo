@@ -68,6 +68,28 @@ describe('page commands', () => {
     expect([blank?.blankWidth, blank?.blankHeight]).toEqual(want);
   });
 
+  it('"Match current page" answered after the document was closed inserts nothing (core-12)', async () => {
+    await openPages(app, [{ w: 1000, h: 500 }]);
+    const failed = vi.spyOn(app.reportError, 'error');
+    (document.getElementById('blankPageSize') as HTMLSelectElement).value = 'match';
+    app._insertBlankPage();
+    app._closeDocument();
+    await settle();
+    expect(app.documentModel.pageCount).toBe(0);
+    expect(app.historyManager.canUndo()).toBe(false);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('"Match current page" says so when the current page cannot be read (core-12)', async () => {
+    await openPages(app, [{ w: 1000, h: 500 }]);
+    app.documentModel.sourcePdfs.clear();
+    const failed = vi.spyOn(app.reportError, 'error');
+    (document.getElementById('blankPageSize') as HTMLSelectElement).value = 'match';
+    app._insertBlankPage();
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledWith('toast.blankPageInsertFailed', expect.any(Error)));
+    expect(app.documentModel.pageCount).toBe(1);
+  });
+
   it('redo turns the ink with the page after the strokes were cleared and redrawn (core-20)', async () => {
     const [p] = await openPages(app, [{ w: 600, h: 800 }]);
     const { InkStrokeCmd } = await import('../../src/core/historyManager');
@@ -120,6 +142,23 @@ describe('rotating a blank page (core-24)', () => {
     expect(page.crop).toEqual({ x: 10, y: 20, width: 100, height: 50 });
     app.redo();
     expect([page.blankWidth, page.blankHeight]).toEqual([800, 600]);
+  });
+
+  it('redraws the page and its thumbnail, on undo and redo too', async () => {
+    const page = app.documentModel.addBlankPage(600, 800);
+    app.renderer.setScale(1);
+    await app.renderCurrentPage();
+    const stale = vi.spyOn(app, 'invalidateThumbnail');
+    const { canvas } = app.renderer;
+    const turns: [() => unknown, number[]][] = [
+      [() => app._rotatePage(page.id, 90), [800, 600]], [() => app.undo(), [600, 800]], [() => app.redo(), [800, 600]],
+    ];
+    for (const [act, size] of turns) {
+      stale.mockClear();
+      await act();
+      await vi.waitFor(() => expect([canvas.width, canvas.height]).toEqual(size));
+      expect(stale).toHaveBeenCalledWith(page.id);
+    }
   });
 
   it('four quarter turns bring it back', async () => {
