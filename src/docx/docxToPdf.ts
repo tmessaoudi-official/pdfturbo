@@ -9,18 +9,21 @@
  * Fidelity (Workstream A, 2026-06-21): heading SIZES (H1–H3 → larger bold), list MARKERS
  * (WinAnsi bullet / decimal·alpha·roman ordinals + per-level indent), run UNDERLINE (drawn
  * line at the baseline) and run COLOR (`w:color` → rgb fill) ARE rendered. Tables render as
- * equal-width grids.
+ * equal-width grids. Pictures are drawn in the body and in cells; a paragraph with a link inside the
+ * document is drawn as its words.
  *
- * Ceiling (matches the editor's own model limits): images / styles / font faces /
- * headers-footers / paragraph alignment / merged cells / per-column widths / doc page-size
- * are NOT rendered. Non-WinAnsi scripts (CJK / Arabic / emoji) are sanitized to '?' —
+ * Ceiling (matches the editor's own model limits): styles / font faces / headers-footers / paragraph
+ * alignment / per-column widths / doc page-size are NOT rendered. Non-WinAnsi scripts (CJK / Arabic / emoji) are sanitized to '?' —
  * StandardFonts encode CP1252 only; font-embedding is the future path. High-fidelity raster
  * export (docx-preview) is the documented future Approach B.
  */
 
 import { drawOrientedImage, jpegOrientation, orientationSwapsSides } from '../utils/jpegOrientation';
-import { PDFDocument, StandardFonts, rgb, type Color, type PDFFont, type PDFPage } from '@cantoo/pdf-lib';
-import { isDocTable, isDocImageBlock, type DocModel, type DocBlock, type DocParagraph, type DocTable, type DocCell } from './docModel';
+import {
+  PDFDocument, StandardFonts, clip, endPath, popGraphicsState, pushGraphicsState, rectangle, rgb,
+  type Color, type PDFFont, type PDFImage, type PDFPage,
+} from '@cantoo/pdf-lib';
+import { isDocTable, isDocImageBlock, type DocModel, type DocBlock, type DocImageBlock, type DocParagraph, type DocTable, type DocCell } from './docModel';
 import { embedPngTolerant } from '../utils/pngEmbed';
 
 /** Point size for a heading level relative to the body `base` size (H1>H2>H3>base). */
@@ -139,7 +142,7 @@ function _b64ToBytes(b64: string): Uint8Array {
 export interface DocxToPdfResult {
   bytes: Uint8Array;
   hadUnsupportedChars: boolean;
-  /** Images that could not be embedded and are absent from the PDF — the editor warns when > 0. */
+  /** Images that could not be embedded, or that the editor cannot show, and are absent from the PDF — the editor warns when > 0. */
   skippedImages: number;
 }
 
@@ -167,9 +170,13 @@ interface Token {
 
 type Line = Token[];
 
-/** One thing a table draws, with the band it covers: a line of text (kept whole) or a cell border (cut
- * at a page break). `draw` puts it `dy` points higher, between `top` and `bottom`. */
-interface TableOp { top: number; bottom: number; text: boolean; draw: (dy: number, top: number, bottom: number) => void }
+/** A picture ready to be drawn, with the size it asks for. */
+interface Picture { embedded: PDFImage; orientation: number; w: number; h: number }
+
+/** One thing a table draws, with the band it covers: a line of text (never cut at a page break), a picture
+ * (cut only when nothing else is possible) or a cell border (cut wherever the page ends). `draw` puts it
+ * `dy` points higher, between `top` and `bottom`. */
+interface TableOp { top: number; bottom: number; kind: 'text' | 'picture' | 'border'; draw: (dy: number, top: number, bottom: number) => void }
 const EPS = 0.01;
 
 const INDENT_PER_LEVEL = 18; // pt of left indent per list nesting level
@@ -330,13 +337,48 @@ export async function docModelToPdfBytes(
     return lines;
   };
 
+  const pictures = new Map<DocImageBlock, Picture>();
+  /** Embed the pictures of `blocks`, those in cells included, and count the ones there is nothing to draw of. */
+  const embedPictures = async (blocks: DocBlock[]): Promise<void> => {
+    for (const b of blocks) {
+      if (isDocTable(b)) { for (const r of b.rows) for (const c of r.cells) await embedPictures(c.blocks); continue; }
+      if (!isDocImageBlock(b)) continue;
+      const img = b.image;
+      if (!img) { if (!b.linkText) skippedImages++; continue; } // a picture of a kind the editor cannot show
+      try {
+        const data = _b64ToBytes(img.dataB64);
+        const embedded = img.mime === 'image/png' ? await embedPngTolerant(doc, data) : await doc.embedJpg(data);
+        // The editor's <img> turns a phone photo upright; a PDF reader does not.
+        const orientation = img.mime === 'image/jpeg' ? jpegOrientation(data) : 1;
+        const [ownW, ownH] = orientationSwapsSides(orientation) ? [embedded.height, embedded.width] : [embedded.width, embedded.height];
+        pictures.set(b, { embedded, orientation, w: img.widthPt > 0 ? img.widthPt : ownW, h: img.heightPt > 0 ? img.heightPt : ownH });
+      } catch {
+        // Never fatal to the export — but COUNTED, so the editor can say an image is missing: pdf-lib
+        // 2.11.0's strict PNG decoder throws on PNGs that embedded under 2.8.1. [WS7 round 10]
+        skippedImages++;
+      }
+    }
+  };
+  /** The size a picture is drawn at: its own, or what fits. */
+  const fit = (pic: Picture, maxW: number, maxH: number): { w: number; h: number } => {
+    const scale = Math.min(1, maxW / pic.w, maxH / pic.h);
+    return { w: pic.w * scale, h: pic.h * scale };
+  };
+  /** In a cell of inner width `width`, on one page with the padding of the cell. */
+  const fitCell = (pic: Picture, width: number): { w: number; h: number } =>
+    fit(pic, Math.max(8, width), maxRowH - 2 * CELL_PAD - paraGap);
+  /** The words of a paragraph with a link inside the document, as a paragraph. */
+  const linkParagraph = (b: DocImageBlock): DocParagraph | null => (b.linkText ? { runs: [{ text: b.linkText }] } : null);
+
   /** Height a list of blocks occupies within `width` (no drawing) — for cell sizing. */
   const measureBlocks = (blocks: DocBlock[], width: number): number => {
     let h = 0;
     for (const b of blocks) {
-      if (isDocTable(b)) h += measureTable(b, width);
-      else if (isDocImageBlock(b)) continue; // opaque image/hyperlink anchor — no text-flow height
-      else h += layoutParagraph(b, width).length * effLineH(b) + paraGap;
+      if (isDocTable(b)) { h += measureTable(b, width); continue; }
+      const pic = isDocImageBlock(b) ? pictures.get(b) : undefined;
+      const p = isDocImageBlock(b) ? linkParagraph(b) : b;
+      if (pic) h += fitCell(pic, width).h + paraGap;
+      else if (p) h += layoutParagraph(p, width).length * effLineH(p) + paraGap;
     }
     return h;
   };
@@ -384,7 +426,7 @@ export async function docModelToPdfBytes(
       for (let k = 0; k < p.rowspan && p.row + k < lay.rowHeights.length; k++) h += lay.rowHeights[p.row + k];
       const yTop = rowTop[p.row];
       if (!p.cell.pad) { // the columns an indented row skips have no cell, so no border
-        ops.push({ top: yTop, bottom: yTop - h, text: false, draw: (dy, top, bottom) => {
+        ops.push({ top: yTop, bottom: yTop - h, kind: 'border', draw: (dy, top, bottom) => {
           page.drawRectangle({ x, y: bottom + dy, width: w, height: top - bottom, borderWidth: CELL_BORDER, borderColor: CELL_BORDER_COLOR });
         } });
       }
@@ -424,19 +466,28 @@ export async function docModelToPdfBytes(
   const drawBlocksInBand = (blocks: DocBlock[], xLeft: number, topY: number, width: number): number => {
     let cy = topY;
     const list = makeListState();
-    for (const b of blocks) {
-      if (isDocTable(b)) {
-        cy = drawTableInBand(b, xLeft, cy, width);
-      } else if (isDocImageBlock(b)) {
-        if (b.image) skippedImages++; // not drawn in the cell text flow: the editor says so
-      } else {
-        const marker = list.markerFor(b);
+    for (const block of blocks) {
+      if (isDocTable(block)) { cy = drawTableInBand(block, xLeft, cy, width); continue; }
+      const pic = isDocImageBlock(block) ? pictures.get(block) : undefined;
+      const b = isDocImageBlock(block) ? linkParagraph(block) : block;
+      if (pic) {
+        const { w, h } = fitCell(pic, width);
+        const [picTop, picBottom] = [cy, cy - h];
+        ops.push({ top: picTop, bottom: picBottom, kind: 'picture', draw: (dy, top, bottom) => {
+          const cut = top < picTop - EPS || bottom > picBottom + EPS;
+          if (cut) page.pushOperators(pushGraphicsState(), rectangle(xLeft, bottom + dy, w, top - bottom), clip(), endPath());
+          drawOrientedImage(page, pic.embedded, pic.orientation, { x: xLeft, y: picBottom + dy, width: w, height: h });
+          if (cut) page.pushOperators(popGraphicsState());
+        } });
+        cy = picBottom - paraGap;
+      } else if (b) {
+        const marker = b === block ? list.markerFor(b) : null; // a link paragraph does not break a list
         const ps = effSize(b);
         const lh = effLineH(b);
         const textX = xLeft + textIndentFor(b);
         layoutParagraph(b, width).forEach((line, li) => {
           const lineTop = cy;
-          ops.push({ top: lineTop, bottom: lineTop - lh, text: true, draw: dy => {
+          ops.push({ top: lineTop, bottom: lineTop - lh, kind: 'text', draw: dy => {
             if (li === 0 && marker) drawMarker(marker, xLeft, b.list?.level ?? 0, lineTop + dy, ps);
             drawLine(line, textX, lineTop + dy, ps);
           } });
@@ -472,7 +523,7 @@ export async function docModelToPdfBytes(
   /**
    * Top-level table. It is laid out as one tall strip going down from `y`, then cut into pages: between
    * rows when the next row fits on a page of its own, else (a row taller than a page) between two lines
-   * of text. A line is never cut; the borders of a cell that goes on are closed on both pages.
+   * of text or pictures. A line is never cut, a picture only when no height is free of one; the borders of a cell that goes on are closed on both pages.
    */
   const drawTableFlow = (t: DocTable): void => {
     const lay = tableLayout(t, contentW);
@@ -481,12 +532,13 @@ export async function docModelToPdfBytes(
     let rowEnd = y;
     const rowEnds = lay.rowHeights.map(h => (rowEnd -= h));
     const end = rowEnd;
-    const lines = ops.filter(o => o.text);
-    /** The nearest height at or above `at` that no line crosses. */
-    const between = (at: number): number => {
+    const lines = ops.filter(o => o.kind === 'text');
+    const wholes = ops.filter(o => o.kind !== 'border');
+    /** The nearest height at or above `at` that none of `kept` crosses. */
+    const between = (at: number, kept: TableOp[]): number => {
       let cut = at;
       for (;;) {
-        const crossed = lines.filter(o => o.top > cut + EPS && o.bottom < cut - EPS);
+        const crossed = kept.filter(o => o.top > cut + EPS && o.bottom < cut - EPS);
         if (crossed.length === 0) return cut;
         cut = Math.max(...crossed.map(o => o.top));
       }
@@ -499,17 +551,18 @@ export async function docModelToPdfBytes(
       if (end < floor - EPS) {
         const whole = rowEnds.filter(e => e >= floor - EPS && e < from - EPS).pop() ?? from;
         const next = rowEnds.findIndex(e => e < whole - EPS);
-        to = between(lay.rowHeights[next] > maxRowH ? floor : whole);
+        to = between(lay.rowHeights[next] > maxRowH ? floor : whole, wholes);
         const start = from;
         const cut = to;
-        const empty = to > from - EPS || !lines.some(o => o.top <= start + EPS && o.bottom >= cut - EPS);
+        const empty = to > from - EPS || !wholes.some(o => o.top <= start + EPS && o.bottom >= cut - EPS);
         if (empty && !fresh) { newPage(); continue; }
-        if (to > from - EPS) to = between(floor);
+        if (to > from - EPS) to = between(floor, wholes);
+        if (to > from - EPS) to = between(floor, lines); // pictures side by side that overlap all the page
         if (to > from - EPS) to = floor; // one line taller than the page: nothing can keep it whole
       }
       const dy = y - from;
       for (const o of ops) {
-        if (o.text ? o.top <= from + EPS && o.top > to + EPS : o.top > to + EPS && o.bottom < from - EPS) {
+        if (o.kind === 'text' ? o.top <= from + EPS && o.top > to + EPS : o.top > to + EPS && o.bottom < from - EPS) {
           o.draw(dy, Math.min(o.top, from), Math.max(o.bottom, to));
         }
       }
@@ -520,40 +573,25 @@ export async function docModelToPdfBytes(
     y -= paraGap;
   };
 
-  /** Embed + draw one inline image, scaled to fit the content width, paginated like a tall line. */
-  const drawImage = async (img: { dataB64: string; mime: 'image/png' | 'image/jpeg'; widthPt: number; heightPt: number }): Promise<void> => {
-    let embedded;
-    let orientation = 1;
-    try {
-      const data = _b64ToBytes(img.dataB64);
-      embedded = img.mime === 'image/png' ? await embedPngTolerant(doc, data) : await doc.embedJpg(data);
-      if (img.mime === 'image/jpeg') orientation = jpegOrientation(data);
-    } catch {
-      // Never fatal to the export — but COUNTED, so the editor can say an image is missing. This
-      // `return` used to be silent, which pdf-lib 2.11.0's strict PNG decoder made reachable for
-      // PNGs that embedded under 2.8.1. [WS7 round 10]
-      skippedImages++;
-      return;
-    }
-    // The editor's <img> turns a phone photo upright; a PDF reader does not.
-    const [ownW, ownH] = orientationSwapsSides(orientation) ? [embedded.height, embedded.width] : [embedded.width, embedded.height];
-    let w = img.widthPt > 0 ? img.widthPt : ownW;
-    let h = img.heightPt > 0 ? img.heightPt : ownH;
-    if (w > contentW) { h *= contentW / w; w = contentW; } // never overflow the text column
-    const maxH = pageHeight - 2 * margin;
-    if (h > maxH) { w *= maxH / h; h = maxH; }
+  /** Draw one picture of the body, scaled to fit the content width, paginated like a tall line. */
+  const drawPicture = (pic: Picture): void => {
+    const { w, h } = fit(pic, contentW, pageHeight - 2 * margin);
     if (y - h < margin) newPage();
-    drawOrientedImage(page, embedded, orientation, { x: margin, y: y - h, width: w, height: h });
+    drawOrientedImage(page, pic.embedded, pic.orientation, { x: margin, y: y - h, width: w, height: h });
     y -= h + paraGap;
   };
 
+  await embedPictures(model.blocks);
   const topList = makeListState();
   for (const block of model.blocks) {
     if (isDocTable(block)) drawTableFlow(block);
-    // An image anchor renders from its OWN live data (resize reflected; a deleted image's block
-    // is absent → not drawn). A block with no `image` (unsupported format / link-fallback /
-    // cell-nested) draws nothing — the documented ceiling.
-    else if (isDocImageBlock(block)) { if (block.image) await drawImage(block.image); }
+    // A picture is drawn from the model's own live data: a resize shows, a deleted one is not in the model.
+    else if (isDocImageBlock(block)) {
+      const pic = pictures.get(block);
+      const words = linkParagraph(block);
+      if (pic) drawPicture(pic);
+      else if (words) drawParagraphFlow(words, null); // it does not break a list: the count goes on after it
+    }
     else drawParagraphFlow(block, topList.markerFor(block));
   }
 

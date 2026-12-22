@@ -184,3 +184,34 @@ describe('docModelToPdfBytes fidelity (Feature 5, real Chrome)', () => {
     expect(await textOf(bytes)).toContain('Serif sample');
   });
 });
+
+describe('pictures in table cells (real Chrome)', () => {
+  /** A 60 x 40 JPEG, left half red and right half blue, tagged to be turned a quarter clockwise: upright it is 40 x 60, red above. */
+  function phonePhoto(): string {
+    const c = document.createElement('canvas');
+    c.width = 60; c.height = 40;
+    const g = c.getContext('2d') as CanvasRenderingContext2D;
+    g.fillStyle = '#ff0000'; g.fillRect(0, 0, 30, 40);
+    g.fillStyle = '#0000ff'; g.fillRect(30, 0, 30, 40);
+    const jpeg = Uint8Array.from(atob(c.toDataURL('image/jpeg', 1).split(',')[1]), x => x.charCodeAt(0));
+    const exif = [0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0];
+    return btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xe1, 0, exif.length + 2, ...exif, ...jpeg.slice(2)));
+  }
+
+  it('a phone photo stands upright inside its cell', async () => {
+    const image = { dataB64: phonePhoto(), mime: 'image/jpeg' as const, widthPt: 40, heightPt: 60 };
+    const text = { runs: [{ text: 'left' }] };
+    const { bytes, skippedImages } = await docModelToPdfBytes({ paragraphs: [], blocks: [
+      { kind: 'table', rows: [{ cells: [{ blocks: [text] }, { blocks: [{ kind: 'image', src: 'p', image }] }] }] }] });
+    expect(skippedImages).toBe(0);
+    const page = await (await pdfjsLib.getDocument({ data: bytes }).promise).getPage(1);
+    const viewport = page.getViewport({ scale: 1 });
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width; canvas.height = viewport.height;
+    await page.render({ canvas, viewport }).promise;
+    const g = canvas.getContext('2d') as CanvasRenderingContext2D;
+    const at = (x: number, y: number): string => Array.from(g.getImageData(Math.round(x), Math.round(y), 1, 1).data.slice(0, 3), v => (v > 128 ? 1 : 0)).join('');
+    const [x, y] = [viewport.width / 2 + 4, 72 + 4]; // the second of two columns, inside its padding
+    expect([at(x + 20, y + 10), at(x + 20, y + 50), at(x + 60, y + 30), at(x + 20, y + 75)]).toEqual(['100', '001', '111', '111']);
+  });
+});

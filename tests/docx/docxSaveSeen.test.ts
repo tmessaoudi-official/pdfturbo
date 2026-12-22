@@ -417,9 +417,11 @@ describe('a picture in a table cell', () => {
     paste(h, b);
     expect(bodyBlocks(h.save())).toEqual([TBL(1, TR(TC(P(R('text')) + P(CHART)))), P(R('end')), P(CHART), SECT]);
   });
-  it('left out of the exported PDF is counted, so that the user is told', async () => {
+  it('is drawn in the exported PDF; one the editor cannot show is counted, so that the user is told', async () => {
     const h = edit(makeDocx(HELD + P(DRAWING) + P(R('end'))));
-    expect((await docModelToPdfBytes(h.getModel())).skippedImages).toBe(1);
+    expect((await docModelToPdfBytes(h.getModel())).skippedImages).toBe(0);
+    const chart = edit(makeDocx(TBL(1, TR(TC(P(CHART)))) + P(CHART) + P(R('end'))));
+    expect((await docModelToPdfBytes(chart.getModel())).skippedImages).toBe(2);
   });
 });
 
