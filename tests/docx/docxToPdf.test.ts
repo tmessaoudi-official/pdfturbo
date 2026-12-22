@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { PDFDocument } from '@cantoo/pdf-lib';
+import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from '@cantoo/pdf-lib';
 import { sanitizeWinAnsi, docModelToPdfBytes, headingFontSize, listMarkerText, resolveStandardFontFamily, buildCellGrid } from '../../src/docx/docxToPdf';
 import type { DocModel, DocTable, DocRow, DocCell } from '../../src/docx/docModel';
 
@@ -279,5 +279,52 @@ describe('docModelToPdfBytes — images it cannot embed are COUNTED, not silentl
     const p = para('Figure:');
     const res = await docModelToPdfBytes({ blocks: [p, img(GOOD_B64)], paragraphs: [p] });
     expect(res.skippedImages).toBe(0);
+  });
+});
+
+describe('tables and page breaks', () => {
+  interface Drawn { text: string; y: number }
+  /** Every string each page draws, with its baseline, and the bottom of every cell border. */
+  async function pagesOf(model: DocModel): Promise<{ texts: Drawn[]; borders: number[] }[]> {
+    const doc = await PDFDocument.load((await docModelToPdfBytes(model)).bytes, { updateMetadata: false });
+    return doc.getPages().map(p => {
+      const contents = p.node.Contents();
+      const streams = contents instanceof PDFArray ? contents.asArray().map(r => doc.context.lookup(r)) : [contents];
+      const ops = streams.filter(s => s instanceof PDFRawStream).map(s => new TextDecoder('latin1').decode(decodePDFRawStream(s).decode())).join('\n');
+      const texts = Array.from(ops.matchAll(/1 0 0 1 [\d.-]+ ([\d.-]+) Tm\s*<([0-9A-F]*)> Tj/gi), m => ({
+        y: Number(m[1]), text: (m[2].match(/../g) ?? []).map(h => String.fromCharCode(parseInt(h, 16))).join('') }));
+      return { texts, borders: Array.from(ops.matchAll(/1 0 0 1 [1-9][\d.]* ([\d.-]+) cm/g), m => Number(m[1])) };
+    });
+  }
+  const model = (...blocks: DocModel['blocks']): DocModel => ({ blocks, paragraphs: [] });
+  const tall = (prefix: string, n: number): DocCell => ({ blocks: Array.from({ length: n }, (_, i) => para(`${prefix}${i}`)) });
+  const MARGIN = 72;
+
+  it('a row taller than a page goes on over the next pages, losing no line', async () => {
+    const pages = await pagesOf(model(para('Before'), { kind: 'table', rows: [{ cells: [tall('L', 80), cell('Right')] }] }, para('After')));
+    const lines = pages.flatMap(p => p.texts.map(t => t.text)).filter(t => t.startsWith('L'));
+    expect(lines).toEqual(Array.from({ length: 80 }, (_, i) => `L${i}`));
+    for (const p of pages) for (const t of p.texts) expect(t.y).toBeGreaterThanOrEqual(MARGIN - 0.01);
+    for (const p of pages) for (const y of p.borders) expect(y).toBeGreaterThanOrEqual(MARGIN - 0.01);
+    expect(pages[0].texts.map(t => t.text)).toEqual(expect.arrayContaining(['Before', 'L0', 'Right'])); // it starts where it stands
+    expect(pages[pages.length - 1].texts.map(t => t.text)).toContain('After');
+  });
+  it('rows that fit are still moved whole to the next page', async () => {
+    const pages = await pagesOf(model(table(...Array.from({ length: 60 }, (_, i) => row(`r${i}`, `s${i}`)))));
+    expect(pages.length).toBeGreaterThan(1);
+    const all = pages.flatMap(p => p.texts.map(t => t.text));
+    expect(all).toHaveLength(120);
+    for (const p of pages) expect(p.texts.filter(t => t.text.startsWith('r'))).toHaveLength(p.texts.length / 2);
+  });
+  it('a cell spanning rows over a page break keeps its lines inside the pages', async () => {
+    const pages = await pagesOf(model({ kind: 'table', rows: [
+      { cells: [{ ...tall('S', 60), rowspan: 3 }, cell('a')] }, { cells: [cell('b')] }, { cells: [cell('c')] }] }));
+    expect(pages.flatMap(p => p.texts.map(t => t.text)).filter(t => t.startsWith('S'))).toHaveLength(60);
+    for (const p of pages) for (const t of p.texts) expect(t.y).toBeGreaterThanOrEqual(MARGIN - 0.01);
+  });
+  it('the columns an indented row skips get no border', async () => {
+    const [plain] = await pagesOf(model({ kind: 'table', rows: [row('a', 'b')] }));
+    const [indented] = await pagesOf(model({ kind: 'table', rows: [{ cells: [{ ...cell(''), pad: true }, cell('b')] }] }));
+    expect(plain.borders).toHaveLength(indented.borders.length + 1);
   });
 });

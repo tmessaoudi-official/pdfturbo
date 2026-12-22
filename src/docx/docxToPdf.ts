@@ -166,6 +166,11 @@ interface Token {
 
 type Line = Token[];
 
+/** One thing a table draws, with the band it covers: a line of text (kept whole) or a cell border (cut
+ * at a page break). `draw` puts it `dy` points higher, between `top` and `bottom`. */
+interface TableOp { top: number; bottom: number; text: boolean; draw: (dy: number, top: number, bottom: number) => void }
+const EPS = 0.01;
+
 const INDENT_PER_LEVEL = 18; // pt of left indent per list nesting level
 
 /**
@@ -363,7 +368,10 @@ export async function docModelToPdfBytes(
   const measureTable = (t: DocTable, width: number): number =>
     tableLayout(t, width).rowHeights.reduce((s, h) => s + h, 0);
 
-  /** Draw all cell placements of a table whose row 0 top sits at absolute `topY`. */
+  /** What the table being drawn consists of. Collected first, then put on as many pages as it needs. */
+  let ops: TableOp[] = [];
+
+  /** Lay out all cell placements of a table whose row 0 top sits at absolute `topY`. */
   const drawTablePlacements = (lay: { grid: CellGrid; colW: number; rowHeights: number[] }, xLeft: number, topY: number): void => {
     const rowTop: number[] = [];
     let cy = topY;
@@ -374,7 +382,11 @@ export async function docModelToPdfBytes(
       let h = 0;
       for (let k = 0; k < p.rowspan && p.row + k < lay.rowHeights.length; k++) h += lay.rowHeights[p.row + k];
       const yTop = rowTop[p.row];
-      page.drawRectangle({ x, y: yTop - h, width: w, height: h, borderWidth: CELL_BORDER, borderColor: CELL_BORDER_COLOR });
+      if (!p.cell.pad) { // the columns an indented row skips have no cell, so no border
+        ops.push({ top: yTop, bottom: yTop - h, text: false, draw: (dy, top, bottom) => {
+          page.drawRectangle({ x, y: bottom + dy, width: w, height: top - bottom, borderWidth: CELL_BORDER, borderColor: CELL_BORDER_COLOR });
+        } });
+      }
       drawBlocksInBand(p.cell.blocks, x + CELL_PAD, yTop - CELL_PAD, w - 2 * CELL_PAD);
     }
   };
@@ -405,8 +417,8 @@ export async function docModelToPdfBytes(
   };
 
   /**
-   * Draw blocks within a fixed band starting at `topY`, flowing downward WITHOUT pagination
-   * (used inside table cells). Returns the y after the last block. Nested tables recurse.
+   * Lay out blocks within a fixed band starting at `topY`, flowing downward (used inside table
+   * cells; `drawTableFlow` paginates). Returns the y after the last block. Nested tables recurse.
    */
   const drawBlocksInBand = (blocks: DocBlock[], xLeft: number, topY: number, width: number): number => {
     let cy = topY;
@@ -422,8 +434,11 @@ export async function docModelToPdfBytes(
         const lh = effLineH(b);
         const textX = xLeft + textIndentFor(b);
         layoutParagraph(b, width).forEach((line, li) => {
-          if (li === 0 && marker) drawMarker(marker, xLeft, b.list?.level ?? 0, cy, ps);
-          drawLine(line, textX, cy, ps);
+          const lineTop = cy;
+          ops.push({ top: lineTop, bottom: lineTop - lh, text: true, draw: dy => {
+            if (li === 0 && marker) drawMarker(marker, xLeft, b.list?.level ?? 0, lineTop + dy, ps);
+            drawLine(line, textX, lineTop + dy, ps);
+          } });
           cy -= lh;
         });
         cy -= paraGap;
@@ -432,7 +447,7 @@ export async function docModelToPdfBytes(
     return cy;
   };
 
-  /** Draw a table within a band at absolute `topY` (cell-internal: no pagination). Returns end y. */
+  /** Lay out a table within a band at absolute `topY` (cell-internal). Returns end y. */
   const drawTableInBand = (t: DocTable, xLeft: number, topY: number, width: number): number => {
     const lay = tableLayout(t, width);
     drawTablePlacements(lay, xLeft, topY);
@@ -454,28 +469,52 @@ export async function docModelToPdfBytes(
   };
 
   /**
-   * Top-level table: paginate per ROW (a row that won't fit moves to a fresh page). Cells are
-   * placed via the colspan/rowspan grid. A rowspan cell is anchored at its START row with the
-   * precomputed summed height; a rowspan that straddles a page break is the documented ceiling
-   * (uncommon — most merged tables fit on a page or a fresh page).
+   * Top-level table. It is laid out as one tall strip going down from `y`, then cut into pages: between
+   * rows when the next row fits on a page of its own, else (a row taller than a page) between two lines
+   * of text. A line is never cut; the borders of a cell that goes on are closed on both pages.
    */
   const drawTableFlow = (t: DocTable): void => {
-    const { grid, colW, rowHeights } = tableLayout(t, contentW);
-    const byRow: CellPlacement[][] = t.rows.map(() => []);
-    for (const p of grid.placements) byRow[p.row].push(p);
-    for (let r = 0; r < t.rows.length; r++) {
-      // Move the row to a new page if it won't fit and CAN fit on a blank page.
-      if (y - rowHeights[r] < margin && rowHeights[r] <= maxRowH) newPage();
-      const yTop = y;
-      for (const p of byRow[r]) {
-        const x = margin + p.col * colW;
-        const w = p.colspan * colW;
-        let h = 0;
-        for (let k = 0; k < p.rowspan && r + k < rowHeights.length; k++) h += rowHeights[r + k];
-        page.drawRectangle({ x, y: yTop - h, width: w, height: h, borderWidth: CELL_BORDER, borderColor: CELL_BORDER_COLOR });
-        drawBlocksInBand(p.cell.blocks, x + CELL_PAD, yTop - CELL_PAD, w - 2 * CELL_PAD);
+    const lay = tableLayout(t, contentW);
+    ops = [];
+    drawTablePlacements(lay, margin, y);
+    let rowEnd = y;
+    const rowEnds = lay.rowHeights.map(h => (rowEnd -= h));
+    const end = rowEnd;
+    const lines = ops.filter(o => o.text);
+    /** The nearest height at or above `at` that no line crosses. */
+    const between = (at: number): number => {
+      let cut = at;
+      for (;;) {
+        const crossed = lines.filter(o => o.top > cut + EPS && o.bottom < cut - EPS);
+        if (crossed.length === 0) return cut;
+        cut = Math.max(...crossed.map(o => o.top));
       }
-      y -= rowHeights[r];
+    };
+    let from = y; // the part of the strip above `from` is drawn
+    while (from > end + EPS) {
+      const fresh = y >= pageHeight - margin - EPS;
+      const floor = from - (y - margin);
+      let to = end;
+      if (end < floor - EPS) {
+        const whole = rowEnds.filter(e => e >= floor - EPS && e < from - EPS).pop() ?? from;
+        const next = rowEnds.findIndex(e => e < whole - EPS);
+        to = between(lay.rowHeights[next] > maxRowH ? floor : whole);
+        const start = from;
+        const cut = to;
+        const empty = to > from - EPS || !lines.some(o => o.top <= start + EPS && o.bottom >= cut - EPS);
+        if (empty && !fresh) { newPage(); continue; }
+        if (to > from - EPS) to = between(floor);
+        if (to > from - EPS) to = floor; // one line taller than the page: nothing can keep it whole
+      }
+      const dy = y - from;
+      for (const o of ops) {
+        if (o.text ? o.top <= from + EPS && o.top > to + EPS : o.top > to + EPS && o.bottom < from - EPS) {
+          o.draw(dy, Math.min(o.top, from), Math.max(o.bottom, to));
+        }
+      }
+      y -= from - to;
+      from = to;
+      if (from > end + EPS) newPage();
     }
     y -= paraGap;
   };
