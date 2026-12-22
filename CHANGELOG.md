@@ -79,7 +79,8 @@ All notable changes to PDFturbo are documented here. This project follows
 - Closing the document, or opening another, while a file is being saved no longer removes the watermark and page numbers
   from its last pages, and a Markdown, XFDF or signed file keeps the name of its own document.
 - **Tightly spaced lists keep their items.** In a PDF without tags they came out of the Word, Markdown and text exports as
-  one paragraph. Arabic lists are no longer nested eight levels deep, which Markdown showed as code.
+  one paragraph. Lists that are set in from the margin, and all Arabic ones, are no longer shown as code in Markdown, and a
+  list inside a numbered item stays inside it.
 - **Word, Markdown, CSV and Excel exports** keep printed list numbers, table captions, nested tables and lists; CSV leaves
   negative amounts and phone numbers as they are.
 - Restoring a session with a password-protected PDF asks for the password instead of losing the work. The password is

@@ -339,6 +339,15 @@ export function safeMdUrl(url: string): string | null {
 export function flowDocToMarkdown(doc: FlowDoc): string {
   const ordinals = computeOrderedOrdinals(doc);
   const blocks: string[] = [];
+  // The open list items, outermost first: how far in each is printed, and the column its text starts at.
+  let open: Array<{ depth: number; text: number }> = [];
+  const listItem = (depth: number, marker: string, text: string): string => {
+    open = open.filter(o => o.depth < depth);
+    const column = open.at(-1)?.text ?? 0;
+    // Markdown nests under "-", "1." and "1)"; "(a)" and "iv." are plain text to it.
+    open.push({ depth, text: /^(-|\d{1,9}[.)])$/.test(marker) ? column + marker.length + 1 : column });
+    return `${' '.repeat(column)}${marker} ${text}`;
+  };
   for (const page of doc.pages) {
     for (const p of page.paragraphs) {
       if (!paragraphText(p).trim()) continue;
@@ -367,21 +376,24 @@ export function flowDocToMarkdown(doc: FlowDoc): string {
       // keeps; placed after any heading/list marker so the block still parses as what it is.
       const literal = mdEscapeBlockStart(body);
       const bodyText = p.bookmark ? `<a id="${p.bookmark}"></a>${literal.replace(/^\s+/, '')}` : literal;
-      const indent = '  '.repeat(p.listDepth ?? 0); // 2 spaces / nesting level
-      if (p.listType === 'bullet') { blocks.push(`${indent}- ${bodyText.trim()}`); continue; }
-      if (p.listType === 'ordered') { blocks.push(`${indent}${orderedMarker(p, ordinals.get(p) ?? 1)} ${bodyText.trim()}`); continue; }
+      if (p.listType) {
+        blocks.push(listItem(p.listDepth ?? 0, p.listType === 'bullet' ? '-' : orderedMarker(p, ordinals.get(p) ?? 1), bodyText.trim()));
+        continue;
+      }
+      open = [];
       blocks.push(p.heading > 0 ? `${'#'.repeat(p.heading)} ${bodyText.trim()}` : bodyText);
     }
     // G9: detected lattice tables render as GitHub pipe tables. Appended after the
     // page's paragraphs (DOCX gets true reading-order interleave; MD keeps simple).
     for (const t of page.tables ?? []) {
       const tbl = gridToPipeTable(t.grid);
-      if (tbl) blocks.push(tbl);
+      if (tbl) { blocks.push(tbl); open = []; }
     }
     // Images the DOCX path embeds — emit a data-URI image reference so an
     // image-only page isn't silently empty (MD-3).
     for (const img of page.images ?? []) {
       blocks.push(`![image](data:${img.mimeType};base64,${img.base64})`);
+      open = [];
     }
   }
   return blocks.join('\n\n');

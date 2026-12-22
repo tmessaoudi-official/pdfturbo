@@ -946,3 +946,6 @@ decided here: a stamp is still emitted into the DOCX/MD as a body paragraph (som
 - An RTL item is measured from the RIGHT edge, for its depth and for "is this line its indented second line". Both were
   read from the left, so every Arabic item had the maximum depth and Markdown showed it as a code block. A short RTL
   line is labelled `alignment: 'right'`; that is where it starts, not a right-aligned block.
+- Markdown indents an item to where its PARENT item's text starts, not by its page inset (`listItem` in
+  `flowDocToMarkdown`). `listDepth` is an inset from the column, so a list its producer insets (every browser does)
+  has depth 2 with no parent, and four spaces with no parent are a code block. Word and plain text keep the inset.

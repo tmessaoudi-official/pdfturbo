@@ -53,12 +53,30 @@ describe('DOCX/TXT blocker TX-1 (FIXED) — TXT ordered lists carry their ordina
 
 describe('DOCX/MD blocker MD-2 (FIXED) — Markdown honours list nesting depth', () => {
   // WAS: listDepth was computed and honoured by the DOCX writer, but the MD writer emitted
-  // every item flush-left. NOW: two spaces of indent per depth level ('  '.repeat(listDepth)).
-  it('indents a nested list item by two spaces per depth level', () => {
-    const md = flowDocToMarkdown(docOf(page({
-      paragraphs: [para({ listType: 'bullet', listDepth: 2, runs: [run('nested')] })],
-    })));
-    expect(md).toBe('    - nested'); // depth 2 → 4 spaces
+  // every item flush-left. Then two spaces per level of page indent, whether or not the item had a parent. NOW: an
+  // item starts where its parent item's text starts, which is what nesting is in Markdown. Four spaces with no
+  // parent, or under "1. " two, are a code block and a separate list.
+  const md = (...items: Array<['bullet' | 'ordered' | null, number, string, string?]>) => flowDocToMarkdown(docOf(page({
+    paragraphs: items.map(([listType, listDepth, text, listMarker]) =>
+      para({ ...(listType ? { listType, listDepth } : {}), ...(listMarker ? { listMarker } : {}), runs: [run(text)] })),
+  }))).split('\n\n');
+
+  it('an item with no parent is not indented, however far in it is printed', () => {
+    expect(md(['bullet', 2, 'one'], ['bullet', 2, 'two'])).toEqual(['- one', '- two']);
+  });
+
+  it('a nested item starts under the text of its parent, bullet or number', () => {
+    expect(md(['bullet', 0, 'a'], ['bullet', 1, 'b'], ['bullet', 2, 'c'], ['bullet', 0, 'd'])).toEqual(['- a', '  - b', '    - c', '- d']);
+    expect(md(['ordered', 0, 'a', '9.'], ['bullet', 3, 'b'], ['ordered', 0, 'c', '10.'], ['bullet', 3, 'd']))
+      .toEqual(['9. a', '   - b', '10. c', '    - d']);
+  });
+
+  it('a marker Markdown does not know nests nothing under it, so nothing drifts to four spaces', () => {
+    expect(md(['ordered', 0, 'a', '(a)'], ['ordered', 1, 'b', '(i)'], ['bullet', 2, 'c'])).toEqual(['(a) a', '(i) b', '- c']);
+  });
+
+  it('a paragraph ends the list, and with it the parent', () => {
+    expect(md(['bullet', 0, 'a'], [null, 0, 'text'], ['bullet', 1, 'b'])).toEqual(['- a', 'text', '- b']);
   });
 });
 
