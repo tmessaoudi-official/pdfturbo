@@ -71,8 +71,9 @@ Run these **in addition to** the global skill's own dimensions, on every review:
   the developer never sees.
 - **DOCX cardinal rule (P0).** `src/docx/**` edits `word/document.xml` IN PLACE and re-zips. Never
   rebuild via the `docx` writer (it drops every unmodeled part: tables, styles, numbering, headers).
-  Anchor `w:p` (containing `w:drawing`, or an internal-only `w:hyperlink`) are immutable boundaries —
-  never rewritten as text (the save clones them: `docInline.ts`).
+  Anchor `w:p` (containing `w:drawing`, or an internal-only `w:hyperlink`) are never rewritten as text (the
+  save clones them: `docInline.ts`). Since 2026-12-22 the user may delete, move and copy them and tables on
+  purpose, and the file must follow.
 - **3-locale key identity.** `locales/{en,fr,ar}.json` must stay key-identical (a PostToolUse hook
   checks this). New Arabic values are `[Unverified]` until natively reviewed — say so.
 - **Anti-bandaid gate.** Global Phase 6's anti-bandaid gate applies — an unevidenced fallback is a

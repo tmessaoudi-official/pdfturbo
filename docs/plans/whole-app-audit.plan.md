@@ -18,6 +18,7 @@ three-lens panel on a frozen commit (cap 5 rounds), and the developer's answers 
 - [2026-12-22 00:27] ASSUMED (review): Rows marked ask are held for one batched question - basis: advisor(); each changes a product behaviour, a documented invariant or a promise. Alternatives: take the auditor's proposed fix.
 - [2026-12-22 00:27] ASSUMED (review): Row privacy-6 fails closed with a message - basis: the safe default; detail when the fix lands. Alternatives: warn and continue.
 - [2026-12-22 00:27] ASSUMED (review): The push hook takes the installed Node 26 when the shell's node is older, or refuses - basis: engines says >=26 and the suite hangs on 22. Alternatives: none that runs the gate.
+- [2026-12-22 02:39] ASSUMED (review): the watermark keeps its two stacking orders (under pictures in the editor, over them in the PDF) — because the editor order was chosen in 2026-06 and no rule or test decides it; advisor() agreed to leave both. Alternatives: draw it over everything in the editor, or under what you add in the export
 
 ## Formal Plan
 

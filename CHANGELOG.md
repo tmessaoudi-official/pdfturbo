@@ -56,7 +56,7 @@ All notable changes to PDFturbo are documented here. This project follows
   columns too; a click opens the line you clicked; the text is shown with its real spaces, quotes and dashes; bold, italic,
   size, font and colour work during the edit, on a phone too; and the replacement box lands on the text on cropped and
   rotated pages. *Find* sees the new text and marks the right place on rotated pages.
-- **The exported PDF matches the editor**: watermark tilt and spacing, shape borders and arrow heads, underline and
+- **The exported PDF is closer to the editor**: watermark tilt and spacing, shape borders and arrow heads, underline and
   background of rotated text boxes, phone photos the way round you see them, long notes inside their box, and what you add
   to a page with broken content. Links with a parenthesis or an accent open the right page.
 - **Arabic in exports**: numbers and brackets are in the right order, text boxes keep their alignment and look, and notes,

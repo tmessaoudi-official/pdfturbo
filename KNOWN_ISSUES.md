@@ -156,6 +156,12 @@ under storage pressure; no claim is made here about any other browser's rule.
   delete: the delete can be undone, and releasing it then needs to know that no undo step still holds it. Detail:
   `.claude/rules/ui.md` § "Closing a document never released its pdf.js documents — QUAL-1".
 
+### The watermark is under pictures in the editor and over them in the PDF (2026-12-22)
+
+- The editor draws the watermark above the page and below what you add (`#watermarkOverlay`, chosen on 2026-06-25); the
+  export draws it last, so it crosses a picture or a filled shape there. [Verified: the same page driven through the
+  built app, editor and saved PDF side by side.] Which of the two is right is the developer's decision.
+
 ### Pages whose own content is broken
 
 - An overlay (highlight, text, watermark, typed value, flattened note) added to a page that leaves a state open, or
