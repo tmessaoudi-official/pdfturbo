@@ -14,6 +14,7 @@ import { isArabicText } from '../shared-kernel/text/script';
 import { drawStyledTextLine, hasAdvancedText } from './styledText';
 import { arabicAlign, layoutTextLines } from './textLayout';
 import { sanitizeLinkUrl } from '../utils/linkUrl';
+import { drawOrientedImage, jpegOrientation } from '../utils/jpegOrientation';
 import { PDFName, PDFArray, PDFNumber, PDFString, breakTextIntoLines } from '@cantoo/pdf-lib';
 
 /** Hard cap on baked comment text (#QA-2026-06-23 P3 #11) — raised from 200; when the text
@@ -94,10 +95,12 @@ export interface PdfRenderCtx {
   cropOriginY: number;
 }
 
+const isJpegUrl = (src: string) => src.startsWith('data:image/jpeg') || src.startsWith('data:image/jpg');
+
 /** Embed a raster image (JPEG or PNG/other via canvas re-encode) into a pdf-lib document. */
 // oxlint-disable-next-line typescript/no-explicit-any -- pdf-lib PDFDocument/PDFImage internals are untyped here
 export function embedImage(pdfDoc: any, src: string): Promise<any> {
-  if (src.startsWith('data:image/jpeg') || src.startsWith('data:image/jpg')) {
+  if (isJpegUrl(src)) {
     return pdfDoc.embedJpg(dataUrlToUint8Array(src));
   }
   // PNG or WEBP/other — canvas re-encode to PNG
@@ -354,7 +357,9 @@ async function renderImage(element: PDFElement, ctx: PdfRenderCtx, hlp: RenderHe
   const ie = element as ImageElement;
   const { pdfDoc, page } = ctx;
   const pdfImg = await embedImage(pdfDoc, ie.src);
-  page.drawImage(pdfImg, hlp.placeBox(element.x, element.y, element.width, element.height));
+  // The box was sized from the picture as the browser shows it, which obeys a photo's EXIF orientation.
+  const orientation = isJpegUrl(ie.src) ? jpegOrientation(dataUrlToUint8Array(ie.src)) : 1;
+  drawOrientedImage(page, pdfImg, orientation, hlp.placeBox(element.x, element.y, element.width, element.height));
 }
 
 async function renderCode(element: PDFElement, ctx: PdfRenderCtx, hlp: RenderHelpers): Promise<void> {

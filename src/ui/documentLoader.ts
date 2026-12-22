@@ -16,6 +16,7 @@ import { trapFocus } from '../utils/focusTrap';
 import { openingScale } from '../utils/compactViewport';
 import { prewarmViewerVerdict } from '../utils/viewerVerdict';
 import { embedPngTolerant, rasterToPngBytes } from '../utils/pngEmbed';
+import { drawOrientedImage, jpegOrientation, orientationSwapsSides } from '../utils/jpegOrientation';
 import { withPdfjsAssets } from '../utils/pdfjsParams';
 import { normalizeBatesSettings } from '../export/batesStamp';
 
@@ -249,8 +250,11 @@ export class DocumentLoader {
         : file.type === 'image/png'
           ? await embedPngTolerant(pdfDoc, bytes)
           : await pdfDoc.embedPng(await rasterToPngBytes(file));
-      const page = pdfDoc.addPage([img.width, img.height]);
-      page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+      // A photo's EXIF orientation is obeyed by browsers and ignored by PDF readers, so it is drawn turned.
+      const orientation = isJpeg ? jpegOrientation(bytes) : 1;
+      const [width, height] = orientationSwapsSides(orientation) ? [img.height, img.width] : [img.width, img.height];
+      const page = pdfDoc.addPage([width, height]);
+      drawOrientedImage(page, img, orientation, { x: 0, y: 0, width, height });
     }
     const bytes = await pdfDoc.save();
     const baseName = imageFiles.length === 1
