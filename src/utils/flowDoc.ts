@@ -1695,11 +1695,42 @@ function _isStructLeaf(n: StructTreeNodeLike): n is StructTreeNodeLike & { id: s
 // walks the nodes it stopped at (`nested` below) — a node nobody walks is lost text.
 const _STRUCT_BLOCK_STOP = new Set(['L', 'TABLE', 'FIGURE', 'TOC']);
 const _STRUCT_CELL_STOP = new Set(['TABLE']);
-/** Roles that tag words inside a line: straight under a container they belong to the same paragraph as the text beside them. */
+/** Roles that tag words inside a line, unless they hold a block (see {@link _isInlineContent}): straight under a container they belong to the same paragraph as the text beside them. */
 const _STRUCT_INLINE = new Set([
   'SPAN', 'LINK', 'REFERENCE', 'ANNOT', 'CODE', 'FORMULA', 'LBL', 'LBODY', 'EM', 'STRONG', 'SUB',
   'RUBY', 'RB', 'RT', 'RP', 'WARICHU', 'WT', 'WP',
 ]);
+
+/**
+ * Words inside a line, as opposed to a block or something that holds one. The role alone does not say: a clickable card
+ * is a Link around a heading and a paragraph. Chrome puts every piece of text in a NonStruct of its own, and a `div` in
+ * a NonStruct around those, so only the innermost one is a piece of a line. A picture may stand in a line of text.
+ */
+function _isInlineContent(n: StructTreeNodeLike): boolean {
+  if (!n.role) return !n.children; // a leaf, or an annotation reference
+  const role = n.role.toUpperCase();
+  if (role === 'NONSTRUCT') return (n.children ?? []).every(c => !c.role);
+  return _STRUCT_INLINE.has(role) && (n.children ?? []).every(c => c.role?.toUpperCase() === 'FIGURE' || _isInlineContent(c));
+}
+
+/**
+ * A table that only frames the page: one column, and a cell that stacks several blocks. Read as a grid, all of them
+ * would run on in one cell; a column alone says nothing that the order of the blocks does not.
+ */
+function _isLayoutTable(table: StructTreeNodeLike): boolean {
+  const blocksIn = (n: StructTreeNodeLike): number =>
+    (n.children ?? []).reduce((sum, c) => sum + (_isInlineContent(c) ? 0 : Math.max(1, blocksIn(c))), 0);
+  let stacked = false;
+  const oneColumn = (n: StructTreeNodeLike): boolean => (n.children ?? []).every(c => {
+    const role = (c.role ?? '').toUpperCase();
+    if (role === 'THEAD' || role === 'TBODY' || role === 'TFOOT') return oneColumn(c);
+    if (role !== 'TR') return true;
+    const cells = (c.children ?? []).filter(cell => /^T[HD]$/i.test(cell.role ?? ''));
+    if (cells.some(cell => blocksIn(cell) > 1)) stacked = true;
+    return cells.length <= 1;
+  });
+  return oneColumn(table) && stacked;
+}
 
 /**
  * B1 — split a `getTextContent({ includeMarkedContent: true })` item stream into a
@@ -1906,7 +1937,7 @@ export function structTreeToFlow(
     let loose: StructTreeNodeLike[] = [];
     const flush = () => { if (loose.length) pushLoose(loose, listDepth); loose = []; };
     for (const c of node.children ?? []) {
-      if (_isStructLeaf(c) || _STRUCT_INLINE.has((c.role ?? '').toUpperCase())) { loose.push(c); continue; }
+      if (_isInlineContent(c)) { loose.push(c); continue; }
       flush();
       walk(c, listDepth);
     }
@@ -1922,7 +1953,7 @@ export function structTreeToFlow(
       pushPara(node, 0, null, listDepth); return;
     }
     if (role === 'LI') { pushPara(node, 0, { depth: listDepth }, listDepth); return; }
-    if (role === 'TABLE') {
+    if (role === 'TABLE' && !_isLayoutTable(node)) {
       const { table, rest } = _structTable(node, mcMap, fonts, redactions, pageTopY);
       if (table) { tables.push(table); blocks++; }
       for (const r of rest) walk(r, listDepth);
