@@ -184,6 +184,19 @@ describe('words spaced by TJ numbers (trueedit-9)', () => {
     expect(pageStream(doc)).toMatch(/\[\(The\) -333 \(result\) 20 \(s\) -333 \(are\) -333 \(clear\)\] TJ/);
   });
 
+  // A column gap and word gaps in one TJ: each new space takes the width of the gap it stands for.
+  it.each([
+    ['two words behind a column gap rewritten', '[(Name)-8000(Price)-250(EUR)]', 'Name Cost USD', '[(Name) -8000 (Cost) -250 (USD)]'],
+    ['a word added after the column gap', '[(Name)-8000(Price)-300(in)-280(EUR)]', 'Name Price in big EUR', '[(Name) -8000 (Price) -300 (in) -280 (big) -280 (EUR)]'],
+    ['more words than there were gaps', '[(Name)-250(it)-8000(Price)-300(in)]', 'Name of all goods', '[(Name) -250 (of) -8000 (all) -300 (goods)]'],
+    ['a word added beside a column gap alone', '[(Name)-8000(Price)]', 'Name Unit Price', '[(Name) -8000 (Unit Price)]'],
+  ])('%s keeps every other gap where it was', async (_n, source, text, wanted) => {
+    const doc = await loadContentPdf(`BT /F1 12 Tf 72 700 Td ${source} TJ ET`);
+    expect(await replaceTextAt(doc, 0, at(72, 700), text)).toBe(true);
+    expect(pageStream(doc)).toContain(wanted);
+    expect(getEditableTextAt(doc, 0, at(72, 700))).toBe(text);
+  });
+
   it('joining two words removes the gap', async () => {
     const doc = await loadContentPdf(TEX);
     await replaceTextAt(doc, 0, at(72, 700), 'The resulsare clear');

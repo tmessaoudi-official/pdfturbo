@@ -1505,6 +1505,10 @@ const WORD_GAP = -200;
 /** One piece of a shown string: a code with the text it reads as, or a TJ number (`text` is a space for a word gap). */
 type ShownPiece = { text: string; code: number; tok: number } | { text: string; num: CsToken };
 const isGap = (p: ShownPiece): boolean => 'num' in p && p.text === ' ';
+/** Whether a piece separates two words by about a space: a space character, or a gap narrower than the font size. */
+const isWordSpace = (p: ShownPiece): boolean => p.text === ' ' && (!('num' in p) || (p.num.value ?? 0) > -1000);
+/** The gap to write for a space when neither the op nor the font has one to reuse. */
+const NEW_WORD_GAP: ShownPiece = { text: ' ', num: { type: 'number', raw: '-300', value: -300 } };
 
 /** Read string and number tokens as text, word gaps included. Null for a code the codec cannot read, when `strict`. */
 function shownPieces(items: CsToken[], codec: Pick<TextCodec, 'size' | 'read'>, gaps: boolean, strict = false): ShownPiece[] | null {
@@ -1533,9 +1537,10 @@ function shownPieces(items: CsToken[], codec: Pick<TextCodec, 'size' | 'read'>, 
 
 /**
  * Write `newText` over a show op's string and number tokens, changing only what differs: the pieces both texts start
- * and end with keep their codes and their kerning. In between, words the op separates by gaps are separated by gaps
- * again; otherwise the new characters fill the old strings by their old lengths, the last one taking what is left, so
- * the kerning numbers stay where they were. Null when a new character has no code.
+ * and end with keep their codes and their kerning. In between, the words of an op that separates words by gaps are
+ * separated by what separated the old ones, in order: a column gap stays the column's. A space more than there were
+ * takes the word space nearest to it. In any other op the new characters fill the old strings by their old lengths, the
+ * last one taking what is left, so the kerning numbers stay where they were. Null when a new character has no code.
  */
 function rewriteShown(items: CsToken[], newText: string, codec: TextCodec, gaps: boolean): CsToken[] | null {
   const old = shownPieces(items, codec, gaps) ?? [];
@@ -1557,12 +1562,16 @@ function rewriteShown(items: CsToken[], newText: string, codec: TextCodec, gaps:
     return out;
   };
   const written: ShownPiece[] = [];
-  const gap = old.find(isGap);
-  if (gap && (middle.some(isGap) || text.includes(' '))) {
+  if (old.some(isGap) && (middle.some(isGap) || text.includes(' '))) {
+    const reused = (p: ShownPiece): ShownPiece => ('num' in p ? p : { ...p, tok: -1 });
+    const spaces = middle.filter(p => p.text === ' ').map(reused);
+    const away = (i: number): number => (i < end ? end - 1 - i : i - end);
+    const near = [...old.keys()].filter(i => isWordSpace(old[i])).sort((a, b) => away(a) - away(b)).at(0);
+    const extra = near !== undefined ? reused(old[near]) : encode(' ')?.[0] ?? NEW_WORD_GAP;
     for (const [i, word] of text.split(' ').entries()) {
       const codes = encode(word);
       if (!codes) return null;
-      written.push(...(i > 0 ? [gap] : []), ...codes);
+      written.push(...(i > 0 ? [spaces[i - 1] ?? extra] : []), ...codes);
     }
   } else {
     const codes = encode(text);
