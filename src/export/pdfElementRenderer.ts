@@ -478,7 +478,11 @@ async function renderComment(element: PDFElement, ctx: PdfRenderCtx, hlp: Render
     await drawOverlayLine(pdfDoc, page, text, { ...at(0), ...opts });
     return;
   }
-  for (let i = 0; i < lines.length; i++) await drawOverlayLine(pdfDoc, page, lines[i], { ...at(i), ...opts });
+  // Without `maxWidth`: drawText would wrap a fitted line again, by the sum of its words' widths, a hair over its own. An
+  // Arabic line is aligned in it.
+  for (let i = 0; i < lines.length; i++) {
+    await drawOverlayLine(pdfDoc, page, lines[i], { ...at(i), ...opts, ...(isArabicText(lines[i]) ? {} : { maxWidth: undefined }) });
+  }
 }
 
 function renderRedaction(element: PDFElement, ctx: PdfRenderCtx, hlp: RenderHelpers): Promise<void> {

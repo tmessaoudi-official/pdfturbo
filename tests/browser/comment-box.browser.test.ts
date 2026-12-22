@@ -5,7 +5,9 @@
 import { describe, it, expect } from 'vitest';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorkerShimUrl from '../../src/utils/pdf-worker-shim?worker&url';
+import { PDFDocument, StandardFonts, degrees, rgb } from '@cantoo/pdf-lib';
 import { CommentElement } from '../../src/elements/commentElement';
+import { renderElementToPdfLib } from '../../src/export/pdfElementRenderer';
 import { bakeElementToPdf } from './_bakeHelper';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerShimUrl as string;
@@ -44,6 +46,31 @@ describe('a note in the export', () => {
     expect(r.text.trimEnd().endsWith('…')).toBe(true);
     expect(r.text).toContain('The quick brown fox');
   });
+
+  it('whatever the words: the cut line is not wrapped a second time', async () => {
+    // The cut line is measured whole (kerned) and drawText wraps by the sum of its words, a hair wider for 1 note in 16.
+    const words = 'Tuesday please check the total on page two with Anna and Victor before you send the invoice to a customer. Yes, we have seen that, but why today? Take the file from the archive.'.split(' ');
+    let seed = 7;
+    const next = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n; };
+    const doc = await PDFDocument.create({ updateMetadata: false });
+    const W = 400, H = 300, NOTES = 200;
+    for (let i = 0; i < NOTES; i++) {
+      const text = Array.from({ length: 90 }, () => words[next(words.length)]).join(' ');
+      await renderElementToPdfLib(new CommentElement(20, 20, 'p', { text }), {
+        pdfDoc: doc, page: doc.addPage([W, H]), libs: { rgb, StandardFonts, degrees },
+        h: H, w: W, W_orig: W, H_orig: H, totalRot: 0, cropOriginX: 0, cropOriginY: 0,
+      });
+    }
+    const pdf = await pdfjsLib.getDocument({ data: await doc.save() }).promise;
+    const below: string[] = [];
+    for (let i = 1; i <= NOTES; i++) {
+      const items = (await (await pdf.getPage(i)).getTextContent()).items as Array<{ str: string; transform: number[] }>;
+      expect(items.some(t => t.str.endsWith('…'))).toBe(true);
+      // The default box is 200 × 120 with its top 20 under the page top.
+      for (const t of items) if (t.str.trim() && t.transform[5] < H - 140) below.push(t.str);
+    }
+    expect(below).toEqual([]);
+  }, 60_000);
 
   it('a rotated note too', async () => {
     expect((await bake(LONG, { rotation: 30 })).outside).toBe(0);
