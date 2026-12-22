@@ -73,6 +73,15 @@ is `[]`. The mechanism stays (an empty list is valid input to `evaluate`), and s
 `cmsVerify.ts` and its source guard — they cost nothing and keep a forge verify from ever shipping. Result:
 `audit-gate: ok (0 exempted)`, no STALE line.
 
+**Eighth occurrence, 2026-12-21 — `cross-spawn` and `ws`, both build-time only.** Red on `master` before any change of
+ours: `cross-spawn` 7.0.0–7.0.x (critical GHSA-ghv9-86vm-4v8m, highs GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f; via
+`foreground-child` ← `glob` ← `workbox-build` ← `vite-plugin-pwa`) and `ws` 8.0.0–8.22.x (high GHSA-37g9-w4hg-h9qr; via
+`@vitest/browser`). No override needed: the fixes sit inside every dependent's own range, so `npm update` of the named
+packages was enough (`cross-spawn` 7.1.2, `ws` 8.23.4) and `package.json` is unchanged. The same update took the shipped
+`node-forge` to 1.4.5 (low, GHSA-w73w-hhm4-q25p) and `fast-uri` 3.1.9, `semver` 6.3.2, `terser` 5.51.4,
+`serialize-javascript` 7.1.5. Four moderates remain (`minimatch` ← `glob` ← `workbox-build`): their only fix is a
+downgrade of `vite-plugin-pwa`, and the gate starts at high. **Try `npm update <package>` before adding an override.**
+
 **Never run the audit gate with `--offline`.** It reads the cached advisory database and reported
 `found 0 vulnerabilities` against the very tree that was carrying this high — a false green that
 looks exactly like a real one [measured 2026-09-04].

@@ -1,29 +1,50 @@
 # Mobile editor layout
 
-## Resume here (2026-11-30)
+## Resume here (2026-12-21)
 
-Unblocked since 1.1.0 shipped (2026-11-16): this is the milestone the developer scheduled next (ruling 2026-11-11).
-Step 1 needs the developer's screenshot of the broken editor from their Android phone. Known: Android Chrome, about
-384 CSS px wide, dpr 2.8125; the QA sweep's 375 px overflow check passes today, so it does not see the defect. Lead
-(speculative, the handoff author's): reproduce with Playwright device emulation at the phone's exact size and read
-`visualViewport`, then consider container queries over more breakpoints. Cross-plan state:
-`review-remediation.plan.md` § "Resume here (2026-11-30)".
+In progress on `claude/quirky-fermi-f0nmet`, by the developer's order of 2026-12-21: certify everything implemented, make
+the phone version usable without breaking the desktop, make the app installable. The order is fix first, then certify on
+a frozen commit. The whole-app audit of the pre-change commit runs in parallel (step 6).
 
 ## Decisions Log
 - [2026-11-11 22:47] AGREED: Opened from phone-signature-pad F3: the editor's mobile layout is a separate milestone after 1.1.0.
+- [2026-12-21 23:34] AGREED: Developer order: certify everything implemented (not only this session's work), redesign the phone flow without breaking the desktop, make the app installable.
+- [2026-12-21 23:34] ASSUMED (review): A dedicated phone shell that drives the existing buttons - because 390 px of toolbars cannot be made to fit 700 px, and advisor() agreed. Alternatives: more breakpoints or container queries on the current toolbars; a separate mobile page.
+- [2026-12-21 23:34] ASSUMED (review): Touch emulation (384 x 700, 384 x 854, 854 x 384, dpr 2.8125) replaces the phone screenshot step 1 asked for - because it reproduces every symptom reported. Alternatives: wait for the screenshot.
+- [2026-12-21 23:34] ASSUMED (review): The F2b thumbnail menu on phones (2026-06-26) is superseded by the Pages sheet - because its 30 px button sits on the 50 px picture the finger aims at. Alternatives: a bigger button on the same tile.
+- [2026-12-21 23:34] ASSUMED (review): Audit, refuter and reviewer agents run on opus - because the override and the reviewer default both say so. Alternatives: the session model.
 
 ## Formal Plan
 
-**Status: not started — scheduled AFTER the 1.1.0 release (ruling 2026-11-11, `phone-signature-pad.plan.md` F3).**
+**What was wrong (measured 2026-12-21 on the production build, touch emulation, dpr 2.8125).** At 384 x 700 (the phone
+with Chrome's bars showing) the header, two wrapped toolbars (390 px), the page strip, the footer and the storage notice
+left the PDF **51 px** of height, 7 % of the screen (205 px at 384 x 854). The page was also 3 px wider than the view: the
+fit scale is floored at 0.65 on narrow screens. 31 visible controls were under 44 px. In landscape (854 x 384) and on
+tablets the DESKTOP layout showed, whose per-page rotate and download buttons are 14 x 14 px: the likely source of the
+mis-taps reported. The 375 px sweep check passes throughout because nothing overflows sideways; it never asked how tall
+the page area is.
+**Install:** the manifest names `icon.svg`, which sits at the repository root and is never copied into the build, so the
+icon is a 404 on the live site and Chrome has no installable icon.
 
-Finding (phone-signature-pad step 7 walkthrough, W15, 2026-11-11): on the developer's Android phone (Chrome, dpr 2.8125,
-about 384 CSS px wide — W4), the editor itself is "mostly unusable": only about a quarter of the content is visible, and
-it becomes usable only with Chrome's "desktop site" mode. The phone signature pad page is NOT affected (it rendered and
-worked throughout the walkthrough). No screenshot of the failure exists yet: the first step is to get one from the
-developer's phone and reproduce it in an emulated viewport of the same size, then measure (which container overflows,
-what the 375px QA-sweep overflow check does and does not see — it passes today).
+**Design.** A separate phone shell (`src/ui/phone/`), built in code and shown only on phones and small touch tablets, that
+drives the EXISTING buttons (same ids, handlers, flags and undo path). The desktop markup and styles are not touched.
+- One predicate decides (`src/utils/compactViewport.ts`): 640 px wide or less, or a touch screen up to 960 px wide or
+  500 px high. A phone gets a true fit to width instead of the 0.65 floor.
+- Top bar: menu, document name, undo, redo, Save. Bottom dock with words under the icons: Select, Text, Sign, Draw,
+  Highlight, More; it becomes a side rail in landscape. The page has everything between.
+- Everything else sits in bottom sheets with 48 px rows: Menu (file, export, language, install, legal), More (all other
+  tools), Pages (large tiles, one labelled button under each, never controls on top of the picture).
+- Formatting shows in one strip above the dock, only when something selected or drawn can use it, and rises above the
+  keyboard.
+- Touch tablets too wide for the shell keep the desktop layout with finger-sized buttons.
+- Kill-switch: `VITE_FEATURE_PHONE_UI` / `pdfturbo.feature.phoneUi`.
 
 ## Status
 | # | Step | Size | State | Evidence | Files |
 |---|------|------|-------|----------|-------|
-| 1 | Reproduce: a phone screenshot from the developer + an emulated viewport of the same CSS size; name the overflowing element | S | todo | - | - |
+| 1 | Reproduce and name the cause | S | done | measurements above | - |
+| 2 | Deploy gate green again: `cross-spawn`, `ws` advisories | S | done | `audit-gate: ok (0 exempted)`; jsdom suite rc 0 on the new lock | package-lock.json, .claude/rules/audit-gate.md |
+| 3 | Installable: real PNG icons, manifest `id`, an Install entry, iPhone steps | S | todo | - | public/icons/**, vite.config.ts, index.html, src/pwaInstall.ts |
+| 4 | Phone shell | L | todo | - | src/ui/phone/**, src/styles/phone.css, src/utils/compactViewport.ts, src/main.ts, locales/** |
+| 5 | Sharp rendering on high-density screens, pinch zoom | M | todo | - | src/infra/pdfRenderer.ts, src/ui/**, src/core/** |
+| 6 | Whole-app certification: 8 area audits with refuters on `ef60a34`, fixes, then the three-lens panel on the frozen result | L | in-progress | - | - |
