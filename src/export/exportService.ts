@@ -275,6 +275,16 @@ function failureKey(err: unknown, fallback: string): string {
   return isPdfLoadRefusal(err) ? 'toast.pdfLoadRefused' : fallback;
 }
 
+/** Add the page a blank document page stands for: its own size, painted white. */
+function addBlankPage(
+  pdfDoc: BuildPageCtx['pdfDoc'], docPage: DocumentPage, rgb: BuildPageCtx['pdfLib']['rgb'],
+): BuildPageCtx['page'] {
+  const width = docPage.blankWidth ?? 595, height = docPage.blankHeight ?? 842;
+  const page = pdfDoc.addPage([width, height]);
+  page.drawRectangle({ x: 0, y: 0, width, height, color: rgb(1, 1, 1), borderWidth: 0 });
+  return page;
+}
+
 export class ExportService {
   constructor(private readonly _ctx: IExportContext) {}
 
@@ -861,7 +871,7 @@ export class ExportService {
     pagesSubset?: import('../core/documentModel').DocumentPage[],
     opts?: { flattenAllForms?: boolean; cleanMetadata?: boolean; keepSharedResources?: boolean },
   ): Promise<import('@cantoo/pdf-lib').PDFDocument> {
-    const { documentModel, reportError, formValues } = this._ctx;
+    const { documentModel, reportError } = this._ctx;
     const snap = this._snapshotNow();
     const { elements } = snap;
     // A subset (an extract range, the sign-rect box) names its pages; each is exported as the snapshot has it.
@@ -878,10 +888,11 @@ export class ExportService {
       // sanitize feature still has the producer stamp to strip).
       const pdfDoc = await PDFDocument.create(opts?.cleanMetadata ? { updateMetadata: false } : {});
 
-      // Load each source PDF once
+      // Load each source PDF the exported pages come from, once
       const srcDocs = new Map<string, import('@cantoo/pdf-lib').PDFDocument>();
+      const used = new Set(docPages.map(p => p.sourcePdfId));
       for (const [id, src] of snap.sources) {
-        srcDocs.set(id, await loadPdfDocument(src.bytes, { viewerCheck: 'source' }));
+        if (used.has(id)) srcDocs.set(id, await loadPdfDocument(src.bytes, { viewerCheck: 'source' }));
       }
       // SEC-1 round 7 (R7-S-12): flattening below takes annotations out of each page's /Annots in place, so the copy
       // is told what each page listed BEFORE — a removed page's flattened note, still named by a kept reply, is the
@@ -901,30 +912,7 @@ export class ExportService {
       // neither /Rect nor an appearance). Swallowing that shipped "flattened" copies with live fields, and typed
       // values never baked. The export fails instead — srcDocs are loaded fresh above, so a source half-flattened
       // before the throw never reaches the model.
-      const droppedFields: string[] = [];
-      for (const [id, srcDoc] of srcDocs) {
-        const vals = formValues[id];
-        const hasVals = !!vals && Object.keys(vals).length > 0;
-        if (!hasVals && !opts?.flattenAllForms) continue;
-        const form = srcDoc.getForm();
-        if (hasVals) {
-          // G14: dispatch on the field's real type (text / checkbox / radio /
-          // dropdown / listbox) so every persisted choice bakes in, not just text.
-          for (const [fieldName, value] of Object.entries(vals)) {
-            // B1: a value that doesn't match a dropdown/radio/listbox option is
-            // skipped (never aborts the export) — collect it so we can warn.
-            if (!applyFormFieldValue(form, fieldName, value)) droppedFields.push(fieldName);
-          }
-        }
-        const exported = new Set(docPages.filter(p => p.sourcePdfId === id).map(p => p.sourcePageNum - 1));
-        await prepareFieldAppearances(srcDoc, form, pdfDoc, exported);
-        form.flatten();
-      }
-      // B1: surface silently-dropped form values once, rather than losing them
-      // without a trace. A warn (not an error) — the export still succeeds.
-      if (droppedFields.length) {
-        this._ctx.reportError.warn('toast.formValueDropped', { count: droppedFields.length });
-      }
+      await this._bakeFormValues(srcDocs, pdfDoc, docPages, opts?.flattenAllForms);
 
       // Limits row 23 (D12): with flattenAllForms every source annotation that has an appearance is drawn into its
       // page too. It runs on the source, before any page is copied or rasterised, so an annotation under a redaction
@@ -1005,10 +993,7 @@ export class ExportService {
 
         // Blank page: create fresh page at specified dimensions
         if (docPage.sourcePdfId === 'blank') {
-          const W_orig = docPage.blankWidth ?? 595;
-          const H_orig = docPage.blankHeight ?? 842;
-          const blankPage = pdfDoc.addPage([W_orig, H_orig]);
-          blankPage.drawRectangle({ x: 0, y: 0, width: W_orig, height: H_orig, color: rgb(1, 1, 1), borderWidth: 0 });
+          const blankPage = addBlankPage(pdfDoc, docPage, rgb);
           // REDACTION LEAK FIX (P0): this branch is checked BEFORE `hasRedaction`, so a blank page's
           // redaction never reaches the rasteriser — it was baked as an opaque vector rect over live,
           // fully extractable overlay text. There is no source document to rasterise here, so removal
@@ -1063,10 +1048,48 @@ export class ExportService {
     this._ctx.reportError.warn('toast.charsNotDrawn', { chars: chars.slice(0, 12).join(' ') + (chars.length > 12 ? ' …' : '') });
   }
 
+  /**
+   * Write the values typed into each source's form and flatten it. A source nobody typed into is left alone unless
+   * `all` is set. Shared by every export that copies a source page, so none can ship the original value of a field
+   * the user changed or cleared (SEC-3b: the single-page exports did).
+   */
+  private async _bakeFormValues(
+    srcDocs: ReadonlyMap<string, import('@cantoo/pdf-lib').PDFDocument>,
+    pdfDoc: import('@cantoo/pdf-lib').PDFDocument,
+    exportedPages: readonly DocumentPage[],
+    all = false,
+  ): Promise<void> {
+    const droppedFields: string[] = [];
+    for (const [id, srcDoc] of srcDocs) {
+      const vals = this._ctx.formValues[id];
+      const hasVals = !!vals && Object.keys(vals).length > 0;
+      if (!hasVals && !all) continue;
+      const form = srcDoc.getForm();
+      if (hasVals) {
+        // G14: dispatch on the field's real type (text / checkbox / radio /
+        // dropdown / listbox) so every persisted choice bakes in, not just text.
+        for (const [fieldName, value] of Object.entries(vals)) {
+          // B1: a value that doesn't match a dropdown/radio/listbox option is
+          // skipped (never aborts the export) — collect it so we can warn.
+          if (!applyFormFieldValue(form, fieldName, value)) droppedFields.push(fieldName);
+        }
+      }
+      const exported = new Set(exportedPages.filter(p => p.sourcePdfId === id).map(p => p.sourcePageNum - 1));
+      await prepareFieldAppearances(srcDoc, form, pdfDoc, exported);
+      form.flatten();
+    }
+    // B1: surface silently-dropped form values once, rather than losing them
+    // without a trace. A warn (not an error) — the export still succeeds.
+    if (droppedFields.length) {
+      this._ctx.reportError.warn('toast.formValueDropped', { count: droppedFields.length });
+    }
+  }
+
+  /** Save one page as a PDF, assembled like every other export — so a blank page has one too. */
   async downloadPage(pageIdx: number): Promise<void> {
     const { documentModel, reportError, progress } = this._ctx;
-    const { pages, elements, sources } = this._snapshotNow();
-    const docPage = pages[pageIdx];
+    // The page is chosen here, before the picker; it is exported as the assembly's snapshot has it.
+    const docPage = documentModel.pages[pageIdx];
     if (!docPage) return;
     const filename = `${this._exportBaseName()}-page${pageIdx + 1}.pdf`;
     // #54: pick the save target inside the click's activation window, BEFORE the
@@ -1074,25 +1097,10 @@ export class ExportService {
     const target = await pickSaveTarget(filename, SAVE_PDF);
     if (target === 'cancelled') return;
     const _prog = progress.begin('progress.exportingPage');
-    const { PDFDocument, rgb, StandardFonts, degrees } = await import('@cantoo/pdf-lib');
     try {
-      const srcEntry = sources.get(docPage.sourcePdfId);
-      if (!srcEntry) { _prog.failed(); return; }
-      const srcDocLib = await loadPdfDocument(srcEntry.bytes, { viewerCheck: 'source' });
-      const pdfDoc    = await PDFDocument.create();
-      const pageElements = elements.filter(el => el.pageId === docPage.id);
-      const hasRedaction = pageIsRasterised(docPage, pageElements);
-
-      if (hasRedaction) {
-        await rasterizePageWithRedactions(srcDocLib, docPage, pageElements, pdfDoc, { rgb, StandardFonts, degrees }, documentModel.watermark, this._ctx.inkLayer, reportError, documentModel.bates, pageIdx + 1, pages.length);
-      } else {
-        const { pages: [page], ocProperties } = await copySourcePages(pdfDoc, srcDocLib, [docPage.sourcePageNum - 1], { pruneSharedResources: true });
-        pdfDoc.addPage(page);
-        if (ocProperties) await carryLayers(pdfDoc, ocProperties);
-        await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, { rgb, degrees, StandardFonts }, pageIdx + 1, pages.length);
-      }
-      this._warnUndrawn(pdfDoc);
-
+      const pdfDoc = await this._assemblePdfDoc(undefined, [docPage]);
+      // Deleted while the dialog was open: nothing to write, and the user is told.
+      if (!pdfDoc.getPageCount()) { reportError.warn('toast.extractNoPages'); _prog.failed(); return; }
       const bytes = await this._saveForExport(pdfDoc);
       await this._saveOrDownload(target, bytes, filename, 'application/pdf');
       if (target === 'download') reportError.info('toast.pageDownloaded', { page: pageIdx + 1 });
@@ -1134,17 +1142,24 @@ export class ExportService {
     const _prog = progress.begin('progress.exportingImage');
     try {
       const { PDFDocument, rgb, StandardFonts, degrees } = await import('@cantoo/pdf-lib');
-      const srcEntry = sources.get(docPage.sourcePdfId);
-      if (!srcEntry) {
-        reportError.error('toast.exportSourceNotFound');
-        _prog.failed();
-        return;
-      }
-      const srcDoc = await loadPdfDocument(srcEntry.bytes, { viewerCheck: 'source' });
       const pdfDoc = await PDFDocument.create();
-      const { pages: [page], ocProperties } = await copySourcePages(pdfDoc, srcDoc, [docPage.sourcePageNum - 1]);
-      pdfDoc.addPage(page);
-      if (ocProperties) await carryLayers(pdfDoc, ocProperties);
+      let page: BuildPageCtx['page'];
+      if (docPage.sourcePdfId === 'blank') {
+        page = addBlankPage(pdfDoc, docPage, rgb);
+      } else {
+        const srcEntry = sources.get(docPage.sourcePdfId);
+        if (!srcEntry) {
+          reportError.error('toast.exportSourceNotFound');
+          _prog.failed();
+          return;
+        }
+        const srcDoc = await loadPdfDocument(srcEntry.bytes, { viewerCheck: 'source' });
+        await this._bakeFormValues(new Map([[docPage.sourcePdfId, srcDoc]]), pdfDoc, [docPage]);
+        const copied = await copySourcePages(pdfDoc, srcDoc, [docPage.sourcePageNum - 1]);
+        page = copied.pages[0];
+        pdfDoc.addPage(page);
+        if (copied.ocProperties) await carryLayers(pdfDoc, copied.ocProperties);
+      }
 
       const pageElements = elements.filter(el => el.pageId === docPage.id);
       const layers = await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, { rgb, degrees, StandardFonts }, idx + 1, pages.length);
@@ -1224,10 +1239,7 @@ export class ExportService {
       let layers: LayeredPage | null;
 
       if (docPage.sourcePdfId === 'blank') {
-        const W = docPage.blankWidth ?? 595;
-        const H = docPage.blankHeight ?? 842;
-        const blankPage = pdfDoc.addPage([W, H]);
-        blankPage.drawRectangle({ x: 0, y: 0, width: W, height: H, color: rgb(1, 1, 1), borderWidth: 0 });
+        const blankPage = addBlankPage(pdfDoc, docPage, rgb);
         layers = await this._applyOverlaysToPage(pdfDoc, blankPage, docPage, pageElements, libs, pageNumber, pages.length);
       } else {
         const srcEntry = sources.get(docPage.sourcePdfId);
