@@ -54,8 +54,9 @@ nodes = nodes.append({
   table_row: { ...tables.table_row, attrs: { src: { default: null } } },
 });
 // Read-only opaque ANCHOR atoms (Sub-project C Phase 1): a docx_image renders the real
-// extracted picture; a docx_link shows a hyperlink's text. Both are leaf atoms — they round-trip
-// the underlying w:p verbatim via the docModel reconciler's anchor skip (no editing in Phase 1).
+// extracted picture; a docx_link shows the words of a paragraph with a link inside the document, or a sign
+// for a picture that cannot be shown. Both are leaf atoms: they can be deleted, moved or copied, and the
+// save leaves the paragraph behind them as it is.
 nodes = nodes.append({
   docx_image: {
     group: 'block',
@@ -100,8 +101,16 @@ nodes = nodes.append({
     // anchorId carries the drawing identity for an UNEXTRACTED-format image that fell back to a link
     // node (so the C2 save pre-pass preserves it instead of deleting it); -1 for a real hyperlink anchor.
     attrs: { text: { default: '' }, anchorId: { default: -1 }, src: { default: null } },
+    // Cut and pasted, it is still itself: the save finds the paragraph by `src`.
+    parseDOM: [{
+      tag: 'p[data-docx-link]',
+      priority: 60,
+      getAttrs: (dom: HTMLElement) => ({ text: dom.getAttribute('data-docx-link') ?? '', src: srcOf(dom) }),
+    }],
     toDOM(node: PMNode): DOMOutputSpec {
-      return ['p', ['a', { class: 'docx-link-ro' }, node.attrs.text as string]];
+      const text = node.attrs.text as string;
+      return ['p', { 'data-docx-link': text, ...srcAttrs(node) },
+        ['a', { class: 'docx-link-ro', title: t('docxEditor.keptObject') }, text || '▣']];
     },
   },
   // Something in a line that the reader sees and the editor cannot edit: a tab, a break, a footnote

@@ -72,3 +72,22 @@ describe('coloured text in the Word editor', () => {
     expect(bodyBlocks(h.save())).toEqual([P(R('plain ')), P(R('Last ') + R('red', RED)), SECT]);
   });
 });
+
+describe('a paragraph with a link inside the document', () => {
+  const JUMP = P(R('See ') + '<w:hyperlink w:anchor="_Toc1">' + R('section 2') + '</w:hyperlink>' + R(' first'));
+
+  it('clicked and deleted with a key, it is gone from the file; cut and pasted, it is whole in its new place', async () => {
+    const h = mount(makeDocx(P(R('one')) + JUMP + P(R('mid')) + JUMP + P(R('end'))));
+    const shown = (): HTMLElement[] => Array.from(h.view.dom.querySelectorAll<HTMLElement>('.docx-link-ro'));
+    expect(shown().map(a => a.textContent)).toEqual(['See section 2 first', 'See section 2 first']);
+    await userEvent.click(shown()[0]);
+    await userEvent.keyboard('{Backspace}');
+    expect(bodyBlocks(h.save())).toEqual([P(R('one')), P(R('mid')), JUMP, P(R('end')), SECT]);
+    await userEvent.click(shown()[0]);
+    await userEvent.keyboard('{Control>}x{/Control}');
+    expect(shown()).toHaveLength(0);
+    select(h, find(h, 'one') + 3);
+    await userEvent.keyboard('{Control>}v{/Control}');
+    expect(bodyBlocks(h.save())).toEqual([P(R('one')), JUMP, P(R('mid')), P(R('end')), SECT]);
+  });
+});

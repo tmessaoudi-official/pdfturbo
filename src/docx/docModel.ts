@@ -13,8 +13,8 @@
  * same string. A model built by hand has no `src`; it is matched to the document by position.
  */
 import {
-  W_NS, SourceIndex, InlineWriter, brokenFieldParts, childEl, hyperlinkRelId, looseEnds, ownAtoms, readInline, sameRuns,
-  type DocRun,
+  W_NS, SourceIndex, InlineWriter, brokenFieldParts, childEl, holdsId, hyperlinkRelId, isInlineMarker, neededEnds, ownAtoms,
+  readInline, readingText, sameRuns, type DocRun,
 } from './docInline';
 
 export type { DocRun } from './docInline';
@@ -153,18 +153,11 @@ export function isAnchorParagraphEl(p: Element): boolean {
 }
 
 /** Build the display-only DocImageBlock for an anchor `w:p` (image bytes are merged later
- * by the caller via the extractDocImages channel; hyperlink text is read here directly). */
+ * by the caller via the extractDocImages channel). A link paragraph shows ALL its words: it is deleted
+ * as a whole, and nobody may lose words they were not shown. */
 function parseAnchorBlock(p: Element, cx: ReadCtx): DocImageBlock {
   const block: DocImageBlock = { kind: 'image', src: cx.ix.idOf(p) };
-  if (p.getElementsByTagName('w:drawing').length === 0) {
-    const hls = p.getElementsByTagName('w:hyperlink');
-    if (hls.length > 0) {
-      let text = '';
-      const ts = hls[0].getElementsByTagName('w:t');
-      for (let i = 0; i < ts.length; i++) text += ts[i].textContent ?? '';
-      block.linkText = text;
-    }
-  }
+  if (p.getElementsByTagName('w:drawing').length === 0) block.linkText = readingText([p]);
   return block;
 }
 
@@ -593,7 +586,11 @@ class SavePass {
           for (const r of b.rows) for (const c of r.cells) visit(c.blocks, this.ix.elOf(c.src, 'w:tc'));
           continue;
         }
-        if (!isPara(b)) continue;
+        if (isDocImageBlock(b)) {
+          const p = this.ix.elOf(b.src, 'w:p');
+          if (p) this.alive.add(p);
+          continue;
+        }
         const el = this.sourceP(b);
         paras.push([b, el]);
         if (!el || !b.src) continue;
@@ -647,7 +644,7 @@ class SavePass {
     return base !== undefined && sameRuns(b.runs, base.runs);
   }
 
-  /** Bring a container (w:body or w:tc) to `blocks`. Anchor paragraphs the user removed stay. */
+  /** Bring a container (w:body or w:tc) to `blocks`. */
   container(el: Element, blocks: DocBlock[]): void {
     const before = containerBlockEls(el);
     const wanted: Element[] = [];
@@ -666,8 +663,7 @@ class SavePass {
     const keep = new Set(wanted);
     for (const old of before) {
       if (keep.has(old) || old.parentNode !== el || !(isPlainP(old) || this.wasShown(old))) continue;
-      if (this.alive.has(old)) old.remove(); // it moved to another container, which places it
-      else this.retire(old);
+      this.release(old);
     }
     if (el.tagName === 'w:tc') this.closeCell(el);
   }
@@ -676,11 +672,13 @@ class SavePass {
     const now = containerBlockEls(tc);
     if (now[now.length - 1]?.tagName !== 'w:p') tc.appendChild(this.dom.createElementNS(W_NS, 'w:p'));
   }
-  /** A table the user could see: when the model has it no more, they deleted it. A model built by hand may
-   * leave tables out, and one without a cell (its rows stand in a content control) is not on the screen. */
+  /** A table or a link paragraph the user could see: when the model has it no more, they deleted it. A model
+   * built by hand may leave them out, and a table without a cell (its rows stand in a content control) is
+   * not on the screen. Pictures of the body are the image pre-pass's. */
   private wasShown(el: Element): boolean {
-    if (this.handBuilt || el.tagName !== 'w:tbl') return false;
-    return this.baseTables.get(this.ix.idOf(el))?.rows.some(r => r.cells.length > 0) ?? false;
+    if (this.handBuilt) return false;
+    if (el.tagName === 'w:tbl') return this.baseTables.get(this.ix.idOf(el))?.rows.some(r => r.cells.length > 0) ?? false;
+    return !isImageAnchorEl(el);
   }
   /** Write the whole body. */
   body(el: Element, blocks: DocBlock[]): void {
@@ -697,7 +695,28 @@ class SavePass {
       return tbl;
     }
     const el = this.placed.get(b) ?? this.ix.elOf(b.src, 'w:p');
-    return el && el.parentNode && !this.used.has(el) ? el : undefined;
+    if (el && !this.used.has(el)) return el;
+    if (this.handBuilt || b.image) return undefined;
+    // A second one, or one from another document, of which only the words are known.
+    return el ? this.copyOf(el) : this.paragraph({ runs: b.linkText ? [{ text: b.linkText, atom: 'link' }] : [] }, undefined, undefined);
+  }
+  /** A paragraph the editor shows but does not edit, a second time: without what stands once in a document
+   * (the ends of a range, the parts of a longer field); of what holds an identity, the words. */
+  private copyOf(el: Element): Element {
+    const p = this.dom.createElementNS(W_NS, 'w:p');
+    const pPr = copyPPr(el);
+    if (pPr && pPr.children.length > 0) p.appendChild(pPr);
+    const broken = new Set<Element | null>(brokenFieldParts(el).map(c => c.parentElement));
+    for (const c of Array.from(el.children)) {
+      if (c.tagName === 'w:pPr' || isInlineMarker(c.tagName) || broken.has(c)) continue;
+      if (!holdsId([c])) { p.appendChild(c.cloneNode(true)); continue; }
+      const text = readingText([c]);
+      if (!text) continue;
+      const t = p.appendChild(this.dom.createElementNS(W_NS, 'w:r')).appendChild(this.dom.createElementNS(W_NS, 'w:t'));
+      t.setAttribute('xml:space', 'preserve');
+      t.textContent = text;
+    }
+    return p;
   }
 
   /** The `w:p` for a model paragraph: its source element, written only where the user changed it, or a
@@ -784,47 +803,47 @@ class SavePass {
     if (left?.children.length === 0) left.remove();
   }
 
+  /** Take out a block that is not in its container any more: it moved to another one, which places it, or
+   * the user deleted it. */
+  release(el: Element): void {
+    if (this.alive.has(el)) el.remove(); else this.retire(el);
+  }
   /**
    * Remove a paragraph or a table the user deleted, without removing what they could not see. The section
-   * break of a paragraph goes to the paragraph before it. When there is none to take it, or when it holds
-   * one end of a field spanning paragraphs, the paragraph stays, empty. One end of a range whose other end
-   * is elsewhere (a bookmark, a comment) stays in its place.
+   * break of a paragraph goes to the paragraph before it. When there is none to take it, or when a field
+   * that goes on elsewhere has a part in it, an empty paragraph stays. What the rest of the document needs
+   * (one end of a comment or a bookmark, the target of a link) stays in its place.
    */
-  retire(p: Element): void {
-    if (p.tagName === 'w:tbl') { this.retireTable(p); return; }
-    const sectPr = sectPrOf(p);
-    const before = p.previousElementSibling;
-    const takes = isPlainP(before) && !sectPrOf(before);
-    if ((sectPr && !takes) || this.inline.pending(p).some(mk => mk.field)) {
-      this.inline.write(p, [], isPlainP(p) ? p : undefined, true);
-      return;
-    }
-    if (sectPr && before) this.passSectPr(p, before);
-    for (const c of looseEnds(p)) if (!this.inline.written.has(c)) p.parentNode?.insertBefore(c.cloneNode(true), p);
-    p.remove();
-  }
-
-  /** What moved out of the table is not removed with it, and what a field that goes on outside needs from it
-   * gets a paragraph in its place. */
-  private retireTable(tbl: Element): void {
-    const takeOut = (el: Element): void => {
-      for (const c of Array.from(el.children)) if (this.alive.has(c)) c.remove(); else takeOut(c);
-    };
-    takeOut(tbl);
+  private retire(el: Element): void {
+    const sectPr = el.tagName === 'w:p' ? sectPrOf(el) : undefined;
+    const before = el.previousElementSibling;
+    const taker = isPlainP(before) && !sectPrOf(before) ? before : undefined;
+    const homeless = sectPr !== undefined && !taker;
+    if (el.tagName === 'w:p' && !isAnchorParagraphEl(el)) {
+      if (homeless || this.inline.pending(el).some(mk => mk.field)) { this.inline.write(el, [], el, true); return; }
+    } else this.takeOutAlive(el);
     const unwritten = (c: Element): boolean => !this.inline.written.has(c);
-    const ends = looseEnds(tbl).filter(unwritten);
-    const parts = brokenFieldParts(tbl).filter(unwritten);
-    const put = (els: Node[]): void => els.forEach(el => tbl.parentNode?.insertBefore(el, tbl));
-    if (parts.length === 0) put(ends.map(c => c.cloneNode(true)));
-    else {
+    const ends = neededEnds(el).filter(unwritten);
+    const parts = brokenFieldParts(el).filter(unwritten);
+    const put = (els: Node[]): void => els.forEach(n => el.parentNode?.insertBefore(n, el));
+    if (homeless || parts.length > 0) {
       const p = this.dom.createElementNS(W_NS, 'w:p');
+      const pPr = el.tagName === 'w:p' ? childEl(el, 'w:pPr') : undefined;
+      if (pPr) p.appendChild(pPr);
       for (const c of [...ends, ...parts].sort((a, b) => this.ix.order(a) - this.ix.order(b))) {
         const to = parts.includes(c) ? p.appendChild(this.dom.createElementNS(W_NS, 'w:r')) : p;
         to.appendChild(c.cloneNode(true));
       }
       put([p]);
+    } else {
+      if (taker) this.passSectPr(el, taker);
+      put(ends.map(c => c.cloneNode(true)));
     }
-    tbl.remove();
+    el.remove();
+  }
+  /** What moved out of a deleted table is not removed with it. */
+  private takeOutAlive(el: Element): void {
+    for (const c of Array.from(el.children)) if (this.alive.has(c)) c.remove(); else this.takeOutAlive(c);
   }
 
   /** The `w:tbl` for a table made in the editor. A copy takes the form of the cells it was copied from. */
@@ -1205,11 +1224,19 @@ export function applyBlocks(
   const untouched = serialize();
   const ix = new SourceIndex(dom, documentXml);
   const parsed = parseContainerBlocks(body, { ix }, true);
-  const model = matchByPosition(blocks, parsed, !opts?.baseline);
+  // A picture the editor cannot show is known by its `src` alone: its number may have been lost on the
+  // clipboard, or stand twice after a copy.
+  const numbers = new Map(parsed.filter(isDocImageBlock).map(b => [b.src, b.anchorId]));
+  const model = matchByPosition(blocks, parsed, !opts?.baseline).map(b => {
+    if (!isDocImageBlock(b) || b.image || !b.src) return b;
+    const anchorId = numbers.get(b.src);
+    numbers.delete(b.src);
+    return { ...b, anchorId };
+  });
   const save = new SavePass(dom, ix, ids, body, model, opts?.baseline ?? parsed, !opts?.baseline);
   if (opts?.editImages) {
     const anchorEl = buildAnchorElMap(body);
-    reconcileImageAnchors(anchorEl, model, p => save.retire(p));
+    reconcileImageAnchors(anchorEl, model, p => save.release(p));
     save.placed = placeImageAnchors(opts.mintImage, anchorEl, body, model);
   }
   save.body(body, model);

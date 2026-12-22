@@ -134,19 +134,19 @@ const FIELD_PARTS = new Set(['w:fldChar', 'w:instrText', 'w:delInstrText']);
 /** One end of a range (`w:bookmarkStart`, `w:commentRangeEnd`, `w:permStart`, `w:moveFromRangeEnd`, …). */
 const isRangeEnd = (tag: string): boolean => /^w:\w+(Start|End)$/.test(tag);
 /** Inline-level elements that show nothing: range ends, proofing marks, tracked deletions. */
-const isInlineMarker = (tag: string): boolean =>
+export const isInlineMarker = (tag: string): boolean =>
   isRangeEnd(tag) || tag === 'w:proofErr' || tag === 'w:del' || tag === 'w:moveFrom';
 
 /** Something that holds an id (a note mark, a tracked change, a content control, a picture) is ONE thing: it
  * cannot stand in the document twice. A tab, a field, an equation or a smart tag can. */
-const holdsId = (els: Element[]): boolean =>
+export const holdsId = (els: Element[]): boolean =>
   els.some(el => [el, ...Array.from(el.getElementsByTagName('*'))].some(e =>
     e.localName === 'id' || Array.from(e.attributes).some(a => a.localName === 'id')));
 /** Marks that are raised by their own run: text next to them is formatted like the other text. */
 const NOTE_MARKS = new Set(['footnoteReference', 'endnoteReference']);
 
 /** How the text of an opaque element reads (`w:t` and equation `m:t`). */
-function readingText(els: Element[]): string {
+export function readingText(els: Element[]): string {
   let out = '';
   for (const el of els) {
     for (const n of Array.from(el.getElementsByTagName('*'))) {
@@ -545,14 +545,29 @@ export class InlineWriter {
   }
 }
 
-/** The ends of ranges in a paragraph or a table whose other end is elsewhere (a comment or bookmark over
- * several paragraphs). */
-export function looseEnds(el: Element): Element[] {
-  const ends = Array.from(el.tagName === 'w:tbl' ? el.getElementsByTagName('*') : el.children).filter(c => isRangeEnd(c.tagName));
+/** The ends of ranges in `p` whose other end is elsewhere (a comment or bookmark over several paragraphs). */
+export function looseEnds(p: Element): Element[] {
+  return withoutPartner(Array.from(p.children).filter(c => isRangeEnd(c.tagName)));
+}
+function withoutPartner(ends: Element[]): Element[] {
   return ends.filter(c => {
     const other = c.tagName.endsWith('Start') ? c.tagName.replace(/Start$/, 'End') : c.tagName.replace(/End$/, 'Start');
     return !ends.some(o => o.tagName === other && o.getAttribute('w:id') === c.getAttribute('w:id'));
   });
+}
+/** The range ends, anywhere in `el`, that the rest of the document needs: one whose other end is elsewhere,
+ * and both ends of a bookmark that a link or a field outside `el` points at. */
+export function neededEnds(el: Element): Element[] {
+  const ends = Array.from(el.getElementsByTagName('*')).filter(c => isRangeEnd(c.tagName));
+  const loose = new Set(withoutPartner(ends));
+  const outside = (tag: string): Element[] => Array.from(el.ownerDocument.getElementsByTagName(tag)).filter(x => !el.contains(x));
+  const pointedAt = (name: string): boolean => {
+    const names = (code: string | null): boolean => (code ?? '').split(/[\s"]+/).includes(name);
+    return outside('w:hyperlink').some(x => x.getAttribute('w:anchor') === name)
+      || outside('w:instrText').some(x => names(x.textContent)) || outside('w:fldSimple').some(x => names(x.getAttribute('w:instr')));
+  };
+  const targets = new Set(ends.filter(c => c.tagName === 'w:bookmarkStart' && pointedAt(c.getAttribute('w:name') ?? '')).map(c => c.getAttribute('w:id')));
+  return ends.filter(c => loose.has(c) || (c.tagName.startsWith('w:bookmark') && targets.has(c.getAttribute('w:id'))));
 }
 
 /** The parts, in `el`, of complex fields that do not both begin and end in it. */

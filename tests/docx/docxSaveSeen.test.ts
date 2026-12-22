@@ -193,3 +193,75 @@ describe('a table made in the editor', () => {
     expect(part(again.save())).toBe(part(h.save()));
   });
 });
+
+describe('a paragraph with a link inside the document', () => {
+  const CHAR = (kind: string): string => `<w:r><w:fldChar w:fldCharType="${kind}"/></w:r>`;
+  const INSTR = (code: string): string => `<w:r><w:instrText xml:space="preserve"> ${code} </w:instrText></w:r>`;
+  const link = (text: string, to = '_Toc1'): string => `<w:hyperlink w:anchor="${to}" w:history="1">${text}</w:hyperlink>`;
+  const PAGE = CHAR('begin') + INSTR('PAGEREF _Toc1') + CHAR('separate') + R('3') + CHAR('end');
+  const entry = (text: string, before = '', after = ''): string =>
+    P(`${before}${link(`${R(text)}<w:r><w:tab/></w:r>${PAGE}`)}${after}`, '<w:pStyle w:val="TOC1"/>');
+  const isLink = (text: string) => (n: PMNode): boolean => n.type.name === 'docx_link' && (n.attrs.text as string).includes(text);
+  const remove = (h: DocxEditorHandle, text: string): void => { const at = find(h, isLink(text)); h.view.dispatch(h.view.state.tr.delete(at, at + 1)); };
+
+  it('is gone from the file when it is deleted, in the body and in a cell', () => {
+    const h = edit(makeDocx(P(R('one')) + P(link(R('jump'))) + TBL(1, TR(TC(P(link(R('leap')))))) + P(R('end'))));
+    remove(h, 'jump');
+    h.view.dispatch(h.view.state.tr.replaceWith(find(h, isLink('leap')), find(h, isLink('leap')) + 1, h.view.state.schema.nodes.paragraph.create()));
+    expect(bodyBlocks(h.save())).toEqual([P(R('one')), TBL(1, TR(TC(P('')))), P(R('end')), SECT]);
+  });
+  it('is shown with all its words, so that nothing unseen goes with it', () => {
+    const h = edit(makeDocx(P(R('See ') + link(R('section 2')) + R(' and ') + link(R('section 3'), '_Toc2') + R('.')) + P(R('end'))));
+    expect(h.view.dom.querySelector('.docx-link-ro')?.textContent).toBe('See section 2 and section 3.');
+  });
+  it('leaves the start and the end of the table of contents it was an entry of', () => {
+    const start = CHAR('begin') + INSTR('TOC \\o') + CHAR('separate');
+    const h = edit(makeDocx(entry('First', start) + entry('Second') + entry('Third', '', CHAR('end')) + P(R('end'))));
+    remove(h, 'First');
+    remove(h, 'Third');
+    expect(bodyBlocks(h.save())).toEqual([
+      P(start, '<w:pStyle w:val="TOC1"/>'), entry('Second'), P(CHAR('end'), '<w:pStyle w:val="TOC1"/>'), P(R('end')), SECT]);
+  });
+  it('leaves the section break it held', () => {
+    const h = edit(makeDocx(P(R('one')) + P(link(R('jump')), SECT) + P(R('end'))));
+    remove(h, 'jump');
+    expect(bodyBlocks(h.save())).toEqual([P(R('one'), SECT), P(R('end')), SECT]);
+  });
+  it('leaves the target another link or field points at, and takes a target nobody uses', () => {
+    const mark = (id: number, name: string): string => `<w:bookmarkStart w:id="${id}" w:name="${name}"/>${R(name)}<w:bookmarkEnd w:id="${id}"/>`;
+    const rest = P(link(R('back'), 'used')) + P(R('page ') + CHAR('begin') + INSTR('PAGEREF counted \\h') + CHAR('separate') + R('1') + CHAR('end'));
+    const h = edit(makeDocx(P(mark(1, 'used') + mark(2, 'counted') + mark(3, 'unused') + link(R('jump'), 'unused')) + rest));
+    remove(h, 'jump');
+    const target = (id: number, name: string): string[] => [`<w:bookmarkStart w:id="${id}" w:name="${name}"/>`, `<w:bookmarkEnd w:id="${id}"/>`];
+    expect(bodyBlocks(h.save()).join('')).toBe([...target(1, 'used'), ...target(2, 'counted'), rest, SECT].join(''));
+  });
+  it('arrives whole when it is cut and pasted elsewhere', () => {
+    const own = P('<w:bookmarkStart w:id="1" w:name="x"/>' + R('See ') + link(R('section 2')) + '<w:bookmarkEnd w:id="1"/>', '<w:jc w:val="center"/>');
+    const h = edit(makeDocx(own + P(R('mid')) + TBL(1, TR(TC(P(R('cell'))))) + P(R('end'))));
+    const html = cut(h, 0, 1);
+    select(h, find(h, 'end') + 3);
+    paste(h, html);
+    expect(bodyBlocks(h.save())).toEqual([P(R('mid')), TBL(1, TR(TC(P(R('cell'))))), P(R('end')), own, SECT]);
+    const at = find(h, isLink('section 2'));
+    const again = cut(h, at, at + 1);
+    select(h, find(h, 'cell') + 4);
+    paste(h, again);
+    expect(bodyBlocks(h.save())).toEqual([P(R('mid')), TBL(1, TR(TC(P(R('cell')) + own))), P(R('end')), SECT]);
+  });
+  it('is a working link again when it is copied, without its target twice', () => {
+    const inner = R('See ') + link(R('section 2'));
+    const own = P(`<w:bookmarkStart w:id="1" w:name="x"/>${inner}<w:bookmarkEnd w:id="1"/>`, '<w:jc w:val="center"/>');
+    const h = edit(makeDocx(own + P(R('end'))));
+    const html = copy(h, 0, 1);
+    select(h, find(h, 'end') + 3);
+    paste(h, html);
+    expect(bodyBlocks(h.save())).toEqual([own, P(R('end')), P(inner, '<w:jc w:val="center"/>'), SECT]);
+  });
+  it('is pasted into another document as its words', () => {
+    const html = copy(edit(makeDocx(entry('First') + P(R('x')))), 0, 1);
+    const h = edit(makeDocx(P(R('end'))));
+    select(h, find(h, 'end') + 3);
+    paste(h, html);
+    expect(bodyBlocks(h.save())).toEqual([P(R('end')), P('<w:r><w:t xml:space="preserve">First</w:t><w:tab/><w:t xml:space="preserve">3</w:t></w:r>'), SECT]);
+  });
+});
