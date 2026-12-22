@@ -970,7 +970,7 @@ describe('sanitizePdf — /AF on annotations, cross-page Popups, array cycles, k
   });
 
   it('keeps in-document media actions — the sentence in SECURITY.md that had no test', async () => {
-    const MEDIA = 'https://example.invalid/media-must-survive-9103.mp3';
+    const MEDIA = 'media-must-survive-9103.mp3'; // a local name: a remote one is cut (pdfSanitizerActions.test.ts)
     const kinds = ['Sound', 'Movie', 'GoTo3DView', 'RichMediaExecute', 'Rendition'];
     const doc = await PDFDocument.create();
     const page = doc.addPage([200, 200]);
@@ -989,6 +989,7 @@ describe('sanitizePdf — /AF on annotations, cross-page Popups, array cycles, k
     for (const k of kinds) expect(text).toContain(`${k}-${MEDIA}`);
     expect(out.report.annotActions).toBe(false);
     expect(out.report.externalActions).toBe(false);
+    expect(out.report.externalReferences).toBe(false);
   });
 });
 

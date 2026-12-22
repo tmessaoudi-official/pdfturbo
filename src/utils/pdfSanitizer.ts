@@ -176,7 +176,7 @@ export class SanitizeRefusedError extends Error {
 
 export async function sanitizePdf(input: Uint8Array): Promise<SanitizeResult> {
   const {
-    PDFName, PDFDict, PDFArray, PDFRef, PDFStream, PDFRawStream, PDFString, PDFHexString, PDFNull, PDFInvalidObject,
+    PDFName, PDFDict, PDFArray, PDFRef, PDFStream, PDFRawStream, PDFString, PDFHexString, PDFNumber, PDFNull, PDFInvalidObject,
     decodePDFRawStream,
   } = await import('@cantoo/pdf-lib');
   // updateMetadata:false — otherwise pdf-lib re-stamps Producer + ModDate into
@@ -629,21 +629,27 @@ export async function sanitizePdf(input: Uint8Array): Promise<SanitizeResult> {
   };
 
   /** A name that leads off this machine: a URL, or a network share (written either way round). */
-  const REMOTE = /^\s*(?:[a-z][a-z\d+.-]*:\/\/|\\\\|\/\/)/i;
+  const REMOTE = /^\s*(?:[a-z][a-z\d+.-]+:[\\/]|\\\\|\/\/)/i;
+  /** The same, for one value among a Flash player's `name=value&…` variables, percent-encoded or not. */
+  const REMOTE_VARIABLE = /[a-z\d+.-]{2}(?::|%3a)(?:[\\/]|%2f|%5c)|(?:^|[=&,;\s])(?:[\\/]|%2f|%5c){2}/i;
   const FILE_NAME_KEYS = ['F', 'UF', 'DOS', 'Mac', 'Unix'].map(k => PDFName.of(k));
   const isText = (v: unknown): v is InstanceType<typeof PDFHexString> => v instanceof PDFString || v instanceof PDFHexString;
+  const cutText = (d: PDFDictT, key: typeof NAME_A, isRemote: (text: string) => boolean): void => {
+    const text = ctx.lookup(d.get(key)) as object | undefined;
+    if (!isText(text) || !isRemote(text.decodeText())) return;
+    d.delete(key);
+    report.externalReferences = true;
+  };
   const cutRemoteNames = (d: PDFDictT): void => {
-    // An action's /F was judged with the action itself; everything else holding a file name is a file specification or
-    // a movie, and a clip's /D may be the bare name.
-    const keys = !d.has(NAME_S) ? FILE_NAME_KEYS : ctx.lookup(d.get(NAME_S)) === PDFName.of('MCD') ? [PDFName.of('D')] : [];
+    const isRemote = (text: string): boolean => REMOTE.test(text);
+    // Whatever holds a file name is a file specification or a movie, an /S on it or not: the actions that read one are gone.
     const isUrlSpec = ctx.lookup(d.get(NAME_FS)) === PDFName.of('URL');
-    for (const key of keys) {
-      const name = ctx.lookup(d.get(key)) as object | undefined;
-      if (isText(name) && (isUrlSpec || REMOTE.test(name.decodeText()))) {
-        d.delete(key);
-        report.externalReferences = true;
-      }
-    }
+    for (const key of FILE_NAME_KEYS) cutText(d, key, isUrlSpec ? () => true : isRemote);
+    if (ctx.lookup(d.get(NAME_S)) === PDFName.of('MCD')) cutText(d, PDFName.of('D'), isRemote); // a clip's bare file name
+    cutText(d, PDFName.of('BU'), isRemote); // what a clip's relative addresses start from
+    cutText(d, PDFName.of('FlashVars'), text => REMOTE_VARIABLE.test(text));
+    const player = ctx.lookup(d.get(PDFName.of('PID'))) as object | undefined;
+    if (player instanceof PDFDict) cutText(player as unknown as PDFDictT, PDFName.of('U'), isRemote);
   };
   /** A stream may say its data is in another file; a reader then goes there and ignores the bytes it has. */
   const cutExternalData = (d: PDFDictT): void => {
@@ -726,6 +732,13 @@ export async function sanitizePdf(input: Uint8Array): Promise<SanitizeResult> {
   // A placed or opened photo is embedded byte for byte, so its GPS position and its owner's name
   // were in the sanitized copy in plain text. Only the last filter can be the JPEG; whatever wraps
   // it is undone, and a wrapping that will not open is one more object that cannot be inspected.
+  // Not everything around it is a wrapping: an identity /Crypt changes nothing, and neither does a /Predictor of 1.
+  const isIdentityCrypt = (filter: unknown, parms: unknown): boolean => filter === PDFName.of('Crypt')
+    && (!(parms instanceof PDFDict) || [undefined, PDFName.of('Identity')].includes(ctx.lookup(parms.get(PDFName.of('Name'))) as never));
+  const hasPredictor = (parms: unknown): boolean => {
+    const predictor = parms instanceof PDFDict ? ctx.lookup(parms.get(PDFName.of('Predictor'))) as object | undefined : undefined;
+    return predictor instanceof PDFNumber && predictor.asNumber() > 1;
+  };
   const JPEG_FILTERS = new Set([PDFName.of('DCTDecode'), PDFName.of('DCT')]);
   const listOf = (v: unknown): unknown[] => {
     const resolved = ctx.lookup(v as never) as object | undefined;
@@ -742,10 +755,12 @@ export async function sanitizePdf(input: Uint8Array): Promise<SanitizeResult> {
     if (wrapped || obj.transform) {
       const outer = ctx.obj({}) as unknown as PDFDictT;
       if (wrapped) {
-        outer.set(NAME_FILTER, ctx.obj(filters.slice(0, -1) as never[]));
-        outer.set(NAME_DECODE_PARMS, ctx.obj(filters.slice(0, -1).map((_, i) => parms[i] ?? PDFNull) as never[]));
+        const layers = filters.slice(0, -1).map((filter, i) => ({ filter, parms: parms[i] ?? PDFNull }))
+          .filter(layer => !isIdentityCrypt(layer.filter, layer.parms));
+        outer.set(NAME_FILTER, ctx.obj(layers.map(l => l.filter) as never[]));
+        outer.set(NAME_DECODE_PARMS, ctx.obj(layers.map(l => l.parms) as never[]));
       }
-      const predicted = parms.slice(0, -1).some(p => p instanceof PDFDict && p.has(PDFName.of('Predictor')));
+      const predicted = parms.slice(0, -1).some(hasPredictor);
       try {
         if (predicted) throw new Error('a predictor over a JPEG'); // pdf-lib's decoder ignores predictors
         jpeg = decodePDFRawStream(PDFRawStream.of(outer as never, obj.contents, obj.transform)).decode();

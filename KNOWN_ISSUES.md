@@ -408,7 +408,12 @@ under storage pressure; no claim is made here about any other browser's rule.
 - **Sanitize refuses a file that holds an object it cannot parse**, rather than cleaning it. Such an
   object can hide an active script no walk can see, so a clean report would be false; the cost is that
   a merely damaged file cannot be sanitized. An unreferenced damaged object is swept first and does not
-  trigger the refusal.
+  trigger the refusal. A JPEG packed inside another filter that cannot be opened (damaged Flate data, or a
+  PNG/TIFF predictor over it) is refused the same way, since its photo metadata could not be read; the
+  message then calls it a damaged object, which a predictor is not.
+- **Sanitize does not clean every picture**: metadata inside a JPEG 2000 picture, or in a picture written
+  inline in the page content, is kept. A normal Save or Download keeps the metadata of a photo, and so does
+  Compress for a picture it does not redraw; only Sanitize sets out to remove it.
 
 ### From the WS5 adversarial audit (2026-09-04)
 

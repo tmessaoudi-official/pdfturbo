@@ -32,20 +32,29 @@ describe('stripJpegMetadata', () => {
     expect(strip(CLEAN, SOI, EXIF, SCAN, EOI)).toEqual(CLEAN);
   });
 
-  it('drops a named block between two scans, and keeps every scan byte', () => {
-    expect(strip(SOI, DQT, SOF, SCAN, EXIF, SCAN, IPTC, EOI)).toEqual([...SOI, ...DQT, ...SOF, ...SCAN, ...SCAN, ...EOI]);
-    const oddity = seg(0xe5, [1, 2, 3]);
-    expect(strip(SOI, SOF, SCAN, oddity, EOI)).toEqual([...SOI, ...SOF, ...SCAN, ...oddity, ...EOI]);
+  it('drops a comment or a metadata block between two scans too, and keeps every scan byte', () => {
+    expect(strip(SOI, DQT, SOF, SCAN, EXIF, SCAN, COMMENT, DQT, SCAN, IPTC, seg(0xe5, ascii('maker')), EOI))
+      .toEqual([...SOI, ...DQT, ...SOF, ...SCAN, ...SCAN, ...DQT, ...SCAN, ...EOI]);
+    expect(strip(SOI, SOF, SCAN, COMMENT)).toEqual([...SOI, ...SOF, ...SCAN]); // cut short right after it
   });
 
-  it('copes with fill bytes, junk before the start and a file cut short', () => {
+  it('a chance marker in a damaged scan costs no picture bytes, and hides no block behind its made-up length', () => {
+    const damaged = [...SCAN, 0xff, 0xfe, 0, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0xff, 0xe5, 0xff, 0xff, 4, 4];
+    expect(strip(SOI, SOF, damaged, EXIF, SCAN, EOI)).toEqual([...SOI, ...SOF, ...damaged, ...SCAN, ...EOI]);
+  });
+
+  it('drops what stands before the start of the image: a reader skips it', () => {
+    expect(strip(ascii('PRE-SECRET'), CLEAN)).toEqual(CLEAN);
+    expect(strip(ascii('PRE-SECRET'), SOI, EXIF, SCAN, EOI)).toEqual([...SOI, ...SCAN, ...EOI]);
+  });
+
+  it('copes with fill bytes and a file cut short', () => {
     expect(strip(SOI, [0xff, 0xff], EXIF, JFIF, SCAN, EOI)).toEqual([...SOI, 0xff, 0xff, ...JFIF, ...SCAN, ...EOI]);
-    expect(strip([10, 0xff, 10], SOI, EXIF, SCAN)).toEqual([10, 0xff, 10, ...SOI, ...SCAN]);
     expect(strip(SOI, JFIF, EXIF.slice(0, 20))).toEqual([...SOI, ...JFIF]);
   });
 
-  it('returns the same array when there is nothing to drop, padding after the image included', () => {
-    for (const bytes of [CLEAN, [...CLEAN, 0x0d, 0x0a, 0], ascii('not a jpeg'), [], [0xff]]) {
+  it('returns the same array when there is nothing to drop, padding around the image included', () => {
+    for (const bytes of [CLEAN, [0x0d, 0x0a, ...CLEAN, 0x0d, 0x0a, 0], ascii('not a jpeg'), [], [0xff]]) {
       const input = new Uint8Array(bytes);
       expect(stripJpegMetadata(input)).toBe(input);
     }
@@ -95,8 +104,21 @@ describe('sanitizePdf — a photo carries its own metadata', () => {
     expect(image.dict.get(PDFName.of('DecodeParms'))?.toString()).toContain('/ColorTransform 1');
   });
 
+  it.each([
+    ['a predictor of 1, which means none', 'FlateDecode', { Predictor: 1 }],
+    ['an identity crypt filter, which changes nothing', 'Crypt', { Type: 'CryptFilterDecodeParms', Name: 'Identity' }],
+    ['a crypt filter without a name, which is the identity', 'Crypt', null],
+  ])('opens a JPEG behind %s', async (_what, filter, parms) => {
+    const pack = (jpeg: number[]) => filter === 'Crypt' ? jpeg : [...deflateSync(Buffer.from(jpeg))];
+    const clean = await sanitizePdf(await pdfWith(pack(CLEAN), [filter, 'DCTDecode'], [parms, null]));
+    expect(clean.report.imageMetadata).toBe(false);
+    const { bytes } = await sanitizePdf(await pdfWith(pack(DIRTY), [filter, 'DCTDecode'], [parms, null]));
+    expect(Array.from((await imageIn(bytes)).contents)).toEqual(CLEAN);
+  });
+
   it('refuses a packed JPEG it cannot open, rather than passing it on unread', async () => {
     await expect(sanitizePdf(await pdfWith([1, 2, 3, 4], ['JBIG2Decode', 'DCTDecode']))).rejects.toThrow('SANITIZE_REFUSED');
+    await expect(sanitizePdf(await pdfWith(DIRTY, ['Crypt', 'DCTDecode'], [{ Name: 'StdCF' }, null]))).rejects.toThrow('SANITIZE_REFUSED');
     const predicted = await pdfWith([...deflateSync(Buffer.from(DIRTY))], ['FlateDecode', 'DCTDecode'], [{ Predictor: 15 }, null]);
     await expect(sanitizePdf(predicted)).rejects.toThrow('SANITIZE_REFUSED');
   });

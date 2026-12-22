@@ -111,11 +111,29 @@ describe('what stays does not point at a remote address', () => {
     ['a URL file specification', { Type: 'Filespec', FS: 'URL', F: S('http://REMOTE-CLIP.example/a.mp3') }],
     ['an https name', { Type: 'Filespec', F: S('https://REMOTE-CLIP.example/a.mp3'), UF: S('https://REMOTE-CLIP.example/a.mp3') }],
     ['a network share', { Type: 'Filespec', UF: S('\\\\\\\\REMOTE-CLIP\\\\share\\\\a.mp3') }],
+    ['a file specification dressed as an action', { Type: 'Filespec', S: 'X', F: S('http://REMOTE-CLIP.example/a.mp3') }],
+    ['a name with one slash after the scheme', { Type: 'Filespec', F: S('http:/REMOTE-CLIP.example/a.mp3') }],
     ['a bare string', S('https://REMOTE-CLIP.example/a.mp3')],
   ])('a media clip read from %s loses the address, and the media action stays', async (_what, D) => {
     const { text, report } = await sanitized((ctx, p) => p.node.set(N('Annots'), clip(ctx, D)), ['REMOTE-CLIP']);
     expect(text).not.toContain('REMOTE-CLIP');
     expect(text).toMatch(/\/S \/Rendition/);
+    expect(report.externalReferences).toBe(true);
+  });
+
+  it('no other place in kept media holds one: a clip\'s base URL, a player\'s address, the variables of a Flash player', async () => {
+    const { text, report } = await sanitized((ctx, p) => {
+      const annots = screen(ctx, { A: { S: 'Rendition', OP: 0, R: {
+        S: 'MR',
+        C: { S: 'MCD', D: { Type: 'Filespec', F: S('LOCAL-CLIP.mp3') }, MH: { BU: S('http://REMOTE-BASE-MH.example/') }, BE: { BU: ctx.register(S('http://REMOTE-BASE-BE.example/')) } },
+        P: { PL: { MU: [{ PID: { Type: 'SoftwareIdentifier', U: S('http://REMOTE-PLAYER.example/p') } }, { PID: { U: S('vnd.adobe:swname:ADBE_MCI') } }] } },
+      } } });
+      const rich = (vars: string) => ctx.obj({ Type: 'Annot', Subtype: 'RichMedia', Rect: [0, 0, 9, 9], RichMediaContent: { Configurations: [{ Instances: [{ Params: { FlashVars: S(vars) } }] }] } });
+      for (const vars of ['src=http://REMOTE-VARS1.example/a', 'src=http%3A%2F%2FREMOTE-VARS2.example', 'a=1&src=//REMOTE-VARS3.example', 'source=LOCAL-ASSET.flv&autoPlay=true']) annots.push(rich(vars));
+      p.node.set(N('Annots'), annots);
+    }, ['REMOTE-BASE-MH', 'REMOTE-BASE-BE', 'REMOTE-PLAYER', 'REMOTE-VARS1', 'REMOTE-VARS2', 'REMOTE-VARS3']);
+    expect(text).not.toContain('REMOTE-');
+    for (const kept of ['LOCAL-CLIP.mp3', 'vnd.adobe:swname:ADBE_MCI', 'source=LOCAL-ASSET.flv&autoPlay=true']) expect(text).toContain(kept);
     expect(report.externalReferences).toBe(true);
   });
 
@@ -145,6 +163,15 @@ describe('what stays does not point at a remote address', () => {
       p.node.set(N('Annots'), annots);
     }, ['EMBEDDED-CLIP-BYTES', 'ASSET-BYTES']);
     for (const kept of ['LOCAL-CLIP.mp3', 'EMBEDDED-CLIP-BYTES', 'WEB-LINK', 'ASSET-BYTES', 'ASSET.mp4']) expect(text).toContain(kept);
+    expect(report.externalReferences).toBe(false);
+  });
+
+  it('keeps the addresses no media action reads: the base of the web links, and the record of a captured web page', async () => {
+    const { text, report } = await sanitized((ctx, _p, doc) => {
+      doc.catalog.set(N('URI'), ctx.obj({ Base: S('https://LINK-BASE.example/') }));
+      doc.catalog.set(N('SpiderInfo'), ctx.obj({ V: 1, C: [{ URL: S('https://CAPTURED.example/') }] }));
+    }, ['LINK-BASE', 'CAPTURED']);
+    for (const kept of ['LINK-BASE', 'CAPTURED']) expect(text).toContain(kept);
     expect(report.externalReferences).toBe(false);
   });
 

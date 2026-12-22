@@ -68,7 +68,9 @@ _Last updated: 2026-11-16 · Version 1.1.0_
   scripts), four kinds of non-JavaScript action (form submission, launch, open-another-document, import-data;
   ordinary hyperlinks and in-document media are kept), and embedded files — via the name tree, as paperclip
   annotations (on a page or hidden in a form field), and as associated files on any object. The file's bytes
-  leave the copy even when something else still pointed at them.
+  leave the copy even when something else still pointed at them. JPEG photos lose their EXIF (GPS position, owner,
+  device), XMP, Photoshop and comment blocks; the picture itself is not re-encoded. Remote addresses are cut from the
+  media that stays.
   It does **not** alter page content
 - **Lock PDF** — AES-256 password encryption on export; a few kinds of string cannot be encrypted, listed in
   [`SECURITY.md`](SECURITY.md#lock-pdf--what-the-password-encrypts-and-what-it-cannot)
