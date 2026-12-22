@@ -23,7 +23,7 @@
  * acceptance (Adobe/DSS) are explicitly OUT OF SCOPE — see the spike verdict.
  */
 
-import { findContentsSlot, collectSignedBytes } from './byteRange';
+import { collectSignedBytes } from './byteRange';
 
 /** Outcome of re-verifying one embedded signature. */
 export interface SignatureCheck {
@@ -146,27 +146,11 @@ function collectByteRanges(bytes: Uint8Array): Array<[number, number, number, nu
 }
 
 /**
- * Collect every signature `/Contents <…>` hex payload in document order. Mirrors
- * `countSignatures`' iteration but captures the hex of each slot (the page content
- * stream's `/Contents` is an indirect ref / array, never a hex string → skipped by
- * `findContentsSlot`).
+ * The signature's hex payload: whatever the ByteRange leaves uncovered, its `<` and `>` aside. Read from the range itself
+ * and not by looking for a `/Contents <…>`, which an annotation's own text matches too.
  */
-function collectContentsHex(bytes: Uint8Array): string[] {
-  const out: string[] = [];
-  let from = 0;
-  for (;;) {
-    let slot;
-    try {
-      slot = findContentsSlot(bytes.subarray(from));
-    } catch {
-      break;
-    }
-    const open = from + slot.open;
-    const close = from + slot.close;
-    out.push(latin1(bytes.subarray(open + 1, close)));
-    from = close + 1;
-  }
-  return out;
+function holeHex(bytes: Uint8Array, [start1, len1, start2]: [number, number, number, number]): string {
+  return latin1(bytes.subarray(start1 + len1, start2)).replace(/[<>]/g, '');
 }
 
 /** Extract the messageDigest OCTET STRING (as a forge binary string) from authenticatedAttributes. */
@@ -199,11 +183,9 @@ export async function verifyAllSignatures(pdfBytes: Uint8Array): Promise<Signatu
   const f: ForgeVerifyLike = forge.default ?? forge;
 
   const ranges = collectByteRanges(pdfBytes);
-  const hexes = collectContentsHex(pdfBytes);
-  const n = Math.min(ranges.length, hexes.length);
   const checks: SignatureCheck[] = [];
 
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < ranges.length; i++) {
     const byteRange = ranges[i];
     const span = collectSignedBytes(pdfBytes, byteRange);
 
@@ -212,7 +194,7 @@ export async function verifyAllSignatures(pdfBytes: Uint8Array): Promise<Signatu
     let signerCommonName: string | undefined;
 
     try {
-      const der = f.util.createBuffer(bytesToBinaryString(hexToBytes(hexes[i])), 'binary');
+      const der = f.util.createBuffer(bytesToBinaryString(hexToBytes(holeHex(pdfBytes, byteRange))), 'binary');
       const asn1obj = f.asn1.fromDer(der, { parseAllBytes: false });
       const p7 = f.pkcs7.messageFromAsn1(asn1obj);
       const cert = p7.certificates[0];

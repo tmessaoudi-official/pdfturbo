@@ -165,6 +165,19 @@ function issuerAndSerial(f: ForgeCmsLike, cert: unknown): { issuer: ForgeAsn1; s
   return { serial: tbs[base], issuer: tbs[base + 2] };
 }
 
+/**
+ * An upper bound on the bytes {@link buildDetachedCms} produces, known before anything is signed: every certificate it
+ * embeds, the signature (as long as the key's modulus), the signer's issuer name twice (inside its own certificate, so
+ * never longer than it), and room for the fixed attributes.
+ */
+export async function cmsSizeBound(material: P12Material): Promise<number> {
+  const forge = (await import('node-forge')) as unknown as ForgeCmsLike & { default?: ForgeCmsLike };
+  const f: ForgeCmsLike = forge.default ?? forge;
+  const sizes = material.chain.map((c) => f.asn1.toDer(f.pki.certificateToAsn1(c)).length());
+  const modulus = Math.ceil((material.privateKey as { n: { bitLength(): number } }).n.bitLength() / 8);
+  return sizes.reduce((a, b) => a + b, 0) + 2 * sizes[0] + modulus + 1024;
+}
+
 /** DER-sort a SET OF by each element's full encoding, bytewise (X.690 §11.6). */
 function derSortedSet(f: ForgeCmsLike, items: ForgeAsn1[]): ForgeAsn1[] {
   const keyed = items.map(it => ({ it, der: f.asn1.toDer(it).getBytes() }));

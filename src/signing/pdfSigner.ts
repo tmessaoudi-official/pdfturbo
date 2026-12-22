@@ -29,37 +29,22 @@ import {
   validateSignOptionsShape,
 } from './appearance';
 import { loadP12, scrubP12Material, type P12Material } from './p12';
-import { buildDetachedCms, type CmsProfile } from './cms';
+import { drawSignatureAppearance } from './appearanceDraw';
+import { buildDetachedCms, cmsSizeBound, type CmsProfile } from './cms';
 import { loadPdfDocument } from '../utils/pdfLoadGuard';
 import {
   BYTE_RANGE_SENTINEL,
   byteRangeReplacement,
   collectSignedBytes,
   computeByteRange,
-  findByteRangeToken,
-  findContentsSlot,
+  findSignaturePlaceholder,
   signatureToPaddedHex,
 } from './byteRange';
 
-/** Number of bytes reserved for the embedded signature (hex slot = 2× this). */
-const SIGNATURE_CAPACITY_BYTES = 8192;
-const HEX_SLOT_CAPACITY = SIGNATURE_CAPACITY_BYTES * 2;
+/** Bytes reserved for the embedded signature unless its certificate chain needs more (the hex slot is twice this). */
+const MIN_SIGNATURE_BYTES = 8192;
 
-/**
- * Split a signature-appearance rect height between the embedded image (top) and the caption
- * text band (bottom). Naively reserving 60% for the image (#QA-2026-06-23 P3 #24) could shrink
- * the text band to ~0 on a short rect, silently dropping the signer/date lines. This clamps the
- * image band so the text band keeps at least the room a minimum-size font needs for every line
- * (signer/date legibility wins over image size); on a rect too small for even that, the image
- * band collapses to 0 and the text gets the whole rect.
- */
-export function appearanceImageBandHeight(rectHeight: number, padding: number, lineCount: number): number {
-  const imgBand = rectHeight * 0.6;
-  if (lineCount <= 0) return imgBand;
-  const minLineH = 6 * 1.25; // minimum font size × line gap
-  const minTextBand = padding + lineCount * minLineH;
-  return Math.max(0, Math.min(imgBand, rectHeight - minTextBand));
-}
+export { appearanceImageBandHeight } from './appearance';
 
 /**
  * Whether a PDF already carries a signature. A signature dictionary always pairs
@@ -106,14 +91,19 @@ export class PdfSigner {
       const signerName = (opts.name ?? '').trim() || material.commonName;
       const signDate = new Date();
 
-      await this._drawAppearance(pdfLib, doc, page, opts, signerName, signDate);
-      const sigFieldRef = this._buildSignatureDict(pdfLib, doc, page, opts, signerName, signDate);
+      await drawSignatureAppearance(pdfLib, doc, page, {
+        rect: opts.rect,
+        lines: buildAppearanceLines({ name: signerName, reason: opts.reason, location: opts.location, date: signDate }),
+        image: opts.appearanceImage,
+      });
+      const hexCapacity = 2 * Math.max(MIN_SIGNATURE_BYTES, await cmsSizeBound(material));
+      const sigFieldRef = this._buildSignatureDict(pdfLib, doc, page, opts, signerName, signDate, hexCapacity);
       this._registerAcroFormField(pdfLib, doc, sigFieldRef);
 
       // Serialise WITHOUT object streams so /Contents stays a plain literal we can find.
       const draftBytes = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
 
-      const signedBytes = await this._spliceSignature(draftBytes, material, opts.profile ?? 'pkcs7');
+      const signedBytes = await this._spliceSignature(draftBytes, material, opts.profile ?? 'pkcs7', hexCapacity);
 
       return { bytes: signedBytes, signerCommonName: material.commonName };
     } finally {
@@ -162,80 +152,6 @@ export class PdfSigner {
     }
   }
 
-  private async _drawAppearance(
-    pdfLib: typeof import('@cantoo/pdf-lib'),
-    doc: import('@cantoo/pdf-lib').PDFDocument,
-    page: import('@cantoo/pdf-lib').PDFPage,
-    opts: SignOptions,
-    signerName: string | undefined,
-    signDate: Date,
-  ): Promise<void> {
-    const { rect } = opts;
-    const lines = buildAppearanceLines({
-      name: signerName,
-      reason: opts.reason,
-      location: opts.location,
-      date: signDate,
-    });
-
-    // Border + faint background.
-    page.drawRectangle({
-      x: rect.x,
-      y: rect.y,
-      width: rect.width,
-      height: rect.height,
-      borderColor: pdfLib.rgb(0.1, 0.2, 0.5),
-      borderWidth: 1,
-      color: pdfLib.rgb(0.94, 0.96, 1),
-      opacity: 0.6,
-      borderOpacity: 0.9,
-    });
-
-    const padding = Math.min(4, rect.width * 0.05);
-
-    // F-C: when a drawn-signature PNG is supplied, embed it in the TOP portion of
-    // the rect (aspect-preserved, centred) and shrink the text area to the bottom.
-    // A decode failure must never abort signing — fall back to text-only.
-    let textTop = rect.y + rect.height; // top of the text band (default: whole rect)
-    if (opts.appearanceImage && opts.appearanceImage.length) {
-      try {
-        const png = await doc.embedPng(opts.appearanceImage);
-        const imgBandH = appearanceImageBandHeight(rect.height, padding, lines.length);
-        const availW = rect.width - padding * 2;
-        const availH = imgBandH - padding;
-        const scale = Math.min(availW / png.width, availH / png.height, 1);
-        const drawW = png.width * scale;
-        const drawH = png.height * scale;
-        page.drawImage(png, {
-          x: rect.x + (rect.width - drawW) / 2,
-          y: rect.y + rect.height - padding - drawH,
-          width: drawW,
-          height: drawH,
-        });
-        textTop = rect.y + rect.height - imgBandH;
-      } catch {
-        // Corrupt/unsupported PNG → keep the text-only appearance.
-        textTop = rect.y + rect.height;
-      }
-    }
-
-    const textBandH = textTop - rect.y;
-    const fontSize = Math.max(6, Math.min(11, textBandH / (lines.length + 1)));
-    const lineGap = fontSize * 1.25;
-    let cursorY = textTop - padding - fontSize;
-    for (const line of lines) {
-      if (cursorY < rect.y + padding) break;
-      page.drawText(line, {
-        x: rect.x + padding,
-        y: cursorY,
-        size: fontSize,
-        color: pdfLib.rgb(0.1, 0.1, 0.1),
-        maxWidth: rect.width - padding * 2,
-      });
-      cursorY -= lineGap;
-    }
-  }
-
   /** Build the signature dictionary + widget annotation; returns the field's ref. */
   private _buildSignatureDict(
     pdfLib: typeof import('@cantoo/pdf-lib'),
@@ -244,6 +160,7 @@ export class PdfSigner {
     opts: SignOptions,
     signerName: string | undefined,
     signDate: Date,
+    hexCapacity: number,
   ): import('@cantoo/pdf-lib').PDFRef {
     const { PDFName, PDFNumber, PDFString, PDFHexString, PDFArray } = pdfLib;
     const ctx = doc.context;
@@ -260,14 +177,16 @@ export class PdfSigner {
       M: PDFString.of(formatPdfDate(signDate)),
     });
     sigDict.set(PDFName.of('ByteRange'), byteRange);
-    // Fixed-capacity zero hex slot; pdf-lib serialises this as <00…00>.
-    sigDict.set(PDFName.of('Contents'), PDFHexString.of('0'.repeat(HEX_SLOT_CAPACITY)));
-    if (opts.reason?.trim()) sigDict.set(PDFName.of('Reason'), PDFString.of(opts.reason.trim()));
-    if (opts.location?.trim()) sigDict.set(PDFName.of('Location'), PDFString.of(opts.location.trim()));
-    if (opts.contactInfo?.trim()) {
-      sigDict.set(PDFName.of('ContactInfo'), PDFString.of(opts.contactInfo.trim()));
+    // Fixed-capacity zero hex slot; pdf-lib serialises this as <00…00>. It must directly follow /ByteRange:
+    // findSignaturePlaceholder recognises the two together.
+    sigDict.set(PDFName.of('Contents'), PDFHexString.of('0'.repeat(hexCapacity)));
+    // A user's text goes in as UTF-16 hex. PDFString.of writes it raw between ( and ): an unbalanced parenthesis or a
+    // trailing backslash broke the whole dictionary, and anything outside Latin-1 lost its high byte.
+    for (const [key, text] of [
+      ['Reason', opts.reason], ['Location', opts.location], ['ContactInfo', opts.contactInfo], ['Name', signerName],
+    ] as const) {
+      if (text?.trim()) sigDict.set(PDFName.of(key), PDFHexString.fromText(text.trim()));
     }
-    if (signerName) sigDict.set(PDFName.of('Name'), PDFString.of(signerName));
     const sigRef = ctx.register(sigDict);
 
     // The signature field IS the widget annotation (merged field/widget).
@@ -348,53 +267,30 @@ export class PdfSigner {
    * overwrite it in place, build the detached CMS over the covered span, and
    * splice the signature hex into the Contents slot.
    */
-  private async _spliceSignature(draft: Uint8Array, material: P12Material, profile: CmsProfile): Promise<Uint8Array> {
+  private async _spliceSignature(
+    draft: Uint8Array, material: P12Material, profile: CmsProfile, hexCapacity: number,
+  ): Promise<Uint8Array> {
     // Work on a mutable copy so the input is never touched.
     const bytes = new Uint8Array(draft);
 
-    const slot = (() => {
-      try {
-        return findContentsSlot(bytes);
-      } catch (cause) {
-        throw new SignError(
-          'PLACEHOLDER_NOT_FOUND',
-          'Signature /Contents placeholder not found after serialisation.',
-          { cause },
-        );
-      }
-    })();
-
-    if (slot.hexLength !== HEX_SLOT_CAPACITY) {
-      throw new SignError(
-        'PLACEHOLDER_NOT_FOUND',
-        `Unexpected /Contents slot size (${slot.hexLength} != ${HEX_SLOT_CAPACITY}).`,
-      );
+    const placeholder = findSignaturePlaceholder(bytes, hexCapacity);
+    if (!placeholder) {
+      throw new SignError('PLACEHOLDER_NOT_FOUND', 'Signature placeholder not found after serialisation.');
     }
-
+    const { slot, byteRange } = placeholder;
     const range = computeByteRange(slot, bytes.length);
 
     // Overwrite the /ByteRange [ … ] token in place (same byte length: the real
     // numbers are ≤ the reserved sentinel width and the token is space-padded).
-    const brToken = (() => {
-      try {
-        return findByteRangeToken(bytes);
-      } catch (cause) {
-        throw new SignError(
-          'PLACEHOLDER_NOT_FOUND',
-          'Signature /ByteRange placeholder not found after serialisation.',
-          { cause },
-        );
-      }
-    })();
-    const brReal = byteRangeReplacement(range, brToken.end - brToken.start);
-    this._overwriteAscii(bytes, brToken.start, brReal);
+    const brReal = byteRangeReplacement(range, byteRange.end - byteRange.start);
+    this._overwriteAscii(bytes, byteRange.start, brReal);
 
     // Hash + sign the covered span (everything except the hex payload).
     const signedSpan = collectSignedBytes(bytes, range);
     const cms = await buildDetachedCms(signedSpan, material, profile);
 
     // Splice the signature hex into the reserved slot.
-    const hex = signatureToPaddedHex(cms, HEX_SLOT_CAPACITY);
+    const hex = signatureToPaddedHex(cms, hexCapacity);
     this._overwriteAscii(bytes, slot.open + 1, hex);
 
     return bytes;

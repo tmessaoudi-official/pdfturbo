@@ -112,6 +112,36 @@ export function computeByteRange(slot: ContentsSlot, totalLength: number): [numb
 /** The sentinel value placed in each of the 4 ByteRange slots at build time. */
 export const BYTE_RANGE_SENTINEL = 9999999999; // 10 digits → files up to ~9.9 GB
 
+/** The unfilled placeholder pair of a signature dictionary: where its `/ByteRange […]` and its `/Contents <…>` are. */
+export interface SignaturePlaceholder {
+  /** Byte span of the `/ByteRange [ … ]` token (end is the index AFTER the `]`). */
+  byteRange: { start: number; end: number };
+  slot: ContentsSlot;
+}
+
+/**
+ * Find the placeholder a signer has just written, by what it IS: a `/ByteRange` of four sentinels directly followed by a
+ * `/Contents` of exactly `hexCapacity` zeros. The first `/Contents <…>` of the file is not it: a comment or a link may
+ * carry its own text as a hex string, and the objects of the page are serialised first (signing-3). The dictionary is
+ * registered last, so the LAST such pair is the signer's own even if a page's content spells the pattern out.
+ */
+export function findSignaturePlaceholder(bytes: Uint8Array, hexCapacity: number): SignaturePlaceholder | null {
+  const skipWs = (i: number): number => { while (i < bytes.length && ASCII_WS.has(bytes[i])) i++; return i; };
+  const token = `/ByteRange [ ${Array(4).fill(BYTE_RANGE_SENTINEL).join(' ')} ]`;
+  let found: SignaturePlaceholder | null = null;
+  for (let start = indexOfAscii(bytes, token); start >= 0; start = indexOfAscii(bytes, token, start + 1)) {
+    const end = start + token.length;
+    const key = skipWs(end);
+    if (String.fromCharCode(...bytes.subarray(key, key + 9)) !== '/Contents') continue;
+    const open = skipWs(key + 9);
+    const close = open + 1 + hexCapacity;
+    if (bytes[open] !== ASCII_LT || bytes[close] !== ASCII_GT) continue;
+    if (!bytes.subarray(open + 1, close).every((b) => b === 0x30)) continue;
+    found = { byteRange: { start, end }, slot: { open, close, hexLength: hexCapacity } };
+  }
+  return found;
+}
+
 /**
  * Locate the serialised `/ByteRange [ … ]` token in PDF bytes.
  *

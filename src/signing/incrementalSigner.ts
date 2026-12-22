@@ -249,8 +249,8 @@ export async function addIncrementalSignature(
   });
   sigDict.set(PDFName.of('ByteRange'), byteRange);
   sigDict.set(PDFName.of('Contents'), PDFHexString.of('0'.repeat(HEX_SLOT_CAPACITY)));
-  if (opts.reason?.trim()) sigDict.set(PDFName.of('Reason'), PDFString.of(opts.reason.trim()));
-  if (signerName) sigDict.set(PDFName.of('Name'), PDFString.of(signerName));
+  if (opts.reason?.trim()) sigDict.set(PDFName.of('Reason'), PDFHexString.fromText(opts.reason.trim()));
+  if (signerName) sigDict.set(PDFName.of('Name'), PDFHexString.fromText(signerName));
   const sigRef = ctx.register(sigDict);
 
   const [llx, lly, urx, ury] = rectToPdfArray(opts.rect);

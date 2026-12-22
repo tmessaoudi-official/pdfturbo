@@ -15,7 +15,7 @@ export function makeCert(attrs: forge.pki.CertificateField[], issuer?: TestCert,
   cert.validity.notAfter = new Date(Date.now() + 3.15e10);
   cert.setSubject(attrs);
   cert.setIssuer(issuer ? issuer.cert.subject.attributes : attrs);
-  if (pad) cert.setExtensions([{ name: 'nsComment', comment: 'x'.repeat(pad) }]);
+  if (pad) cert.setExtensions([{ name: 'subjectAltName', altNames: [{ type: 2, value: 'x'.repeat(pad) }] }]);
   cert.sign(issuer ? issuer.keys.privateKey : keys.privateKey, forge.md.sha256.create());
   return { cert, keys };
 }
