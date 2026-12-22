@@ -420,8 +420,13 @@ export async function measureArabicLine(
   pdfDoc: PDFDocument,
   opts: { text: string; size: number; charSpacing?: number; horizontalScale?: number },
 ): Promise<number> {
+  return (await arabicMeasurer(pdfDoc))(opts.text, opts.size, opts.charSpacing, opts.horizontalScale);
+}
+
+/** {@link measureArabicLine} for many lines: loads the fonts once, then measures without waiting. */
+export async function arabicMeasurer(pdfDoc: PDFDocument): Promise<(text: string, size: number, cs?: number, hs?: number) => number> {
   const segs = await arabicSegmenter(pdfDoc);
-  return segs(opts.text, opts.size, opts.charSpacing, opts.horizontalScale).reduce((s, r) => s + r.width, 0);
+  return (text, size, cs, hs) => segs(text, size, cs, hs).reduce((s, r) => s + r.width, 0);
 }
 
 /** Loads the two fonts once and returns the split of an Arabic line into the segments it is drawn as, left to right. */
@@ -440,8 +445,8 @@ export async function arabicSegmenter(pdfDoc: PDFDocument): Promise<(text: strin
 export async function overlayMeasurer(pdfDoc: PDFDocument, font: PDFFont, text: string): Promise<(line: string, size: number) => number> {
   const plain = (line: string, size: number) => font.widthOfTextAtSize(drawable(line), size);
   if (!isArabicText(text)) return plain;
-  const segs = await arabicSegmenter(pdfDoc);
-  return (line, size) => (isArabicText(line) ? segs(line, size).reduce((s, r) => s + r.width, 0) : plain(line, size));
+  const arabic = await arabicMeasurer(pdfDoc);
+  return (line, size) => (isArabicText(line) ? arabic(line, size) : plain(line, size));
 }
 
 /** What an overlay line that is not a text box needs from `page.drawText`. */

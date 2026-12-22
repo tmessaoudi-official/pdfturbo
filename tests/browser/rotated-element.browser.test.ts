@@ -43,9 +43,18 @@ afterEach(async () => {
 
 const box = (el: TextElement): HTMLElement => document.querySelector(`[data-element-id="${el.id}"]`) as HTMLElement;
 
+/** The box itself on the screen: a text box's dashed border is drawn outside it. */
+function rectOf(node: HTMLElement): DOMRect {
+  const { border, margin } = node.style;
+  node.style.border = '0'; node.style.margin = '0';
+  const r = node.getBoundingClientRect();
+  node.style.border = border; node.style.margin = margin;
+  return r;
+}
+
 /** Press in the middle of the element as it is SEEN, move by (dx, dy) screen px, let go; returns how far it moved on screen. */
 function drag(el: TextElement, dx: number, dy: number): { x: number; y: number } {
-  const before = box(el).getBoundingClientRect();
+  const before = rectOf(box(el));
   const from = { x: before.left + before.width / 2, y: before.top + before.height / 2 };
   const fire = (type: string, target: EventTarget, x: number, y: number): void => {
     target.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true }));
@@ -53,7 +62,7 @@ function drag(el: TextElement, dx: number, dy: number): { x: number; y: number }
   fire('pointerdown', box(el), from.x, from.y);
   fire('pointermove', box(el), from.x + dx, from.y + dy);
   fire('pointerup', box(el), from.x + dx, from.y + dy);
-  const after = box(el).getBoundingClientRect();
+  const after = rectOf(box(el));
   return { x: after.left - before.left, y: after.top - before.top };
 }
 
@@ -76,7 +85,7 @@ describe('dragging a turned element', () => {
   it('is stopped by the page edge where it is seen', async () => {
     const el = await place(100, 130, 90);
     drag(el, -5000, 5000);
-    const r = box(el).getBoundingClientRect(), page = app.renderer.canvas.getBoundingClientRect();
+    const r = rectOf(box(el)), page = app.renderer.canvas.getBoundingClientRect();
     expect(r.left).toBeCloseTo(page.left, 0);
     expect(r.bottom).toBeCloseTo(page.bottom, 0);
   });
@@ -87,9 +96,9 @@ interface Pt { x: number; y: number }
 
 /** The element's four corners, in screen px from the page's top left (the window may scroll); `grip` is the one that carries the resize handle, `fixed` the one across. */
 function corners(el: TextElement): Corners {
-  const node = box(el), r = node.getBoundingClientRect(), page = app.renderer.canvas.getBoundingClientRect();
+  const node = box(el), r = rectOf(node), page = app.renderer.canvas.getBoundingClientRect();
   const rad = el.rotation * Math.PI / 180;
-  const c = { x: r.left - page.left + r.width / 2, y: r.top - page.top + r.height / 2 }, w = node.offsetWidth / 2, h = node.offsetHeight / 2;
+  const c = { x: r.left - page.left + r.width / 2, y: r.top - page.top + r.height / 2 }, w = node.clientWidth / 2, h = node.clientHeight / 2;
   const at = (u: number, v: number): Pt =>
     ({ x: c.x + u * Math.cos(rad) - v * Math.sin(rad), y: c.y + u * Math.sin(rad) + v * Math.cos(rad) });
   const grip = at(w, h), fixed = at(-w, -h);
@@ -193,7 +202,7 @@ describe('the export preview on a turned page', () => {
       if (turn) await rotatePage(app.documentModel.pages[0].id, turn);
       await app.renderCurrentPage(); // the turn redraws the page behind the promise it returns
       app.rebuildElementLayer();
-      const page = app.renderer.canvas.getBoundingClientRect(), seen = box(el).getBoundingClientRect();
+      const page = app.renderer.canvas.getBoundingClientRect(), seen = rectOf(box(el));
       byId('previewExportBtn').click();
       await until('the preview', () => document.querySelector('#exportPreviewGhost > div'));
       const outline = (document.querySelector('#exportPreviewGhost > div') as HTMLElement).getBoundingClientRect();

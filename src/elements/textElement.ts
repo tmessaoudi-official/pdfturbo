@@ -1,7 +1,7 @@
 import { PDFElement, type ElementJSON } from './annotationElement';
 import { baseDirection } from '../utils/bidi';
 import { t } from '../utils/i18n';
-import { listMarker, type ListType } from '../utils/listMarkers';
+import { LIST_GUTTER_EM, listMarker, type ListType } from '../utils/listMarkers';
 
 export type TextAlign = 'left' | 'center' | 'right' | 'justify';
 export type TextDirection = 'auto' | 'rtl' | 'ltr';
@@ -98,15 +98,12 @@ export class TextElement extends PDFElement {
     input.setAttribute('aria-label', t('element.aria.type.text'));
     this._applyInputFormatting(input, scale);
 
-    // List marker gutter (Feature 2): a non-editable column of markers at the box's START edge
-    // (left, or right for RTL text — where the export draws them), kept out of `this.text` (no
-    // fragile prefix-and-strip that could eat user content). The input is padded to make room;
-    // the gutter shares the input's font metrics.
+    // List markers: a copy of the box over the input (left, or right for RTL text — where the export draws them), kept
+    // out of `this.text` (no fragile prefix-and-strip that could eat user content). The input is padded to make room.
     const gutter = this.list ? this._buildListGutter(scale) : null;
     if (gutter) {
-      const pad = (this.list === 'ordered' ? 2.0 : 1.4) + 'em';
-      if (input.dir === 'rtl') input.style.paddingRight = pad;
-      else input.style.paddingLeft = pad;
+      this._padForMarkers(input);
+      input.addEventListener('scroll', () => { gutter.scrollTop = input.scrollTop; });
     }
     // `this.text` is NOT written here: the layer's input handler owns that write, because it must read the text as it
     // was before the edit to record the undo step (UndoRedoController.handleTextInput).
@@ -132,48 +129,49 @@ export class TextElement extends PDFElement {
     return div;
   }
 
-  /** Create the list-marker gutter element with the input's font metrics, then fill it. */
+  /** Room for the markers at the box's start edge, on the page's scale: the box's own width scaling is taken out. */
+  private _padForMarkers(el: HTMLElement): void {
+    const pad = this.list ? LIST_GUTTER_EM[this.list] * 100 / (this.horizontalScale ?? 100) + 'em' : '';
+    if (el.dir === 'rtl') el.style.paddingRight = pad;
+    else el.style.paddingLeft = pad;
+  }
+
+  /** Create the list-marker gutter element, formatted as the input is, then fill it. */
   private _buildListGutter(scale: number): HTMLDivElement {
     const gutter = document.createElement('div');
     gutter.className = 'text-list-gutter';
-    gutter.style.position = 'absolute';
-    // RTL: the gutter sits at the right, and its own direction shows an ordered marker as the
-    // export (UAX#9) and a dir=rtl browser do — `1.` reads `.1`, the dot towards the text.
-    const rtl = resolveDirection(this.direction, this.text) === 'rtl';
-    if (rtl) {
-      gutter.dir = 'rtl';
-      gutter.style.right = '0';
-    } else {
-      gutter.style.left = '0';
-    }
-    gutter.style.top = '0';
-    gutter.style.pointerEvents = 'none';
-    gutter.style.whiteSpace = 'pre';
-    // Width matches the input's start padding so markers sit in the reserved column, aligned
-    // against the text (0.3em keeps the marker off the glyphs; CSS `text-align: end`).
-    gutter.style.width = ((this.list === 'ordered' ? 2.0 : 1.4) - 0.3) + 'em';
-    gutter.style.fontSize = (this.fontSize * scale) + 'px';
-    gutter.style.fontFamily = this.fontFamily;
-    gutter.style.color = this.color;
-    gutter.style.lineHeight = this.lineHeight !== undefined ? String(this.lineHeight) : '';
+    // The direction shows an ordered marker as the export (UAX#9) and a dir=rtl browser do — `1.` reads `.1`, the dot
+    // towards the text.
+    this._applyInputFormatting(gutter, scale);
     this._fillListGutter(gutter, this.text);
     return gutter;
   }
 
-  /** (Re)compute the per-line markers shown in the gutter for `text`. */
+  /** (Re)build the lines of the gutter for `text`: each one's marker, and the line itself to wrap as the input does. */
   private _fillListGutter(gutter: HTMLDivElement, text: string): void {
-    if (!this.list) { gutter.textContent = ''; return; }
     const kind = this.list;
+    if (!kind) { gutter.textContent = ''; return; }
     let ord = 0;
-    const markers = text.split('\n').map((line) => {
-      if (line.length === 0) return '';
-      ord += 1;
-      return listMarker(kind, ord).trimEnd();
-    });
-    gutter.textContent = markers.join('\n');
+    gutter.replaceChildren(...text.split('\n').map((line) => {
+      const row = document.createElement('div');
+      row.dir = gutter.dir;
+      this._padForMarkers(row);
+      if (!line) {
+        row.append(document.createElement('br')); // keeps the height of a line
+        return row;
+      }
+      const marker = document.createElement('span');
+      marker.textContent = listMarker(kind, ++ord).trimEnd();
+      // 0.3em keeps the marker off the glyphs.
+      marker.style.width = `calc(${gutter.dir === 'rtl' ? row.style.paddingRight : row.style.paddingLeft} - 0.3em)`;
+      const copy = document.createElement('i');
+      copy.textContent = line;
+      row.append(marker, copy);
+      return row;
+    }));
   }
 
-  _applyInputFormatting(input: HTMLInputElement | HTMLTextAreaElement, scale = 1): void {
+  _applyInputFormatting(input: HTMLElement, scale = 1): void {
     input.style.fontSize = (this.fontSize * scale) + 'px';
     input.style.color = this.color;
     input.style.fontFamily = this.fontFamily;
@@ -194,12 +192,10 @@ export class TextElement extends PDFElement {
     const charSp = this.charSpacing ?? 0;
     input.style.letterSpacing = charSp !== 0 ? `${charSp * scale}px` : '';
     const hScale = this.horizontalScale ?? 100;
-    if (hScale !== 100) {
-      input.style.transformOrigin = this.align === 'right' ? 'right' : this.align === 'center' ? 'center' : 'left';
-      input.style.transform = `scaleX(${hScale / 100})`;
-    } else {
-      input.style.transform = '';
-    }
+    // Laid out at the width that scales to the box's, so the rows break and align in the box as the export's do.
+    input.style.width = hScale !== 100 ? `${10000 / hScale}%` : '';
+    input.style.transformOrigin = hScale !== 100 ? 'left' : '';
+    input.style.transform = hScale !== 100 ? `scaleX(${hScale / 100})` : '';
     if (this.baselineShift) {
       input.style.fontSize = (this.fontSize * 0.65 * scale) + 'px';
       input.style.verticalAlign = this.baselineShift === 'super' ? 'super' : 'sub';

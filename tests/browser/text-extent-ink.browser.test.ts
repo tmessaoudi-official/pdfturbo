@@ -19,16 +19,16 @@ import { ExportService, dropElementsUnderRedactions, type IExportContext } from 
 import { TextElement, type TextOptions } from '../../src/elements/textElement';
 import { RedactionElement } from '../../src/elements/redactionElement';
 import { textDrawnFootprint } from '../../src/export/textExtent';
-import { measureArabicLine } from '../../src/export/arabicOverlay';
+import { arabicMeasurer } from '../../src/export/arabicOverlay';
 import type { PDFElement } from '../../src/elements/annotationElement';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerShimUrl as string;
 
 const W = 500, H = 400, SCALE = 4;
 
-const measure = async (text: string, size: number, cs?: number, hs?: number) => {
+const measure = async () => {
   const { PDFDocument } = await import('@cantoo/pdf-lib');
-  return measureArabicLine(await PDFDocument.create(), { text, size, charSpacing: cs, horizontalScale: hs });
+  return arabicMeasurer(await PDFDocument.create());
 };
 
 function mk(x: number, y: number, text: string, o: TextOptions & { rotation?: number } = {}): TextElement {
@@ -81,11 +81,11 @@ async function inkBox(te: TextElement, rotation = 0): Promise<{ x0: number; y0: 
 
 const CONFIGS: Array<[string, TextElement, number?]> = [
   ['Helvetica, three lines overflowing a 20pt box', mk(40, 40, 'Line one\nLine two gjpqy\nLine THREE Åj')],
-  ['italic, one long line past the right edge', mk(40, 40, 'Italic overflow ffff WWWW', { italic: true })],
+  ['italic, one long line past the right edge', mk(40, 40, 'Italic overflow ffff WWWW', { italic: true, multiline: false })],
   ['bold italic Times', mk(40, 40, 'Times BoldItalic ÅÉÎ fj', { fontFamily: 'Times New Roman', bold: true, italic: true })],
   ['Courier', mk(40, 40, 'Courier monospace text', { fontFamily: 'Courier New' })],
-  ['Arabic, longer than its box', mk(40, 40, 'مرحبا بالعالم هذا نص عربي طويل', { width: 60 })],
-  ['mixed Arabic and digits', mk(40, 40, 'الرقم 12345 هنا', { width: 50 })],
+  ['Arabic, longer than its box', mk(40, 40, 'مرحبا بالعالم هذا نص عربي طويل', { width: 60, multiline: false })],
+  ['mixed Arabic and digits', mk(40, 40, 'الرقم 12345 هنا', { width: 50, multiline: false })],
   ['Arabic with mirrored brackets, guillemets and a list bullet (row 25)', mk(40, 40, 'نص [(مرحبا)] «هنا»', { width: 60, list: 'bullet' })],
   ['Arabic with tashkeel placed by GPOS (row 25, C19)', mk(40, 40, 'بِسْمِ اللَّهِ مُحَمَّدٌ قُلْ', { width: 60 })],
   ['superscript', mk(40, 40, 'Superscript text', { baselineShift: 'super' })],
@@ -98,7 +98,7 @@ const CONFIGS: Array<[string, TextElement, number?]> = [
   ['negative char spacing', mk(40, 40, 'Tight tracking', { charSpacing: -2 })],
   ['outline stroke 2', mk(40, 40, 'Outlined', { strokeWidth: 2, fontSize: 24 })],
   ['justified, multi-line', mk(40, 40, 'a b c\nd e f\ng', { align: 'justify', width: 200 })],
-  ['right-aligned line longer than the box', mk(40, 40, 'Right aligned too long for its box', { align: 'right' })],
+  ['right-aligned line longer than the box', mk(40, 40, 'Right aligned too long for its box', { align: 'right', multiline: false })],
   ['centred', mk(40, 40, 'Centred', { align: 'center', width: 200 })],
   ['element rotated 30°', mk(200, 150, 'Rotated line\nand another', { rotation: 30 })],
   ['element rotated 200°', mk(200, 150, 'Upside down', { rotation: 200 })],
@@ -111,25 +111,30 @@ const CONFIGS: Array<[string, TextElement, number?]> = [
   // Tier-2 attrs are kept on a rotated element now (its text matrix carries the rotation).
   ['rotated 90°, letter-spaced overflow', mk(250, 60, 'Spaced out\nsecond\nthird', { rotation: 90, width: 40, charSpacing: 4 })],
   ['page rotated 90°', mk(40, 40, 'On a rotated page\nsecond'), 90],
-  ['CJK typed into a box (drawn as ?)', mk(40, 40, '机密文件内容', { width: 20 })],
+  ['CJK typed into a box (drawn as ?)', mk(40, 40, '机密文件内容', { width: 20 , multiline: false })],
   // Kerning: pdf-lib's widthOfTextAtSize applies the AFM kerning pairs, but the bake draws plain Tj
   // with none, so a kerned line inks WIDER than its measured width (up to ~0.55 em for Times-Bold
   // "AVAVA" at 40pt). These pin the footprint to the un-kerned drawn advance.
-  ['kerning pairs, Times bold, large', mk(40, 40, 'AVAVAVAVA', { fontFamily: 'Times New Roman', bold: true, fontSize: 40 })],
-  ['kerning pairs, Arial, large', mk(40, 40, 'AWAY To VAT', { fontSize: 40 })],
+  ['kerning pairs, Times bold, large', mk(40, 40, 'AVAVAVAVA', { fontFamily: 'Times New Roman', bold: true, fontSize: 40, multiline: false })],
+  ['kerning pairs, Arial, large', mk(40, 40, 'AWAY To VAT', { fontSize: 40, multiline: false })],
   // A first glyph whose ink starts LEFT of its origin (italic j's descender curl): the only config
   // where the ink crosses the box's left edge, so it is what pins the FontBBox left bound.
   ['left-overhanging first glyph (Times italic j)', mk(40, 40, 'jfjf', { fontFamily: 'Times New Roman', italic: true, fontSize: 40 })],
   // The worst UPRIGHT right overhang of a 240-case sweep (0.014 em, 0.56pt here): the case that pins
   // the upright constant, which the kerning term otherwise absorbs in every other config. The box is
   // narrow so the line's end is not already inside the stored footprint.
-  ['upright right overhang (Helvetica underscores, 40pt)', mk(40, 40, '_____', { fontSize: 40, width: 10 })],
+  ['upright right overhang (Helvetica underscores, 40pt)', mk(40, 40, '_____', { fontSize: 40, width: 10, multiline: false })],
   // A MIXED Arabic + Latin line is measured by measureBidiRuns, whose Latin runs are measured WITH
   // kerning and drawn (drawText) without — so a long kerned run at the visual right end inks past the
   // measured line by far more than the Arabic band (the excess grows with the number of pairs). Kept
   // short on purpose: a line running off the 500pt page is clipped there and the case cannot fail.
-  ['mixed line, kerned Latin run at the right end', mk(40, 40, 'Tى AVAVAVAVA', { fontSize: 40, width: 10 })],
-  ['kerning pairs, right-aligned into a narrow box', mk(40, 40, 'WAVY AVAVA', { fontSize: 30, align: 'right', width: 60 })],
+  ['mixed line, kerned Latin run at the right end', mk(40, 40, 'Tى AVAVAVAVA', { fontSize: 40, width: 10, multiline: false })],
+  // Boxes that wrap: the rows below the box, for each way a row is placed.
+  ['wrapped, justified, letter-spaced', mk(40, 40, 'A long line of words gjpqy that takes several rows, Åj', { align: 'justify', charSpacing: 1 })],
+  ['wrapped numbered list, italic', mk(40, 40, 'A long item gjpqy of several rows\nand another one of two', { list: 'ordered', italic: true })],
+  ['wrapped Arabic list', mk(60, 40, 'نص عربي طويل مع English يمتد على عدة أسطر', { list: 'bullet' })],
+  ['wrapped, turned 60°', mk(200, 150, 'A long line of words that takes several rows', { rotation: 60, width: 70 })],
+  ['kerning pairs, right-aligned into a narrow box', mk(40, 40, 'WAVY AVAVA', { fontSize: 30, align: 'right', width: 60, multiline: false })],
 ];
 
 describe('A5 — every inked pixel lies inside the drawn-extent footprint', () => {
@@ -167,8 +172,8 @@ describe('A5 — the drop decides on the drawn extent, both ways', () => {
     expect(await kept(te, red(166, 30, 40, 40))).toBe(true);
   });
 
-  it('DROPPED: a long Arabic line overflowing into a redaction right of its box', async () => {
-    const te = mk(40, 40, 'مرحبا بالعالم هذا نص عربي طويل جدا', { width: 40 });
+  it('DROPPED: a long Arabic line overflowing a one-line box into a redaction right of it', async () => {
+    const te = mk(40, 40, 'مرحبا بالعالم هذا نص عربي طويل جدا', { width: 40, multiline: false });
     expect(await kept(te, red(120, 35, 60, 30))).toBe(false);
   });
 
@@ -181,14 +186,14 @@ describe('A5 — the drop decides on the drawn extent, both ways', () => {
     expect(await kept(te, red(30, 92, 100, 8))).toBe(true);
   });
 
-  it('a right-aligned line longer than its box overflows RIGHT, not left', async () => {
-    const te = mk(40, 40, 'Right aligned text that is far too long', { align: 'right', width: 50 });
+  it('a right-aligned line longer than its one-line box overflows RIGHT, not left', async () => {
+    const te = mk(40, 40, 'Right aligned text that is far too long', { align: 'right', width: 50, multiline: false });
     expect(await kept(te, red(200, 35, 40, 30))).toBe(false);
     expect(await kept(te, red(0, 35, 36, 30))).toBe(true);
   });
 
   it('CJK text is measured as the bake draws it (each character becomes "?"), not as unbounded', async () => {
-    const te = mk(40, 40, '机密文件内容', { width: 20 });
+    const te = mk(40, 40, '机密文件内容', { width: 20, multiline: false });
     // Six '?' at 14pt in Helvetica ≈ 46.7pt, so the ink ends near x=87.
     expect(await kept(te, red(70, 35, 40, 30))).toBe(false);
     expect(await kept(te, red(120, 35, 40, 30))).toBe(true);

@@ -1,11 +1,14 @@
 /**
  * Bullet / numbered list markers for overlay text elements.
  *
- * One item per `\n`-separated line (the overlay bake treats `\n`-lines as the unit and
- * never auto-wraps, so lists inherit that model). Pure + side-effect free.
+ * One item per `\n`-separated line; the rows a long item is cut into carry no marker
+ * (`layoutTextLines`). Pure + side-effect free.
  */
 
 export type ListType = 'bullet' | 'ordered';
+
+/** The column the editor keeps for the markers, in ems of the text. The export cuts a long item at the box less this. */
+export const LIST_GUTTER_EM: Record<ListType, number> = { bullet: 1.4, ordered: 2 };
 
 /** The marker string for one item. `ordinal` is 1-based; ignored for bullets. */
 export function listMarker(kind: ListType, ordinal: number): string {

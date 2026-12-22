@@ -68,7 +68,7 @@ async function tap({ x, y }: { x: number; y: number }): Promise<number> {
   container.scrollTop = py - 200;
   const r = canvas.getBoundingClientRect();
   canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + px, clientY: r.top + py }));
-  await until('the edit box', () => document.querySelector('.true-edit-input, .text-element textarea'));
+  await until('the edit box', () => document.querySelector('.true-edit-input, .text-element input'));
   return r.left + px;
 }
 
@@ -167,7 +167,7 @@ describe('control: the box over an Arabic line shows the end being typed at', ()
   it.each([[360, 0], [390, 0], [360, 90], [390, 90]])('at %i px wide, page turned %i', async (width, rotation) => {
     await open(`BT /F3 14 Tf 60 700 Td (${'ABCD EFGH '.repeat(6).trim()}) Tj ET`, { width, rotation, zoom: 2 }, { fonts: { F3 } });
     await tap({ x: 380, y: 703 });
-    const input = document.querySelector('.text-element textarea') as HTMLTextAreaElement;
+    const input = document.querySelector('.text-element input') as HTMLInputElement;
     expect([input.dir, input.selectionStart]).toEqual(['rtl', input.value.length]);
     const view = app.ui.container.getBoundingClientRect();
     // The end of the line: its left on an upright page, its top on a page turned clockwise.

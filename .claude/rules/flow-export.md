@@ -574,7 +574,7 @@ attrs. (find&replace on overlay text DONE `3b24c99`; bullet/numbered lists + ove
 Arabic overlay DONE — see below.)
 **Overlay bullet / numbered lists (Feature 2, 2026-06-24):** `TextElement.list?: 'bullet' | 'ordered'`
 (OPTIONAL, **no `SCHEMA_VERSION` bump**; `toJSON` omits when unset, `elementFactory` reads with a type
-guard → legacy blobs restore). One `\n`-line = one item (the overlay bake never auto-wraps). Pure
+guard → legacy blobs restore). One `\n`-line = one item; the rows a long item wraps to carry no marker (since 2026-12-22). Pure
 `src/utils/listMarkers.ts` (`listMarker(kind,ordinal)` → `'• '` / `'N. '`; `applyListMarkers(text,kind)`
 prefixes each NON-EMPTY line, ordered ordinals count non-empty lines 1-based, blanks pass through). The
 EXPORT is a single edit in `pdfElementRenderer.renderText` — `const lines = te.list ?

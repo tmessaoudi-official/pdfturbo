@@ -134,8 +134,8 @@ describe('a rotated text box keeps its background and rules', () => {
   });
 });
 
-it('the underline of a justified line is as long as the stretched line', async () => {
-  const d = await shoot('one two three\nlast', { align: 'justify', underline: true });
+it('the underline of a justified row is as long as the stretched row', async () => {
+  const d = await shoot('one two three four five six seven eight nine', { align: 'justify', underline: true });
   const r = d.rule(119.5, 121.5);
   expect(r.x0).toBeLessThan(51);
   expect(r.len).toBeGreaterThan(198);

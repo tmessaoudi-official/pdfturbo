@@ -539,6 +539,8 @@ export class TextEditHandler {
       italic: ctx.italic,
       // A right-to-left line hangs from its right edge, so a shortened word stays at the margin it was printed at.
       align: rowIsRtl([...ctx.text]) ? 'right' : 'left',
+      // It stands in for one line of the page: a wider substitute font must not push its end onto the next line.
+      multiline: false,
     });
     textEl.text = ctx.text;
     cover.rotation = ctx.rotation;

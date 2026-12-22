@@ -20,6 +20,10 @@ All notable changes to PDFturbo are documented here. This project follows
   to zoom the whole app, so the buttons left the screen.
 
 ### Changed
+- **A long line in a text box wraps in the exported PDF, as it does in the editor.** It ran on in one line, past the box and off
+  the page. Rows break at the same words, a list item's rows stand under its text with the marker once, and justified text
+  stretches the rows the box ended, not the end of a paragraph. In the editor, list markers now stay beside their item when
+  it wraps. A line replaced on the page and a recognised word stay on one line.
 - **Annotations can be placed and edited with the keyboard.** With a tool on, Enter places its item in the middle of the visible page.
   Tab goes to an item, Enter selects it, the arrows move it, Enter again edits its text, Delete removes it. The
   accessibility page said the app worked with the keyboard alone, and nothing could be placed; it now says what does and what

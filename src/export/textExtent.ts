@@ -1,8 +1,8 @@
 /**
  * Where an overlay text box's ink can actually land — the footprint the redaction drop tests (A5).
  *
- * A text box has a fixed height and the export bake never wraps or clips, so typing a second line
- * into the default 200×30 box at 14pt already draws it below the box (baseline at y + 29.4). The drop
+ * A text box has a fixed height and the export bake never clips, so a second row
+ * in the default 200×30 box at 14pt is already drawn below the box (baseline at y + 29.4). The drop
  * used to test the STORED box, so a redaction the box did not touch but its overflow did kept the
  * element: on a blank page the overflowing line was baked as live text under the burn, and the
  * DOCX/Markdown/TXT and XFDF exports carried the whole text.
@@ -22,15 +22,16 @@ import { rotatedElementFootprint } from '../utils/geometry';
 import { visualRuns } from '../utils/bidi';
 import { hasAdvancedText } from './styledText';
 import { getStandardFont, _rotateInElementSpace } from './pdfElementRenderer';
-import { alignedStart, arabicAlign, layoutTextLines } from './textLayout';
+import { isArabicText } from '../shared-kernel/text/script';
+import { alignedStart, arabicAlign, layoutTextLines, type ArabicWidth } from './textLayout';
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
-/** Measures an Arabic (or mixed Arabic + Latin) line as the bake draws it. May reject. */
-export type ArabicMeasurer = (text: string, size: number, charSpacing?: number, horizontalScale?: number) => Promise<number>;
+/** Loads what measures an Arabic (or mixed Arabic + Latin) line as the bake draws it. May reject. */
+export type ArabicMeasurer = () => Promise<ArabicWidth>;
 
 type TextLike = Pick<TextElement,
-  'text' | 'x' | 'y' | 'width' | 'height' | 'fontSize' | 'lineHeight' | 'align' | 'list' | 'fontFamily'
+  'text' | 'multiline' | 'x' | 'y' | 'width' | 'height' | 'fontSize' | 'lineHeight' | 'align' | 'list' | 'fontFamily'
   | 'bold' | 'italic' | 'charSpacing' | 'horizontalScale' | 'strokeWidth' | 'baselineShift' | 'rotation'>;
 
 // Glyph band for Arabic lines, in ems — Noto Naskh Arabic's measured FontBBox (yMax 1.056,
@@ -47,6 +48,9 @@ const ARABIC = { top: 1.1, bottom: 0.65, left: 0.25, right: 0.25 };
 // 2026-09-26) was 0.014 em upright (Helvetica "_____") and 0.117 em slanted (Times-Italic "Vf"). The
 // constants keep 7× and 2× headroom; text-extent-ink.browser.test.ts pins them against the real bake.
 const LATIN_RIGHT_OVERHANG = { upright: 0.1, slanted: 0.25 };
+
+/** Larger than any page, and finite: a rotated band turns its corners, and Infinity − Infinity is not a number. */
+const PAST_ANY_PAGE = 1e6;
 
 /**
  * How much WIDER a mixed Arabic line's Latin runs are drawn than measured. `measureBidiRuns` measures
@@ -82,10 +86,11 @@ function faceOf(te: TextLike): StandardFontEmbedder {
 
 /**
  * The display-space box every mark of `te` can land in, united with its stored footprint.
- * `measureArabic` is only called for Arabic lines; if it rejects, that line counts as reaching the
- * page edge (fail closed — an over-drop, never a leak).
+ * `loadArabic` is only called for Arabic text; if it rejects, every line counts as reaching the right edge of the
+ * page, and a box that wraps as reaching its bottom too, since the rows cannot be counted (fail closed — an
+ * over-drop, never a leak).
  */
-export async function textDrawnFootprint(te: TextLike, measureArabic: ArabicMeasurer): Promise<Rect> {
+export async function textDrawnFootprint(te: TextLike, loadArabic: ArabicMeasurer): Promise<Rect> {
   const stored = rotatedElementFootprint(te);
   if (!te.text || !(te.fontSize > 0)) return stored;
   const fs = te.fontSize;
@@ -106,17 +111,18 @@ export async function textDrawnFootprint(te: TextLike, measureArabic: ArabicMeas
   const overhang = te.italic ? LATIN_RIGHT_OVERHANG.slanted : LATIN_RIGHT_OVERHANG.upright;
   const hsF = (advanced ? te.horizontalScale ?? 100 : 100) / 100;
   const cs = advanced ? te.charSpacing ?? 0 : 0;
-  for (const laid of layoutTextLines(te, emb, advanced)) {
+  let arabicWidth: ArabicWidth | undefined;
+  if (isArabicText(te.text)) { try { arabicWidth = await loadArabic(); } catch { /* unmeasurable: below */ } }
+  for (const laid of layoutTextLines(te, emb, advanced, arabicWidth)) {
     let left: number, right: number, top: number, bottom: number;
     if (laid.arabic) {
-      let w: number;
-      try { w = await measureArabic(laid.line, fs, te.charSpacing, te.horizontalScale); } catch { w = Infinity; }
+      const w = arabicWidth ? arabicWidth(laid.line, fs, te.charSpacing, te.horizontalScale) : PAST_ANY_PAGE;
       // The start drawArabicLine draws from: aligned as the bake aligns it, never left of the box.
-      const startX = alignedStart(te.x, te.x + (te.width || 0), w, arabicAlign(te));
+      const startX = alignedStart(te.x + laid.left, te.x + (te.width || 0) - laid.right, w, arabicAlign(te));
       left = startX - ARABIC.left * fs - stroke;
       right = startX + w + mixedLatinKernExcess(laid.line, fs) + ARABIC.right * fs + stroke;
       top = laid.baseY - ARABIC.top * fs - stroke;
-      bottom = laid.baseY + ARABIC.bottom * fs + stroke;
+      bottom = laid.baseY + ARABIC.bottom * fs + stroke + (!arabicWidth && te.multiline ? PAST_ANY_PAGE : 0);
     } else {
       // The bake draws WITHOUT kerning (drawText and the raw Tj path both emit plain Tj), while the
       // layout measures WITH it — so kerned text ("AVAVA") inks up to ~0.55 em past `lineW` [measured

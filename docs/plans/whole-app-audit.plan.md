@@ -108,7 +108,7 @@ a picture and words shows and exports only its first picture.
 | export-1 | P1 | The page rotate buttons are swapped: "Rotate CCW" (↺) turns the page clockwise | `src/ui/pageThumbnailPanel.ts` | 5/5 | fixed |
 | export-2 | P1 | The exported watermark is tilted the opposite way from the one shown in the editor | `src/export/exportPipeline.ts` | 5/5 | fixed |
 | export-3 | P1 | Phone photos (JPEG with an EXIF orientation) export sideways and squashed | `src/export/pdfElementRenderer.ts` | 5/5 | fixed |
-| export-4 | P1 | A long line in a text box is wrapped in the editor but exported as one line running off the page | `src/export/textLayout.ts` | 5/5 | ask |
+| export-4 | P1 | A long line in a text box is wrapped in the editor but exported as one line running off the page | `src/export/textLayout.ts` | 5/5 | fixed |
 | export-5 | P1 | Non-Latin text is silently exported as question marks: comments, form values, watermark, signature caption, and non-Arabic text boxes | `src/export/exportService.ts` | 5/5 | fixed |
 | export-6 | P1 | Arabic text boxes lose opacity, underline, strikethrough, bold and alignment in the export | `src/export/pdfElementRenderer.ts` | 5/5 | fixed |
 | flowdocx-10 | P1 | Esc in the DOCX find bar, Esc in the editor, or a backdrop click discards all unsaved edits without asking | `src/docx/docxEditorController.ts` | 5/5 | fixed |

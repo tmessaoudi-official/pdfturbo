@@ -78,7 +78,7 @@ turning it swaps its size (`TurnBlankPageCmd`), so the editor, the thumbnail and
 > **[Re-checked 2026-09-28]** the config and case counts below have grown since (`4808f0d`, `7f5094c`) — the `CONFIGS` table in `tests/browser/text-extent-ink.browser.test.ts` is the authority, not the numbers here.
 
 A `TextElement` has a fixed height (nothing grows it; the editor textarea scrolls) and `renderText`
-never wraps or clips, so the default 200×30 box at 14pt already draws its second line below the box
+never clips (nor wrapped until 2026-12-22 — § "A long line in a text box wraps"), so the default 200×30 box at 14pt already draws its second line below the box
 and a long line runs past the right edge. `dropElementsUnderRedactions` tested the STORED box, so a
 redaction that missed the box but covered the overflow left that text in the blank-page PDF, the
 DOCX/MD/TXT flow and XFDF. The drop now tests `textDrawnFootprint` (`src/export/textExtent.ts`), the
@@ -899,3 +899,25 @@ carries an ICC profile) and the form depth limit.
   the clear, and cannot read them back.
 - `getPermissions()` is null exactly when a file is not locked, an owner password alone included.
 - The viewer check compares the copy with the LOCKED file. A new pdf.js worker that opens a source's bytes needs no password.
+
+### A long line in a text box wraps, where the editor's textarea wraps it (export-4, ruled 2026-12-22)
+
+- `wrapLine` (`src/export/lineWrap.ts`) cuts, `layoutTextLines` places; the bake and the redaction footprint both call the
+  second, so they cannot disagree. An Arabic line needs the Arabic measure: a caller without one gets ONE row and must treat
+  what is below as reached (`PAST_ANY_PAGE`, finite: Infinity turned by a rotation is NaN, which touches no redaction).
+- **Cut by the sum of each letter's own width, not `widthOfTextAtSize`.** That one kerns and the drawing does not. Measured
+  against Chrome at 12 px: 0.02 pt apart on prose, up to 8 pt on « You Told Avery WAY » (Chrome kerns those pairs), so such a
+  line can break a word earlier than on screen. Arabic is drawn in Noto and shown in the browser's own font: its rows stay
+  in the box but need not match the screen's.
+- **The editor's text box had to move by 2 px.** Its border was inside the box, so its text was 4 px narrower at every zoom
+  and the breaks changed with it. `.text-element` now draws its border outside (`content-box`, `margin: -2px`): measure the
+  box with `clientWidth`, never the bounding rect. Its scroll bar is hidden, since one takes width. A scaled width is
+  laid out at `100/scale` so it fills the box.
+- `multiline: false` never wraps: recognised words, and the box that stands in for a line of the page
+  (`textEditHandler._emitOverlay`), whose substitute font can be wider than the original.
+- A list's text has `LIST_GUTTER_EM` less room. The gutter is a hidden copy of the text that wraps with it, so markers stay on
+  the first row of their item. Justify stretches rows the width ended only; the marker's space becomes U+00A0 there, which `Tw`
+  leaves alone.
+- A row of a cut Arabic paragraph that would read left to right on its own gets a U+200F in front.
+- Guards: `tests/export/lineWrap.test.ts`, `tests/browser/text-wrap.browser.test.ts` (rows compared with a real textarea at two
+  zooms), four wrapping configs in `text-extent-ink.browser.test.ts`.

@@ -32,7 +32,7 @@ import { PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFTextField, t
 import type { PDFElement } from '../elements/annotationElement';
 import type { TextElement } from '../elements/textElement';
 import { textDrawnFootprint, type ArabicMeasurer } from './textExtent';
-import { measureArabicLine } from './arabicOverlay';
+import { arabicMeasurer } from './arabicOverlay';
 import { prepareFieldAppearances } from './formAppearance';
 import { flattenShown, placeWidgets } from './formWidgets';
 import { cutNotes, undrawnChars } from './undrawn';
@@ -227,20 +227,18 @@ export async function dropElementsUnderRedactions(pageElements: PDFElement[]): P
   };
   const redBoxes = reds.map(box);
   // A5 — a TEXT element is tested where its lines are DRAWN, not by its stored box: the box has a
-  // fixed height and the bake never wraps or clips, so a second typed line already lands below it.
+  // fixed height and the bake never clips, so a second row already lands below it.
   // See `textExtent.ts`. Arabic lines are measured with the bake's own font; the font is embedded
   // into a throwaway document, created only when an Arabic line is actually met.
-  let scratch: Promise<import('@cantoo/pdf-lib').PDFDocument> | null = null;
-  const measureArabic: ArabicMeasurer = async (text, size, charSpacing, horizontalScale) => {
-    scratch ??= import('@cantoo/pdf-lib').then(m => m.PDFDocument.create());
-    return measureArabicLine(await scratch, { text, size, charSpacing, horizontalScale });
-  };
+  let measurer: ReturnType<ArabicMeasurer> | null = null;
+  const loadArabic: ArabicMeasurer = () => (measurer ??=
+    import('@cantoo/pdf-lib').then(m => m.PDFDocument.create()).then(arabicMeasurer));
   const kept: PDFElement[] = [];
   for (const el of pageElements) {
     if (el.type === 'redaction') { kept.push(el); continue; }
     let e = box(el);
     if (el.type === 'text') {
-      const f = await textDrawnFootprint(el as TextElement, measureArabic);
+      const f = await textDrawnFootprint(el as TextElement, loadArabic);
       e = { x0: f.x, x1: f.x + f.width, y0: f.y, y1: f.y + f.height };
     }
     if (!redBoxes.some(r => e.x0 < r.x1 && e.x1 > r.x0 && e.y0 < r.y1 && e.y1 > r.y0)) kept.push(el);

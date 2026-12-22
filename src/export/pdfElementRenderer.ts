@@ -8,7 +8,7 @@ import type { ShapeElement } from '../elements/shapeElement';
 import type { CommentElement } from '../elements/commentElement';
 import { dataUrlToUint8Array } from '../utils/binaryUtils';
 import { transformPoint, hexToRgbValues, cosSinDeg } from '../utils/geometry';
-import { drawArabicLine, drawOverlayLine, overlayMeasurer } from './arabicOverlay';
+import { arabicMeasurer, drawArabicLine, drawOverlayLine, overlayMeasurer } from './arabicOverlay';
 import { drawable, noteCut, noteUndrawn } from './undrawn';
 import { isArabicText } from '../shared-kernel/text/script';
 import { drawStyledTextLine, hasAdvancedText } from './styledText';
@@ -255,14 +255,16 @@ async function renderText(element: PDFElement, ctx: PdfRenderCtx, hlp: RenderHel
 
   // List markers, line positions, alignment and justify come from the ONE layout the redaction
   // drop also uses (`textLayout.ts`), so what is tested is what is drawn.
-  for (const laid of layoutTextLines(te, font, advanced)) {
+  const arabicWidth = isArabicText(te.text) ? await arabicMeasurer(pdfDoc) : undefined;
+  for (const laid of layoutTextLines(te, font, advanced, arabicWidth)) {
     const { line, baseY } = laid;
     if (laid.arabic) {
       // Arabic: render shaped, right-to-left via the embedded Noto Naskh font
       // (drawText can't place shaped glyphs RTL), aligned in the box as the editor shows it.
-      const a = place(te.x, baseY);
+      const a = place(te.x + laid.left, baseY);
+      const boxW = Math.max(0, (te.width || 0) - laid.left - laid.right);
       // Rotated: the box's left end of the baseline plus its width measured ALONG the line.
-      const right = upright ? Math.max(a.x, tp(te.x + (te.width || 0), baseY).x) : a.x + (te.width || 0);
+      const right = upright ? Math.max(a.x, tp(te.x + laid.left + boxW, baseY).x) : a.x + boxW;
       const drawn = await drawArabicLine(pdfDoc, page, {
         text: line, x: a.x, y: a.y, right, align: arabicAlign(te),
         size: te.fontSize, color: col, opacity: alpha,
@@ -270,7 +272,7 @@ async function renderText(element: PDFElement, ctx: PdfRenderCtx, hlp: RenderHel
         charSpacing: te.charSpacing, horizontalScale: te.horizontalScale, strokeWidth: te.strokeWidth,
         ...(upright ? {} : { rotate: orientDeg }),
       });
-      if (drawn.width > 0) drawRules(drawn.off, drawn.width, baseY);
+      if (drawn.width > 0) drawRules(laid.left + drawn.off, drawn.width, baseY);
     } else {
       const { off, lineW, wordSpacing, boxW } = laid;
       noteUndrawn(pdfDoc, line);
@@ -291,7 +293,7 @@ async function renderText(element: PDFElement, ctx: PdfRenderCtx, hlp: RenderHel
       } else {
         page.drawText(line, { x: a.x, y: a.y, size: te.fontSize, font, color: rgb(col.r, col.g, col.b), opacity: alpha, ...(orient ? { rotate: orient } : {}) });
       }
-      drawRules(off, wordSpacing > 0 ? boxW : lineW, baseY); // a justified line is stretched to the box
+      drawRules(off, wordSpacing > 0 ? boxW : lineW, baseY); // a justified row is stretched to the box
     }
   }
 

@@ -117,17 +117,26 @@ input[type="file"] {
   user-select: text;
   -webkit-user-select: text;
 }
-/* List-marker gutter (Feature 2): non-editable column of bullets/numbers at the box's
-   left edge. Font metrics (size/family/line-height/color) are set inline to match the
-   input; this rule only handles layout. */
-.text-list-gutter {
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  text-align: end;
-  box-sizing: border-box;
-  width: 1.4em;
+/* A text box's border lies outside it, so its text starts and wraps exactly where the PDF's does. */
+.text-element {
+  box-sizing: content-box;
+  margin: -2px;
+  background-clip: padding-box !important;
 }
+/* A scroll bar would narrow the rows of a box holding more than it shows. */
+.text-element textarea { scrollbar-width: none; }
+.text-element input { height: auto; }
+/* The list markers: a copy of the text box over it, one block per line, whose text is hidden and only there to wrap as the
+   textarea does, so a marker stays on the first row of its line. The font is set inline, as for the input. */
+.text-list-gutter {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.text-list-gutter div { position: relative; white-space: pre-wrap; overflow-wrap: break-word; }
+.text-list-gutter span { position: absolute; inset-inline-start: 0; text-align: end; }
+.text-list-gutter i { visibility: hidden; font-style: inherit; }
 /* Link affordance (Feature 3): a small 🔗 badge in the box corner + a subtle dotted
    underline so a hyperlinked text box is visually distinguishable in the editor. */
 .text-element--linked .text-link-badge {

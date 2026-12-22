@@ -158,7 +158,7 @@ describe('TextElement direction (Slice 2 RTL)', () => {
       const input = div.querySelector('textarea') as HTMLTextAreaElement;
       input.value = 'a\nb\nc';
       input.dispatchEvent(new Event('input'));
-      expect(div.querySelector('.text-list-gutter')?.textContent).toBe('1.\n2.\n3.');
+      expect([...div.querySelectorAll('.text-list-gutter span')].map(m => m.textContent)).toEqual(['1.', '2.', '3.']);
     });
     it('puts the gutter at the RIGHT, padded on the right, for RTL text (row 25 — where the export draws the marker)', () => {
       const te = new TextElement(0, 0, 'p1', { list: 'bullet' });
@@ -167,8 +167,7 @@ describe('TextElement direction (Slice 2 RTL)', () => {
       const gutter = div.querySelector('.text-list-gutter') as HTMLElement;
       const input = div.querySelector('textarea, input') as HTMLTextAreaElement;
       expect(gutter.dir).toBe('rtl');
-      expect(gutter.style.right).toBe('0px');
-      expect(gutter.style.left).toBe('');
+      expect((gutter.firstElementChild as HTMLElement).style.paddingRight).toBe('1.4em');
       expect(input.style.paddingRight).toBe('1.4em');
       expect(input.style.paddingLeft).toBe('');
     });
@@ -179,8 +178,8 @@ describe('TextElement direction (Slice 2 RTL)', () => {
         const div = te.render(document.createElement('div'), { left: 0, top: 0 }, 1);
         const gutter = div.querySelector('.text-list-gutter') as HTMLElement;
         const input = div.querySelector('textarea, input') as HTMLTextAreaElement;
-        expect(gutter.style.left).toBe('0px');
-        expect(gutter.dir).toBe('');
+        expect(gutter.dir).toBe('ltr');
+        expect((gutter.firstElementChild as HTMLElement).style.paddingLeft).toBe('2em');
         expect(input.style.paddingLeft).toBe('2em');
         expect(input.style.paddingRight).toBe('');
       }

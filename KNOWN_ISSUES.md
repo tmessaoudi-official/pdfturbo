@@ -531,7 +531,7 @@ landed rather than a bare "todo". Full lens reports: `var/claude/ws5/` (gitignor
 - ~~**A text element's lines below its stored box escape the blank-page drop** (P3).~~ **CLOSED
   2026-09-26** (limits walkthrough A5). Reachability was VERIFIED, not unlikely: the default 200×30 box
   at 14pt draws its SECOND line at baseline y+29.4, i.e. below the box, and a long line runs past the
-  right edge because the bake never wraps. Reproduced first — a redaction clear of the stored box but
+  right edge because the bake never wrapped then (it does since 2026-12-22, `export-4`). Reproduced first — a redaction clear of the stored box but
   across the overflow left the line as live text in the PDF and in the Markdown export — then fixed by
   testing the DRAWN extent: `textDrawnFootprint` (`src/export/textExtent.ts`) is the union of the stored
   footprint and every line's drawn box, with line positions from `layoutTextLines`, the same function

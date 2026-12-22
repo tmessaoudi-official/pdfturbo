@@ -2,8 +2,8 @@
  * A5 (real Chrome) — typed text that spills out of its box and under a redaction.
  *
  * A text box has a fixed height (nothing grows it as you type; the editor's textarea scrolls), and
- * the export bake draws EVERY line at `y + 0.9·size + i·lineHeight`, never wraps and never clips. So
- * the drawn text can extend below the box and past its right edge. `dropElementsUnderRedactions`
+ * the export bake draws EVERY row at `y + 0.9·size + i·lineHeight` and never clips. So
+ * the drawn text can extend below the box, and past the right edge of a box that holds one line only. `dropElementsUnderRedactions`
  * tested the STORED box, so a redaction the box does not touch, but its overflow does, kept the
  * element: on a blank page the overflow line was baked as live text under the burn, and the
  * DOCX/Markdown/TXT and XFDF exports carried the whole text.
@@ -66,8 +66,8 @@ const below = () => Object.assign(new TextElement(40, 40, 'p1', { width: 200, he
 /** Clear of the stored box (y 40..60) but across the second line's glyphs (y≈56..68). */
 const RED_BELOW: Box = { x: 30, y: 61, width: 220, height: 20 };
 
-/** A 60×20 box holding one line far wider than the box — the bake never wraps. */
-const right = () => Object.assign(new TextElement(40, 40, 'p1', { width: 60, height: 20, fontSize: 12 }), { text: `PUBLIC ${SECRET}` });
+/** A 60×20 box that holds one line only, far wider than the box. */
+const right = () => Object.assign(new TextElement(40, 40, 'p1', { width: 60, height: 20, fontSize: 12, multiline: false }), { text: `PUBLIC ${SECRET}` });
 /** Clear of the stored box (x 40..100) but across the line's tail. */
 const RED_RIGHT: Box = { x: 105, y: 35, width: 200, height: 30 };
 
