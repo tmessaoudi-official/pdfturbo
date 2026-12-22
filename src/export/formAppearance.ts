@@ -27,6 +27,12 @@ import { isArabicText } from '../shared-kernel/text/script';
 import { arabicCovers, arabicSegmenter, getArabicFont, getLatinFont, shapedShowOps } from './arabicOverlay';
 import { noteUndrawn } from './undrawn';
 
+/**
+ * The height of an Arabic line, in ems. Measured ink runs from 0.89 above the baseline to 0.43 below (`textExtent.ts`):
+ * 1.15 with the builder's own 1.2 line spacing clears that, and twice the middle of that range, 0.46, centres it.
+ */
+const ARABIC_LINE = { full: 1.15, centre: 0.46 };
+
 type TextualField = PDFTextField | PDFDropdown | PDFOptionList;
 
 /** The text a field's appearance shows. */
@@ -67,6 +73,9 @@ async function drawArabicValue(srcDoc: PDFDocument, field: TextualField): Promis
   const lines = new Map<unknown, string>();
   const standIn = Object.create(arFont) as PDFFont;
   standIn.widthOfTextAtSize = (text, size) => segs(text, size).reduce((sum, seg) => sum + seg.width, 0);
+  // The builder sizes a line by the full height and centres it by the height above the baseline. Noto Naskh's own
+  // metrics leave room above no letter uses, which pushed the baseline down until the field cut the letters' tails.
+  standIn.heightAtSize = (size, options) => size * (options?.descender === false ? ARABIC_LINE.centre : ARABIC_LINE.full);
   standIn.encodeText = (text) => {
     const placeholder = PDFHexString.of('');
     lines.set(placeholder, text);

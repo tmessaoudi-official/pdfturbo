@@ -154,6 +154,21 @@ describe('Arabic outside text boxes', () => {
   });
 });
 
+it('an Arabic form value is not cut by its field: the tails of its letters fit, like the tops', async () => {
+  const source = await formPdf((form, page) => {
+    form.createTextField('one').addToPage(page, { x: 20, y: 340, width: 200, height: 24, borderWidth: 0 });
+    const area = form.createTextField('area'); area.enableMultiline(); area.addToPage(page, { x: 20, y: 240, width: 200, height: 58, borderWidth: 0 }); area.setFontSize(12);
+  });
+  const r = await run({ source, formValues: { one: 'علي ج (gj)', area: 'علي\nعلي\nعلي' } });
+  // Display y: the line field is 36…60, the area 102…160.
+  expect(r.ink(20, 40, 200, 16)).toBeGreaterThan(100);
+  // The field clips 1pt inside its edge: tails cut there fill the last rows (23 pixels), whole ones barely reach them (4).
+  expect(r.ink(20, 58.5, 200, 1.5)).toBeLessThan(12);
+  expect(r.ink(20, 36, 200, 1)).toBe(0);
+  expect(r.items.filter(i => i.y > 240 && i.y < 298)).toHaveLength(3);
+  expect(r.ink(20, 159, 200, 1)).toBe(0);
+});
+
 describe('what no bundled font can draw is said', () => {
   const text = () => Object.assign(new TextElement(20, 20, 'p1', { width: 300, height: 30 }), { text: 'Привет Łódź ok' });
 
