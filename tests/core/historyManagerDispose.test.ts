@@ -147,6 +147,47 @@ describe('ReplaceSourcePdfBytesCmd.dispose() — use-after-free safety', () => {
   });
 });
 
+// core-7: consecutive edits of one source SHARE a document (edit 1's `after` is edit 2's `before`).
+describe('ReplaceSourcePdfBytesCmd — a chain of edits of one source', () => {
+  function chain(edits: number, maxSize: number) {
+    const released: number[] = [];
+    const docs = Array.from({ length: edits + 1 }, (_, i) => ({
+      loadingTask: { destroy: vi.fn(() => { released.push(i); return Promise.resolve(); }) },
+    }) as unknown as PDFDocumentProxy);
+    const src: SourcePdf = { id: 's', doc: docs[0], bytes: new Uint8Array([0]), name: 'a.pdf', pageCount: 1 };
+    const { mgr } = makeMgr(maxSize);
+    for (let i = 1; i <= edits; i++) {
+      mgr.execute(new ReplaceSourcePdfBytesCmd(
+        src, { bytes: src.bytes, doc: src.doc }, { bytes: new Uint8Array([i]), doc: docs[i] }, () => {}));
+    }
+    return { mgr, src, docs, released };
+  }
+
+  it('evicting the first edit keeps the document a later undo brings back', () => {
+    const { mgr, src, docs, released } = chain(2, 2);
+    mgr.execute({ execute() {}, undo() {} }); // overflow: edit 1 is evicted
+    expect(released).toEqual([0]);
+    while (mgr.undo()) { /* undo everything still there */ }
+    expect(src.doc).toBe(docs[1]);
+    expect(released).not.toContain(1);
+  });
+
+  it('a new step after undoing two edits releases both abandoned documents, not the live one', () => {
+    const { mgr, src, docs, released } = chain(3, 50);
+    mgr.undo(); mgr.undo();
+    expect(src.doc).toBe(docs[1]);
+    mgr.execute({ execute() {}, undo() {} });
+    expect([...released].sort()).toEqual([2, 3]);
+  });
+
+  it('clear() releases every document but the live one, once each, from the middle of the history', () => {
+    const { mgr, released } = chain(4, 50);
+    mgr.undo(); mgr.undo(); // live: document 2
+    mgr.clear();
+    expect([...released].sort()).toEqual([0, 1, 3, 4]);
+  });
+});
+
 describe('MacroCmd.dispose() — forwards to children', () => {
   it('disposes every child command when the macro leaves the stack', () => {
     const d1 = vi.fn();
