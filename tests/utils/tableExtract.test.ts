@@ -99,14 +99,23 @@ describe('gridToCsv', () => {
     expect(gridToCsv({ rows: 1, cols: 1, cells: [['a=b']] })).toBe('a=b');
   });
 
-  it.each(['-5.00', '+3', '-1.234.567,89', '-1 234.50', '-12%', '-.5', '-1\u202f234,50'])('leaves the plain signed number %s a number', v => {
+  it.each(['-5.00', '+3', '-1.234.567,89', '-1 234.50', '-12%', '-.5', '-1\u202f234,50',
+    '-5.00 €', '-$5', '- 5,00\u00a0€', '-₹1,234', '+1,234,567', '+1234567.50', '+123456'])('leaves the plain signed number %s a number', v => {
     expect(gridToCsv({ rows: 1, cols: 1, cells: [[v]] }).replace(/^"|"$/g, '')).toBe(v);
   });
 
-  it.each(["-1+cmd|' /C calc'!A0", '-1+1', '+A1', '-A1', '-(1)', '-1-1', '--1', '-5e3', '-', '+', '-1\t=A1', '-1\r=A1', '-1%+1', '-1:2', '-1*2'])(
+  it.each(["-1+cmd|' /C calc'!A0", '-1+1', '+A1', '-A1', '-(1)', '-1-1', '--1', '-5e3', '-', '+', '-1\t=A1', '-1\r=A1', '-1%+1', '-1:2', '-1*2',
+    '-$A1', '-$5:$6', '-€', '-5€+1', '-5€€', '-5 EUR'])(
     'still guards %j, which only starts like a number', v => {
       expect(gridToCsv({ rows: 1, cols: 1, cells: [[v]] }).replace(/^"/, '').startsWith("'")).toBe(true);
     });
+});
+
+describe('gridToCsv — a phone number is not an amount', () => {
+  // LibreOffice reads a bare +33612345678 as the number 33612345678: the plus, and with it the country code, is gone.
+  it.each(['+33612345678', '+33 6 12 34 56 78', '+33 612 345 678', '+1 555 123 4567', '+4420.7946.0958'])('%s keeps its plus', v => {
+    expect(gridToCsv({ rows: 1, cols: 1, cells: [[v]] })).toBe(`'${v}`);
+  });
 });
 
 describe('buildTableGrid — right-to-left cells (limits row 42)', () => {

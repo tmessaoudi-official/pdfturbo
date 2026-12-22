@@ -147,18 +147,26 @@ export function buildTableGrid(
 
 /**
  * A signed number and nothing else: a sign, digits with their separators (dot, comma, plain or no-break space), an
- * optional percent. No operator, letter, colon, tab or line break can follow, so no formula fits.
+ * optional percent, one optional currency sign before or after. No operator, letter, colon, tab or line break can
+ * follow, so no formula fits.
  */
-const PLAIN_SIGNED_NUMBER = /^[+-]\.?\d[\d., \u00a0\u202f]*%?$/;
+const PLAIN_SIGNED_NUMBER = /^[+-] ?(?:\p{Sc} ?)?\.?\d[\d., \u00a0\u202f]*(?:%|\p{Sc})?$/u;
+/** What tells a long number after a plus from a phone number, which a sheet reads as a number and strips of its plus. */
+const AMOUNT_SHAPE = /[%\p{Sc}]|^\+\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?$|^\+\d+[.,]\d{1,2}$/u;
+
+function isSignedAmount(value: string): boolean {
+  if (!PLAIN_SIGNED_NUMBER.test(value)) return false;
+  return value.startsWith('-') || value.replace(/\D/g, '').length < 7 || AMOUNT_SHAPE.test(value);
+}
 
 /**
  * One RFC 4180 CSV field. Cells come from an arbitrary opened PDF (untrusted), so a value
  * beginning with `= + - @` or a tab/CR is neutralised against spreadsheet formula injection
- * (#QA-2026-06-23 P2) by prefixing a single quote before the normal RFC-4180 quoting. A plain
- * signed number is exempt: the quote turned every negative amount into text no sheet can add up.
+ * (#QA-2026-06-23 P2) by prefixing a single quote before the normal RFC-4180 quoting. A signed
+ * amount is exempt: the quote turned every negative amount into text no sheet can add up.
  */
 function csvField(value: string): string {
-  const v = /^[=+\-@\t\r]/.test(value) && !PLAIN_SIGNED_NUMBER.test(value) ? `'${value}` : value;
+  const v = /^[=+\-@\t\r]/.test(value) && !isSignedAmount(value) ? `'${value}` : value;
   return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
 
