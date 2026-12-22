@@ -1691,9 +1691,15 @@ function _isStructLeaf(n: StructTreeNodeLike): n is StructTreeNodeLike & { id: s
 
 // A parent block's leaf collection stops at these roles so it never swallows a
 // nested list/table (each is emitted as its own block); a table cell stops only
-// at a nested Table (everything else inside a cell is its text).
-const _STRUCT_BLOCK_STOP = new Set(['L', 'TABLE', 'FIGURE']);
+// at a nested Table (everything else inside a cell is its text). Whoever collects
+// walks the nodes it stopped at (`nested` below) — a node nobody walks is lost text.
+const _STRUCT_BLOCK_STOP = new Set(['L', 'TABLE', 'FIGURE', 'TOC']);
 const _STRUCT_CELL_STOP = new Set(['TABLE']);
+/** Roles that tag words inside a line: straight under a container they belong to the same paragraph as the text beside them. */
+const _STRUCT_INLINE = new Set([
+  'SPAN', 'LINK', 'REFERENCE', 'ANNOT', 'CODE', 'FORMULA', 'LBL', 'LBODY', 'EM', 'STRONG', 'SUB',
+  'RUBY', 'RB', 'RT', 'RP', 'WARICHU', 'WT', 'WP',
+]);
 
 /**
  * B1 — split a `getTextContent({ includeMarkedContent: true })` item stream into a
@@ -1728,13 +1734,13 @@ export function buildMarkedContentMap(
 }
 
 /** Collect content-leaf ids under a node in document order, NOT descending into
- * nested separately-emitted blocks (per {@link _STRUCT_BLOCK_STOP}/cell stop). */
-function _collectLeafIds(node: StructTreeNodeLike, stopRoles: Set<string>): string[] {
+ * nested separately-emitted blocks (per {@link _STRUCT_BLOCK_STOP}/cell stop): those go to `nested`. */
+function _collectLeafIds(node: StructTreeNodeLike, stopRoles: Set<string>, nested: StructTreeNodeLike[]): string[] {
   const out: string[] = [];
   const walk = (n: StructTreeNodeLike) => {
     for (const c of n.children ?? []) {
       if (_isStructLeaf(c)) { out.push(c.id); continue; }
-      if (stopRoles.has((c.role ?? '').toUpperCase())) continue;
+      if (stopRoles.has((c.role ?? '').toUpperCase())) { nested.push(c); continue; }
       walk(c);
     }
   };
@@ -1767,19 +1773,14 @@ function _structItemsToWords(
   return words;
 }
 
-/** Build one FlowParagraph for a block (heading/body/list item) from its MCIDs. */
+/** Build one FlowParagraph for a block (heading/body/list item) from its lines. */
 function _structBlockParagraph(
-  ids: string[],
-  mcMap: Map<string, RawTextItem[]>,
+  lines: Line[],
   fonts: FontInfoMap,
   heading: FlowParagraph['heading'],
   listCtx: { depth: number } | null,
-  redactions: RedactionRect[] | undefined,
-  pageTopY: number,
 ): FlowParagraph | null {
-  const words = _structItemsToWords(ids, mcMap, redactions, pageTopY);
-  if (!words.length) return null;
-  const lines = clusterWordsIntoLines(words);
+  if (!lines.length) return null;
   const runs = buildRunsFromLines(lines, fonts);
   if (!runs.some(r => r.text.trim())) return null;
   const rtl = letterDirection(runs) ?? false; // same rule as the untagged path (limits row 19)
@@ -1788,7 +1789,7 @@ function _structBlockParagraph(
     heading,
     alignment: rtl ? 'right' : 'left',
     rtl,
-    y: lines.length ? lines[0].y : undefined,
+    y: lines[0].y,
   };
   if (listCtx) {
     // The tag says this is a list item: strip an inline/Lbl marker and pick
@@ -1799,58 +1800,68 @@ function _structBlockParagraph(
   return para;
 }
 
-/** Build a FlowTable from a Table struct node (TR rows of TH/TD cells). */
+/**
+ * Build a FlowTable from a Table struct node (TR rows of TH/TD cells). What the grid cannot hold — a caption, a table
+ * inside a cell, text tagged straight on the table or a row — comes back in `rest`, for the caller to emit.
+ */
 function _structTable(
   node: StructTreeNodeLike,
   mcMap: Map<string, RawTextItem[]>,
   fonts: FontInfoMap,
   redactions: RedactionRect[] | undefined,
   pageTopY: number,
-): FlowTable | null {
+): { table: FlowTable | null; rest: StructTreeNodeLike[] } {
   const rows: string[][] = [];
+  const rest: StructTreeNodeLike[] = [];
   let topY = -Infinity;
   const cellText = (cell: StructTreeNodeLike): string => {
-    const words = _structItemsToWords(_collectLeafIds(cell, _STRUCT_CELL_STOP), mcMap, redactions, pageTopY);
+    const words = _structItemsToWords(_collectLeafIds(cell, _STRUCT_CELL_STOP, rest), mcMap, redactions, pageTopY);
     for (const w of words) topY = Math.max(topY, w.y);
     return cellLinesText(words, fonts);
   };
   const collectRows = (n: StructTreeNodeLike) => {
+    let beside: StructTreeNodeLike[] = [];
+    const flush = () => { if (beside.length) rest.push({ children: beside }); beside = []; };
     for (const c of n.children ?? []) {
-      if (_isStructLeaf(c)) continue;
       const role = (c.role ?? '').toUpperCase();
       if (role === 'TR') {
-        const cells: string[] = [];
-        for (const cell of c.children ?? []) {
-          if (_isStructLeaf(cell)) continue;
-          const cr = (cell.role ?? '').toUpperCase();
-          if (cr === 'TH' || cr === 'TD') cells.push(cellText(cell));
-        }
-        rows.push(cells);
+        flush();
+        const isCell = (cell: StructTreeNodeLike) => /^T[HD]$/i.test(cell.role ?? '');
+        const children = c.children ?? [];
+        const cells = children.filter(isCell);
+        if (cells.length < children.length) rest.push({ children: children.filter(cell => !isCell(cell)) });
+        if (cells.length) rows.push(cells.map(cellText));
       } else if (role === 'THEAD' || role === 'TBODY' || role === 'TFOOT') {
+        flush();
         collectRows(c); // row groups wrap the TRs
+      } else {
+        beside.push(c);
       }
     }
+    flush();
   };
   collectRows(node);
   const cols = rows.reduce((m, r) => Math.max(m, r.length), 0);
-  if (rows.length === 0 || cols === 0) return null;
+  if (cols === 0) return { table: null, rest };
   const cells = rows.map(r => {
     const row = [...r];
     while (row.length < cols) row.push('');
     return row;
   });
-  if (!cells.some(r => r.some(c => c.length > 0))) return null; // all-empty grid → skip
-  return { grid: { rows: cells.length, cols, cells }, y: topY === -Infinity ? 0 : topY };
+  if (!cells.some(r => r.some(c => c.length > 0))) return { table: null, rest }; // all-empty grid → skip
+  return { table: { grid: { rows: cells.length, cols, cells }, y: topY === -Infinity ? 0 : topY }, rest };
 }
 
 /**
  * B1 — reconstruct a tagged PDF page's flow straight from its `getStructTree()`,
  * using marked-content ids to tie struct leaves to text items. Walks the role tree
- * in document reading order emitting H1–6 → heading, P/Note/Caption/Quote → body,
+ * in document reading order emitting H1–6 → heading, P/Note/Caption/Quote/TOCI → body,
  * L+LI → list items (depth + ordered/bullet from the marker), Table+TR+TH/TD →
- * FlowTable. Figures are skipped (the raster image path handles them). Returns null
- * when the tree is absent or resolves no text (caller falls back to the heuristic
- * path → byte-identical for untagged PDFs). Pure → jsdom-testable.
+ * FlowTable; a block nested in another follows it as its own block, and text tagged
+ * straight on a container (Div, Sect, …) becomes body paragraphs. A Figure gives only
+ * its caption (the raster image path handles the picture). Returns null when the tree
+ * is absent, resolves no text, or tags no block at all — loose text only says nothing
+ * the heuristic path does not (byte-identical for untagged PDFs). Pure → jsdom-testable.
  *
  * Alignment/indent/spacing are not tag-derived (left, or right for RTL); the value
  * is the exact reading order + correct heading/list/table structure the heuristics
@@ -1869,43 +1880,63 @@ export function structTreeToFlow(
   const paragraphs: FlowParagraph[] = [];
   const tables: FlowTable[] = [];
 
-  const pushPara = (node: StructTreeNodeLike, heading: FlowParagraph['heading'], listCtx: { depth: number } | null) => {
-    const p = _structBlockParagraph(
-      _collectLeafIds(node, _STRUCT_BLOCK_STOP), mcMap, fonts, heading, listCtx, redactions, pageTopY,
-    );
-    if (p) paragraphs.push(p);
+  let blocks = 0;
+
+  const linesOf = (node: StructTreeNodeLike, nested: StructTreeNodeLike[]): Line[] =>
+    clusterWordsIntoLines(_structItemsToWords(_collectLeafIds(node, _STRUCT_BLOCK_STOP, nested), mcMap, redactions, pageTopY));
+
+  const pushPara = (node: StructTreeNodeLike, heading: FlowParagraph['heading'], listCtx: { depth: number } | null, listDepth: number) => {
+    const nested: StructTreeNodeLike[] = [];
+    const p = _structBlockParagraph(linesOf(node, nested), fonts, heading, listCtx);
+    if (p) { paragraphs.push(p); blocks++; }
+    for (const n of nested) walk(n, listCtx ? listDepth + 1 : listDepth);
+  };
+
+  /** Text tagged on a container itself: no tag says where one paragraph ends, so the leading decides, as on an untagged page. */
+  const pushLoose = (children: StructTreeNodeLike[], listDepth: number) => {
+    const nested: StructTreeNodeLike[] = [];
+    for (const group of groupLinesIntoParagraphs(linesOf({ children }, nested), pageWidth)) {
+      const p = _structBlockParagraph(group, fonts, 0, null);
+      if (p) paragraphs.push(p);
+    }
+    for (const n of nested) walk(n, listDepth);
+  };
+
+  const walkContainer = (node: StructTreeNodeLike, listDepth: number) => {
+    let loose: StructTreeNodeLike[] = [];
+    const flush = () => { if (loose.length) pushLoose(loose, listDepth); loose = []; };
+    for (const c of node.children ?? []) {
+      if (_isStructLeaf(c) || _STRUCT_INLINE.has((c.role ?? '').toUpperCase())) { loose.push(c); continue; }
+      flush();
+      walk(c, listDepth);
+    }
+    flush();
   };
 
   const walk = (node: StructTreeNodeLike, listDepth: number) => {
     const role = (node.role ?? '').toUpperCase();
     const hMatch = /^H([1-6])$/.exec(role);
-    if (hMatch) { pushPara(node, Number(hMatch[1]) as FlowParagraph['heading'], null); return; }
-    if (role === 'H' || role === 'TITLE') { pushPara(node, 1, null); return; }
-    if (role === 'P' || role === 'NOTE' || role === 'CAPTION' || role === 'BLOCKQUOTE' || role === 'QUOTE') {
-      pushPara(node, 0, null); return;
+    if (hMatch) { pushPara(node, Number(hMatch[1]) as FlowParagraph['heading'], null, listDepth); return; }
+    if (role === 'H' || role === 'TITLE') { pushPara(node, 1, null, listDepth); return; }
+    if (role === 'P' || role === 'NOTE' || role === 'CAPTION' || role === 'BLOCKQUOTE' || role === 'QUOTE' || role === 'TOCI') {
+      pushPara(node, 0, null, listDepth); return;
     }
-    if (role === 'LI') {
-      pushPara(node, 0, { depth: listDepth });
-      for (const c of node.children ?? []) {
-        if (!_isStructLeaf(c) && (c.role ?? '').toUpperCase() === 'L') walk(c, listDepth + 1);
-      }
-      return;
-    }
-    if (role === 'L') {
-      for (const c of node.children ?? []) if (!_isStructLeaf(c)) walk(c, listDepth);
-      return;
-    }
+    if (role === 'LI') { pushPara(node, 0, { depth: listDepth }, listDepth); return; }
     if (role === 'TABLE') {
-      const t = _structTable(node, mcMap, fonts, redactions, pageTopY);
-      if (t) tables.push(t);
+      const { table, rest } = _structTable(node, mcMap, fonts, redactions, pageTopY);
+      if (table) { tables.push(table); blocks++; }
+      for (const r of rest) walk(r, listDepth);
       return;
     }
-    if (role === 'FIGURE') return; // raster handled by the image extraction path
-    for (const c of node.children ?? []) if (!_isStructLeaf(c)) walk(c, listDepth); // container → recurse
+    if (role === 'FIGURE') { // raster handled by the image extraction path; its caption is text
+      for (const c of node.children ?? []) if ((c.role ?? '').toUpperCase() === 'CAPTION') walk(c, listDepth);
+      return;
+    }
+    walkContainer(node, listDepth);
   };
 
   walk(tree, 0);
-  if (paragraphs.length === 0 && tables.length === 0) return null;
+  if (blocks === 0) return null;
   return { paragraphs, tables };
 }
 
