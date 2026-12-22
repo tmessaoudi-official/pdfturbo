@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { PDFDocument, PDFRawStream, StandardFonts, decodePDFRawStream } from '@cantoo/pdf-lib';
+import { PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, StandardFonts, decodePDFRawStream } from '@cantoo/pdf-lib';
 import {
   replaceTextAt,
   groupOps,
   tokenizeContentStream,
 } from '../../src/utils/contentStreamEditor';
+import { loadContentPdf } from './_contentPdfFixture';
 
 // ── Repro/guard: sequential true-edits at the SAME origin ────────────────────
 //
@@ -106,5 +107,47 @@ describe('sequential true-edits at the same origin (overlap / reset bug)', () =>
     expect(visible.some(s => s.includes('CCCC'))).toBe(true);
     expect(visible.some(s => s.includes('AAAA') || s.includes('BBBB'))).toBe(false);
     expect(visible.length).toBe(1);
+  });
+});
+
+describe('an edit of a page or a form that takes its resources from its parent', () => {
+  const name = (key: string): PDFName => PDFName.of(key);
+  const LINES = 'q /GS1 gs BT /F1 14 Tf 60 700 Td (First line) Tj ET Q BT /F2 14 Tf 60 640 Td (Second line) Tj ET /Fm0 Do';
+  const GS = { ExtGState: { GS1: { ca: 0.3 } } };
+  const FORM = { content: 'q /GS1 gs BT /F1 14 Tf 60 500 Td (Form line) Tj ET Q BT /F2 14 Tf 60 450 Td (Other) Tj ET' };
+  /** The opacity of the graphics state the redrawn text is set in. */
+  const redrawnAlpha = (resources: PDFDict): number | undefined => {
+    const states = resources.lookup(name('ExtGState'), PDFDict);
+    const added = states.lookup(name('GSAlpha0'));
+    return added instanceof PDFDict ? added.lookup(name('ca'), PDFNumber).asNumber() : undefined;
+  };
+
+  it('keeps the fonts, the pictures and the transparency the page inherits', async () => {
+    const doc = await loadContentPdf(LINES, { resources: GS, form: FORM });
+    const { node } = doc.getPage(0);
+    (node.Parent() as PDFDict).set(name('Resources'), node.get(name('Resources')) as PDFDict);
+    node.delete(name('Resources'));
+    expect(await replaceTextAt(doc, 0, { x: 60, y: 700 }, 'First ONE', undefined, { italic: true })).toBe(true);
+    const own = node.get(name('Resources')) as PDFDict;
+    expect(own.lookup(name('XObject'), PDFDict).has(name('Fm0'))).toBe(true);
+    expect(own.lookup(name('Font'), PDFDict).has(name('F2'))).toBe(true);
+    expect(redrawnAlpha(own)).toBe(0.3);
+  });
+
+  it('keeps those a form takes from its page', async () => {
+    const doc = await loadContentPdf(LINES, { resources: GS, form: FORM });
+    const form = (doc.getPage(0).node.Resources() as PDFDict).lookup(name('XObject'), PDFDict).lookup(name('Fm0')) as PDFRawStream;
+    form.dict.delete(name('Resources'));
+    expect(await replaceTextAt(doc, 0, { x: 60, y: 500 }, 'Form ONE', undefined, { italic: true })).toBe(true);
+    const own = form.dict.lookup(name('Resources'), PDFDict);
+    expect(own.lookup(name('Font'), PDFDict).has(name('F2'))).toBe(true);
+    expect(redrawnAlpha(own)).toBe(0.3);
+  });
+
+  it('keeps the transparency a form defines itself', async () => {
+    const doc = await loadContentPdf(LINES, { form: { ...FORM, resources: GS } });
+    expect(await replaceTextAt(doc, 0, { x: 60, y: 500 }, 'Form ONE', undefined, { italic: true })).toBe(true);
+    const form = (doc.getPage(0).node.Resources() as PDFDict).lookup(name('XObject'), PDFDict).lookup(name('Fm0')) as PDFRawStream;
+    expect(redrawnAlpha(form.dict.lookup(name('Resources'), PDFDict))).toBe(0.3);
   });
 });

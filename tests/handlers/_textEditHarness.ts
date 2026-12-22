@@ -53,7 +53,7 @@ export async function openTextEdit(bytes: Uint8Array, userRotation = 0) {
       currentPage: { id: 'p1', sourcePdfId: 's1', sourcePageNum: 1, rotation: userRotation },
       sourcePdfs: new Map([['s1', src]]),
     },
-    ui, elements, zoomScale: 1,
+    ui, elements, zoomScale: 1, mode: 'editText',
     historyManager: { execute: (c: Command) => { c.execute(); } },
     autosave: () => { /* nothing to save */ }, setMode: () => { /* one mode */ }, selectElement: () => { /* no selection */ },
     _applySourcePdfEdit: async (s: { bytes: Uint8Array }, edited: Uint8Array) => { s.bytes = edited; return true; },

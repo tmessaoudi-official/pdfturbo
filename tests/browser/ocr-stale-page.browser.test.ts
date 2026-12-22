@@ -8,7 +8,9 @@ import { PDFDocument } from '@cantoo/pdf-lib';
 import type { PDFTurboApp } from '../../src/core/pdfTurboApp';
 import { setTesseractLoader, type TesseractLike } from '../../src/ocr/ocrEngine';
 import { clearState } from '../../src/infra/storage';
+import type { SourcePdf } from '../../src/core/documentModel';
 import { boot, byId, pdfFile, until } from './_appHarness';
+import { makeContentPdf } from '../utils/_contentPdfFixture';
 
 const CHANGED = 'The page changed during text recognition';
 
@@ -46,6 +48,7 @@ beforeEach(async () => {
   byId<HTMLSelectElement>('ocrModeSelect').value = 'visible';
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   if (restoreEngine) setTesseractLoader(restoreEngine);
   app._closeDocument();
   await new Promise(r => { setTimeout(r, 900); });
@@ -100,6 +103,38 @@ describe('text recognition that ends after its page changed', () => {
       expect(saved).toEqual([]);
       expect(app.historyManager.canUndo()).toBe(false);
       expect(message).toContain(CHANGED);
+    });
+  }
+
+  // The words were read from the picture as it was: a line deleted meanwhile came back in the file, as text or as a box.
+  for (const mode of ['searchable', 'visible', 'text', 'docx']) {
+    const textPage = async (): Promise<{ src: SourcePdf; deleted: Uint8Array; change: () => Promise<boolean>; saved: string[] }> => {
+      app._closeDocument();
+      await app._loadDocumentFiles([pdfFile(await makeContentPdf('BT /F1 14 Tf 60 700 Td (First line) Tj ET'), 'c.pdf')]);
+      byId<HTMLSelectElement>('ocrModeSelect').value = mode;
+      const src = [...app.documentModel.sourcePdfs.values()][0];
+      const first = src.bytes;
+      const deleted = await makeContentPdf('');
+      const saved: string[] = [];
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
+      return { src, deleted, saved, change: () => app._applySourcePdfEdit(src, deleted, app.documentModel.pages[0].id, first) };
+    };
+
+    it(`gives nothing when text of the page is deleted meanwhile, and says so (${mode})`, async () => {
+      const { src, deleted, change, saved } = await textPage();
+      expect(await ocrDuring(change)).toContain(CHANGED);
+      expect([texts(), saved, src.bytes === deleted]).toEqual([[], [], true]);
+    });
+
+    it(`waits for a text edit that is still being written, then reads the page (${mode})`, async () => {
+      const { src, deleted, change, saved } = await textPage();
+      const handler = (app as unknown as { _textEditHandler: { finishEdit: () => Promise<void> | null } })._textEditHandler;
+      let writing: Promise<void> | null = change().then(() => { writing = null; });
+      handler.finishEdit = () => writing;
+      expect(await ocrDuring(() => undefined)).not.toContain(CHANGED);
+      expect([app.elements.length, saved.length, src.bytes === deleted]).toEqual({
+        searchable: [0, 0, false], visible: [1, 0, true], text: [0, 1, true], docx: [0, 1, true],
+      }[mode]);
     });
   }
 

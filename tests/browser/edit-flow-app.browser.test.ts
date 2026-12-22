@@ -76,6 +76,106 @@ describe('a text edit that is still being written', () => {
     expect((await shownText(await app.assemblePdfBytes())).map(i => i.str)).toEqual(['First ONE', 'Second TWO']);
   });
 
+  it('is kept when a slower click, made before it was typed, opens the other line', async () => {
+    const src = [...app.documentModel.sourcePdfs.values()][0];
+    const { doc } = src;
+    const getPage = doc.getPage.bind(doc);
+    let late!: () => void;
+    const held = new Promise<void>(r => { late = r; });
+    doc.getPage = async (n: number) => { doc.getPage = getPage; await held; return getPage(n); };
+    clickAt(70, 643); // the second line, whose page is slow to come
+    clickAt(70, 703);
+    (await editing('First line')).value = 'First ONE';
+    late();
+    (await editing('Second line')).value = 'Second TWO';
+    editor()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await until('both edits', async () => (await texts()).join() === 'First ONE,Second TWO', 5000).catch(() => undefined);
+    expect(await texts()).toEqual(['First ONE', 'Second TWO']);
+  });
+
+  it('is waited for by every export', async () => {
+    const inner = app as unknown as { _exportService: Record<string, unknown>; _textEditHandler: { finishEdit: () => Promise<void> | null } };
+    const RUN: Record<string, () => unknown> = {
+      downloadPDF: () => app.downloadPDF(), downloadPage: () => app.downloadPage(0), downloadPageRange: () => app.downloadPageRange([0]),
+      exportTableCsv: () => app.exportTableCsv(), exportTableXlsx: () => app.exportTableXlsx(), downloadPageAsImage: () => app.downloadPageAsImage(),
+      exportAsDocx: () => app.exportAsDocx(), exportAsMarkdown: () => app.exportAsMarkdown(), sanitizeAndDownload: () => app.sanitizeAndDownload(),
+      downloadFlattened: () => app.downloadFlattened(), exportXfdf: () => app.exportXfdf(), compressAndDownload: () => app.compress({ mode: 'lossless' } as never),
+      assemblePdfBytes: () => app.assemblePdfBytes(),
+    };
+    for (const [name, run] of Object.entries(RUN)) {
+      const order: string[] = [];
+      inner._exportService[name] = () => { order.push('export'); return Promise.resolve(); };
+      inner._textEditHandler.finishEdit = () => new Promise(r => { setTimeout(() => { order.push('edit'); r(); }, 5); });
+      run();
+      await until(name, () => order.length === 2);
+      expect([name, ...order]).toEqual([name, 'edit', 'export']);
+    }
+  });
+
+  for (const [why, moved] of [['the file changed under it', true], ['the page cannot be drawn again', false]] as const) {
+    it(`is said, once, to be lost when ${why}`, async () => {
+      const src = [...app.documentModel.sourcePdfs.values()][0];
+      const said: string[] = [];
+      app.reportError.warn = key => { said.push(key); };
+      app.reportError.error = key => { said.push(key); };
+      clickAt(70, 703);
+      (await editing('First line')).value = 'First ONE';
+      if (moved) src.bytes = src.bytes.slice();
+      else {
+        const drawn = app as unknown as { _renderCurrentPage: () => Promise<void> };
+        const draw = drawn._renderCurrentPage;
+        drawn._renderCurrentPage = () => { drawn._renderCurrentPage = draw; return Promise.reject(new Error('no picture')); };
+      }
+      editor()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await until('the message', () => said.length);
+      await new Promise(r => { setTimeout(r, 300); });
+      expect(said).toEqual(['toast.trueEditFailed']);
+      expect((await texts())[0]).toBe('First line');
+    });
+  }
+
+  it('is waited for without changing which page is saved', async () => {
+    app._insertBlankPage();
+    await until('a second page', () => app.documentModel.pageCount === 2);
+    await app._goToPageIndex(0);
+    app.setMode('editText');
+    clickAt(70, 703);
+    (await editing('First line')).value = 'First ONE';
+    const asked: (number | undefined)[] = [];
+    (app as unknown as { _exportService: { downloadPageAsImage: (i?: number) => Promise<void> } })._exportService
+      .downloadPageAsImage = i => { asked.push(i); return Promise.resolve(); };
+    const saving = app.downloadPageAsImage();
+    app.documentModel.currentPageIndex = 1;
+    await saving;
+    expect(asked).toEqual([0]);
+  });
+
+  it('comes before deleting its page, so one Undo brings the page back', async () => {
+    app._insertBlankPage();
+    await until('a second page', () => app.documentModel.pageCount === 2);
+    await app._goToPageIndex(0);
+    app.setMode('editText');
+    clickAt(70, 703);
+    (await editing('First line')).value = 'First ONE';
+    app._deletePage(app.documentModel.pages[0].id);
+    await until('the page to go', () => app.documentModel.pageCount === 1);
+    await new Promise(r => { setTimeout(r, 600); });
+    app.undo();
+    await new Promise(r => { setTimeout(r, 300); });
+    expect(app.documentModel.pageCount).toBe(2);
+    expect(await texts()).toEqual(['First ONE', 'Second line']);
+  });
+
+  it('does not open the next editor once another tool is chosen', async () => {
+    clickAt(70, 703);
+    (await editing('First line')).value = 'First ONE';
+    clickAt(70, 643);
+    app.setMode('select');
+    await until('the first edit', async () => (await texts())[0] === 'First ONE');
+    await new Promise(r => { setTimeout(r, 600); });
+    expect(editor()).toBeNull();
+  });
+
   it('is what Undo takes back, not the step before it', async () => {
     clickAt(70, 703);
     (await editing('First line')).value = 'First ONE';
@@ -141,4 +241,16 @@ it('the e-Sign dialog shows where to choose the certificate, and the keyboard re
   expect(input.offsetHeight).toBeGreaterThan(20);
   input.focus();
   expect(document.activeElement).toBe(input);
+});
+
+it('closing a document that was scrolled shows the start screen from its top left corner', async () => {
+  await page.viewport(390, 760);
+  await open();
+  await app.applyZoom(3);
+  const area = document.querySelector('.canvas-container') as HTMLElement;
+  area.scrollTo(400, 500);
+  expect([area.scrollLeft, area.scrollTop]).toEqual([400, 500]);
+  app._closeDocument();
+  const [start, frame] = [byId('emptyState').getBoundingClientRect(), area.getBoundingClientRect()];
+  expect([start.left - frame.left, start.top - frame.top].map(Math.round)).toEqual([0, 0]);
 });

@@ -30,6 +30,7 @@ function makeCtx(currentPage: unknown, sourcePdfs = new Map<string, unknown>()):
     elements: [],
     rebuildElementLayer: vi.fn(),
     autosave: vi.fn(),
+    finishTextEdit: () => null,
     _applySourcePdfEdit: vi.fn<IOcrContext['_applySourcePdfEdit']>().mockResolvedValue(true),
   };
 }

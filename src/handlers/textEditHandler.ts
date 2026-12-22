@@ -268,7 +268,7 @@ export class TextEditHandler {
     const writing = this.finishEdit();
     if (writing) {
       await writing;
-      if (app.documentModel.currentPage !== docPage) return;
+      if (app.documentModel.currentPage !== docPage || app.mode !== 'editText') return;
     }
 
     const userRot = docPage.rotation ?? 0;
@@ -401,7 +401,7 @@ export class TextEditHandler {
 
     // An editor that a quicker click opened meanwhile is left now, and its edit may have replaced the bytes read above.
     await this.finishEdit();
-    if (app.documentModel.currentPage !== docPage) return;
+    if (app.documentModel.currentPage !== docPage || app.mode !== 'editText') return;
     if (src.bytes !== baseBytes) return this._editAt(canvasX, canvasY, e, app);
     if (open) { open(); return; }
 
@@ -769,8 +769,8 @@ export class TextEditHandler {
     /** Put the edit in the source. When it is refused the person is told: what they typed is not on the page. */
     const apply = async (newBytes: Uint8Array): Promise<boolean> => {
       if (await app._applySourcePdfEdit(opts.src, newBytes, opts.pageId, opts.baseBytes)) return true;
-      // Also after a failure the app has named itself: the same words, shown once.
-      if (app.documentModel.sourcePdfs.get(opts.src.id) === opts.src) app.reportError.warn('toast.trueEditFailed');
+      // A failure has said so itself. A refusal, because the source moved on meanwhile, is silent.
+      if (opts.src.bytes !== opts.baseBytes && app.documentModel.sourcePdfs.get(opts.src.id) === opts.src) app.reportError.warn('toast.trueEditFailed');
       return false;
     };
 

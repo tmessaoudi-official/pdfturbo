@@ -125,7 +125,7 @@ function makeApp(canvas: HTMLCanvasElement, fakePage: ReturnType<typeof makeFake
       sourcePdfs: new Map([['src-1', src]]),
     },
     ui,
-    zoomScale: 1,
+    zoomScale: 1, mode: 'editText',
     historyManager: { execute: vi.fn() },
     autosave: vi.fn(),
     setMode: vi.fn(),

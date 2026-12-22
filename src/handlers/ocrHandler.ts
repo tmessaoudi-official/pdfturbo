@@ -41,6 +41,8 @@ export interface IOcrContext {
   autosave(): void;
   /** Swap a source PDF's bytes (undoable + persisted); resolves false if discarded, or if `base` is no longer its bytes. */
   _applySourcePdfEdit(src: SourcePdf, newBytes: Uint8Array, pageId: string, base: Uint8Array): Promise<boolean>;
+  /** Leave an open text edit; what is still being written, or null. */
+  finishTextEdit(): Promise<void> | null;
 }
 
 /**
@@ -193,12 +195,17 @@ export class OcrHandler {
   ): Promise<number | null> {
     const model = app.documentModel;
     const rotation = page.rotation ?? 0;
+    // The page is read once a text edit still being written is in it. What was read is then true of these bytes only: a
+    // line deleted while the engine works must not come back with its words.
+    const writing = app.finishTextEdit();
+    if (writing) await writing;
+    const base = src.bytes;
     const recd = await this._recognize(page, src, language, onProgress);
     if (!recd) return 0;
     const { result, scale, userRot, toDisplay } = recd;
     // Words placed for the old turn of a page land off the text they came from; the searchable layer lies in the
     // page's own frame, which a turn does not move.
-    if (this._pageLeft(model, page) || (mode === 'visible' && (page.rotation ?? 0) !== rotation)) {
+    if (src.bytes !== base || this._pageLeft(model, page) || (mode === 'visible' && (page.rotation ?? 0) !== rotation)) {
       app.reportError.warn('toast.ocrPageChanged');
       return null;
     }
@@ -214,7 +221,6 @@ export class OcrHandler {
       // 'ROTATED_PAGE') for a non-cardinal /Rotate — let that propagate so the
       // caller can show the specific "rotated unsupported" message.
       // The layer is built from `base`; the commit refuses it if an undo or redo moved the source on meanwhile (R5-1).
-      const base = src.bytes;
       const newBytes = await applySearchableLayerToPdf(base, page.sourcePageNum, result.words, scale);
       if (!newBytes) return 0;
       // Reuse the true-edit byte-swap: undoable (ReplaceSourcePdfBytesCmd) + persisted.
@@ -356,8 +362,11 @@ export class OcrHandler {
 
     this._running = true;
     try {
+      const writing = app.finishTextEdit();
+      if (writing) await writing;
+      const base = src.bytes;
       const recd = await this._recognize(page, src, language, onProgress);
-      if (this._pageLeft(model, page)) { app.reportError.warn('toast.ocrPageChanged'); return null; }
+      if (src.bytes !== base || this._pageLeft(model, page)) { app.reportError.warn('toast.ocrPageChanged'); return null; }
       return recd?.result.text ?? '';
     } finally {
       this._running = false;

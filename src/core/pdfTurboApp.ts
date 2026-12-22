@@ -291,7 +291,7 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
   get exportPreviewOpen(): boolean { return this._exportPreviewPanel.isOpen; }
   /** #G23 v1c — a resized crop frame commits through the same undoable path as a drawn one. */
   commitCropRect(pageId: string, displayRect: { x: number; y: number; width: number; height: number }): void {
-    void this._pageService.cropPage(pageId, displayRect, false);
+    void this.cropPage(pageId, displayRect, false);
   }
   showExportPreview(): void { this._exportPreviewPanel.show(); }
 
@@ -451,9 +451,9 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
       renderer: this.renderer,
       model: this.documentModel,
       onNavigate: (index) => void this._pageService.goToPageIndex(index),
-      onDelete: (pageId) => this._pageService.deletePage(pageId),
-      onReorder: (newOrder) => this._pageService.reorderPages(newOrder),
-      onRotate: (pageId, delta) => void this._pageService.rotatePage(pageId, delta),
+      onDelete: (pageId) => this._deletePage(pageId),
+      onReorder: (newOrder) => this._reorderPages(newOrder),
+      onRotate: (pageId, delta) => void this._rotatePage(pageId, delta),
       onAddPdf: () => this.ui.addPdfInput.click(),
       onDownload: (index) => this.downloadPage(index),
       onDownloadImage: (index, opts) => this.downloadPageAsImage(index, opts),
@@ -559,15 +559,15 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
 
    // ── PDF page management — delegate to PageService ──────────────────────
   _handleAddPdfUpload(e: Event): Promise<void> { return this._pageService.addPages(e); }
-  _deletePage(pageId: string): void { this._pageService.deletePage(pageId); }
-  _reorderPages(newOrder: string[]): void { this._pageService.reorderPages(newOrder); }
-  _rotatePage(pageId: string, delta: number): Promise<void> { return this._pageService.rotatePage(pageId, delta); }
-  cropPage(pageId: string, displayRect: PageCrop | null, applyToAll: boolean): Promise<void> { return this._pageService.cropPage(pageId, displayRect, applyToAll); }
+  _deletePage(pageId: string): void { this._stepAfterEdit(() => this._pageService.deletePage(pageId)); }
+  _reorderPages(newOrder: string[]): void { this._stepAfterEdit(() => this._pageService.reorderPages(newOrder)); }
+  _rotatePage(pageId: string, delta: number): Promise<void> { return this._afterEdit(() => this._pageService.rotatePage(pageId, delta)); }
+  cropPage(pageId: string, displayRect: PageCrop | null, applyToAll: boolean): Promise<void> { return this._afterEdit(() => this._pageService.cropPage(pageId, displayRect, applyToAll)); }
   cropPageByMargins(
     pageId: string,
     margins: { top: number; right: number; bottom: number; left: number },
     applyToAll = false,
-  ): Promise<void> { return this._pageService.cropPageByMargins(pageId, margins, applyToAll); }
+  ): Promise<void> { return this._afterEdit(() => this._pageService.cropPageByMargins(pageId, margins, applyToAll)); }
 
 
   _onPageStructureChange(): Promise<void> { return this._pageNavController.onPageStructureChange(); }
@@ -664,7 +664,7 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
 
   _openBlankPageModal(): void { this._documentLoader.openBlankPageModal(); }
 
-    _insertBlankPage(): void { this._pageService.insertBlankPage(); }
+    _insertBlankPage(): void { this._stepAfterEdit(() => this._pageService.insertBlankPage()); }
 
   clearAll(): void { this._annotationService.clearAll(); }
 
@@ -1070,17 +1070,34 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
   }
 
   // ── Export — delegate to ExportService ──────────────────────────────
+  /** Leave an open text edit; what is still being written, or null. */
+  finishTextEdit(): Promise<void> | null { return this._textEditHandler.finishEdit(); }
   /** A text edit still being typed or written belongs in the file made now, and is the step an undo made now takes back. */
   private _afterEdit<T>(run: () => Promise<T>): Promise<T> {
     const writing = this._textEditHandler.finishEdit();
     return writing ? writing.then(run) : run();
   }
+  /** `_afterEdit` for an export of chosen pages: those chosen now, wherever they are once the edit is written. */
+  private _pagesAfterEdit(indices: number[], run: (indices: number[]) => Promise<void>): Promise<void> {
+    const ids = indices.map(i => this.documentModel.pages[i]?.id);
+    const writing = this._textEditHandler.finishEdit();
+    if (!writing) return run(indices);
+    return writing.then(() => {
+      const now = ids.map(id => this.documentModel.pages.findIndex(p => p.id === id)).filter(i => i >= 0);
+      if (now.length) return run(now);
+      this.reportError.warn('toast.extractNoPages');
+      return undefined;
+    });
+  }
+  private _pageAfterEdit(pageIdx: number | undefined, run: (pageIdx: number) => Promise<void>): Promise<void> {
+    return this._pagesAfterEdit([pageIdx ?? this.documentModel.currentPageIndex], ([i]) => run(i));
+  }
   downloadPDF(): Promise<void> { return this._afterEdit(() => this._exportService.downloadPDF()); }
-  downloadPage(pageIdx: number): Promise<void> { return this._afterEdit(() => this._exportService.downloadPage(pageIdx)); }
-  downloadPageRange(indices: number[]): Promise<void> { return this._afterEdit(() => this._exportService.downloadPageRange(indices)); }
-  exportTableCsv(pageIdx?: number): Promise<void> { return this._afterEdit(() => this._exportService.exportTableCsv(pageIdx)); }
-  exportTableXlsx(pageIdx?: number): Promise<void> { return this._afterEdit(() => this._exportService.exportTableXlsx(pageIdx)); }
-  downloadPageAsImage(pageIdx?: number, opts?: ImageExportOptions): Promise<void> { return this._afterEdit(() => this._exportService.downloadPageAsImage(pageIdx, opts)); }
+  downloadPage(pageIdx: number): Promise<void> { return this._pageAfterEdit(pageIdx, i => this._exportService.downloadPage(i)); }
+  downloadPageRange(indices: number[]): Promise<void> { return this._pagesAfterEdit(indices, now => this._exportService.downloadPageRange(now)); }
+  exportTableCsv(pageIdx?: number): Promise<void> { return this._pageAfterEdit(pageIdx, i => this._exportService.exportTableCsv(i)); }
+  exportTableXlsx(pageIdx?: number): Promise<void> { return this._pageAfterEdit(pageIdx, i => this._exportService.exportTableXlsx(i)); }
+  downloadPageAsImage(pageIdx?: number, opts?: ImageExportOptions): Promise<void> { return this._pageAfterEdit(pageIdx, i => this._exportService.downloadPageAsImage(i, opts)); }
   exportAsDocx(): Promise<void> { return this._afterEdit(() => this._exportService.exportAsDocx()); }
   exportAsMarkdown(): Promise<void> { return this._afterEdit(() => this._exportService.exportAsMarkdown()); }
   sanitizeAndDownload(): Promise<void> { return this._afterEdit(() => this._exportService.sanitizeAndDownload()); }

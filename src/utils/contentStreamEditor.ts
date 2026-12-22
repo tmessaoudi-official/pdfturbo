@@ -2111,7 +2111,7 @@ function getStreamResources(doc: PDFDocument, pageIndex: number, xObjectName?: s
 /** The form XObject a page's resources name. */
 function getFormStream(doc: PDFDocument, pageIndex: number, xObjectName: string): PDFRawStream | undefined {
   const forms = doc.getPage(pageIndex).node.Resources()?.lookup(PDFName.of('XObject'));
-  const form = forms instanceof PDFDict ? forms.lookup(PDFName.of(xObjectName)) : undefined;
+  const form = forms instanceof PDFDict ? forms.lookup(PDFName.of(xObjectName.replace(/^\//, ''))) : undefined;
   return form instanceof PDFRawStream ? form : undefined;
 }
 
@@ -3053,7 +3053,7 @@ export async function replaceTextAt(
     // `gs` when alpha is actually < 1 → opaque/no-gs text stays byte-identical.
     let gsName: string | undefined;
     if (target.extGStateName) {
-      const a = lookupExtGStateAlpha(doc, pageIndex, target.extGStateName);
+      const a = lookupExtGStateAlpha(doc, pageIndex, target.extGStateName, found.xObjectName);
       if ((a.ca !== undefined && a.ca < 1) || (a.CA !== undefined && a.CA < 1)) {
         gsName = addPageExtGStateResource(doc, pageIndex, { ca: a.ca, CA: a.CA }, found.xObjectName) || undefined;
       }
@@ -3312,19 +3312,8 @@ export function isSubsetFontName(baseName: string): boolean {
 // oxlint-disable-next-line typescript/no-explicit-any -- pdf-lib dict internals are untyped
 function getFontResourceDict(doc: PDFDocument, pageIndex: number, xObjectName?: string): any | null {
   try {
-    const page = doc.getPage(pageIndex);
-    // oxlint-disable-next-line typescript/no-explicit-any -- pdf-lib dict internals are untyped
-    let resources = doc.context.lookup((page.node as any).Resources()) as any;
-    if (xObjectName) {
-      // oxlint-disable-next-line typescript/no-explicit-any -- pdf-lib dict internals are untyped
-      const xobjDict = doc.context.lookup(resources?.get?.(PDFName.of('XObject'))) as any;
-      const xobj = xobjDict?.get
-        ? doc.context.lookup(xobjDict.get(PDFName.of(xObjectName.replace(/^\//, ''))))
-        : null;
-      const xdict = xobj instanceof PDFRawStream ? xobj.dict : null;
-      resources = xdict ? doc.context.lookup(xdict.get(PDFName.of('Resources'))) : null;
-    }
-    if (!resources?.get) return null;
+    const resources = getStreamResources(doc, pageIndex, xObjectName);
+    if (!resources) return null;
     return doc.context.lookup(resources.get(PDFName.of('Font')));
   } catch {
     return null;
@@ -3716,28 +3705,19 @@ export function isVerticalWritingFont(doc: PDFDocument, pageIndex: number, fontK
 /**
  * A3b — the `/Resources` dict to add a Path-3 redraw resource into: the Form
  * XObject's own (so a redraw written INTO its content stream resolves `/F`/`/GS`),
- * or the page's. Creates the dict if absent. Returns null only when an XObject name
- * is given but the XObject can't be found (caller then refuses → overlay).
+ * or the page's. One that has none takes them from its parent, so it is given a copy of
+ * those: an empty dict of its own would hide every font and picture it was drawing with.
+ * Returns null only when an XObject name is given but the XObject can't be found (caller
+ * then refuses → overlay).
  */
 function getResourcesDict(doc: PDFDocument, pageIndex: number, xObjectName?: string): PDFDict | null {
-  const node = doc.getPage(pageIndex).node;
-  const ensure = (host: { get(k: PDFName): PDFObject | undefined; set(k: PDFName, v: PDFObject): void }): PDFDict => {
-    const r = host.get(PDFName.of('Resources'));
-    if (r) return doc.context.lookup(r) as PDFDict;
-    const d = PDFDict.fromMapWithContext(new Map(), doc.context);
-    host.set(PDFName.of('Resources'), d);
-    return d;
-  };
-  if (!xObjectName) return ensure(node);
-  // oxlint-disable-next-line typescript/no-explicit-any -- pdf-lib dict internals are untyped
-  const pageRes = doc.context.lookup(node.get(PDFName.of('Resources'))) as any;
-  // oxlint-disable-next-line typescript/no-explicit-any -- pdf-lib dict internals are untyped
-  const xobjDict = doc.context.lookup(pageRes?.get?.(PDFName.of('XObject'))) as any;
-  const xobj = xobjDict?.get
-    ? doc.context.lookup(xobjDict.get(PDFName.of(xObjectName.replace(/^\//, ''))))
-    : null;
-  const xdict = xobj instanceof PDFRawStream ? xobj.dict : null;
-  return xdict ? ensure(xdict) : null;
+  const host = xObjectName ? getFormStream(doc, pageIndex, xObjectName)?.dict : doc.getPage(pageIndex).node;
+  if (!host) return null;
+  const own = host.lookup(PDFName.of('Resources'));
+  if (own instanceof PDFDict) return own;
+  const copy = getStreamResources(doc, pageIndex, xObjectName)?.clone(doc.context) ?? doc.context.obj({});
+  host.set(PDFName.of('Resources'), copy);
+  return copy;
 }
 
 /** Get-or-create a named sub-dict (`Font`/`ExtGState`) of a /Resources dict. */
@@ -3782,18 +3762,16 @@ export function addPageExtGStateResource(
 }
 
 /**
- * A2 — read the fill (`ca`) / stroke (`CA`) alpha from a page's named ExtGState
- * resource. Returns `{}` on any miss (no resource, no such name, no alpha keys) so
+ * A2 — read the fill (`ca`) / stroke (`CA`) alpha from the named ExtGState resource of
+ * a page, or of a form on it. Returns `{}` on any miss (no resource, no such name, no alpha keys) so
  * the caller treats it as fully opaque. Pure read; never throws.
  */
 export function lookupExtGStateAlpha(
-  doc: PDFDocument, pageIndex: number, name: string,
+  doc: PDFDocument, pageIndex: number, name: string, xObjectName?: string,
 ): { ca?: number; CA?: number } {
   try {
-    const node = doc.getPage(pageIndex).node;
-    // oxlint-disable-next-line typescript/no-explicit-any -- pdf-lib dict internals are untyped here
-    const resources = doc.context.lookup(node.get(PDFName.of('Resources'))) as any;
-    if (!resources?.get) return {};
+    const resources = getStreamResources(doc, pageIndex, xObjectName);
+    if (!resources) return {};
     // oxlint-disable-next-line typescript/no-explicit-any -- pdf-lib dict internals are untyped here
     const egDict = doc.context.lookup(resources.get(PDFName.of('ExtGState'))) as any;
     if (!egDict?.get) return {};

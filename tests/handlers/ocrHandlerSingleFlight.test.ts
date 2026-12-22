@@ -26,6 +26,7 @@ function makeApp(getPage: () => Promise<unknown>): PDFTurboApp {
     historyManager: { execute: vi.fn() },
     rebuildElementLayer: vi.fn(),
     autosave: vi.fn(),
+    finishTextEdit: () => null,
   } as unknown as PDFTurboApp;
 }
 

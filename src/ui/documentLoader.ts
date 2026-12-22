@@ -285,6 +285,8 @@ export class DocumentLoader {
     this._ctx.ui.pageThumbnailContainer.innerHTML = '';
 
     (document.getElementById('emptyState') as HTMLElement).style.display = 'flex';
+    // It stands at the top left corner of the area the page was scrolled in.
+    document.querySelector('.canvas-container')?.scrollTo?.(0, 0);
     this._ctx.disableFileMenuDocItems();
     this._ctx.rebuildElementLayer(); // clear annotation DOM nodes after model is reset
     this._ctx.reportError.info(doneKey);

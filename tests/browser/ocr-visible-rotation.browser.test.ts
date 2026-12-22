@@ -134,7 +134,7 @@ async function ocrOnce(bytes: Uint8Array, userRot: number): Promise<TextElement>
       pages: [page],
       sourcePdfs: new Map([['s1', { doc, bytes }]]),
     },
-    rebuildElementLayer() {}, autosave() {},
+    rebuildElementLayer() {}, autosave() {}, finishTextEdit: () => null,
   };
   const n = await new OcrHandler(app as never).run('eng', 'visible');
   expect(n).toBe(1);

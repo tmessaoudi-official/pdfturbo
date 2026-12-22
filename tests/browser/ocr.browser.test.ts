@@ -71,6 +71,7 @@ function makeFakeApp(doc: pdfjsLib.PDFDocumentProxy, elements: PDFElement[], his
     },
     rebuildElementLayer() { /* noop in test */ },
     autosave() { /* noop in test */ },
+    finishTextEdit: () => null,
   };
 }
 

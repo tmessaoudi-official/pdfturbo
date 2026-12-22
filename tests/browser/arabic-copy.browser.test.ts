@@ -21,6 +21,8 @@ import pdfjsWorkerShimUrl from '../../src/utils/pdf-worker-shim?worker&url';
 import fixtureUrl from '../fixtures/corpus-public/arabic-allcases.pdf?url';
 import libreUrl from '../fixtures/bidi/mixed-bidi.pdf?url';
 import { reconstructLogicalText, type SpanGeom } from '../../src/utils/rtlClipboard';
+import { clearState } from '../../src/infra/storage';
+import { boot, pdfFile, until } from './_appHarness';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerShimUrl as string;
 
@@ -86,4 +88,45 @@ describe('Arabic copy reconstruction over real pdf.js items (real Chrome)', () =
   it('an LTR line keeps its brackets (control)', async () => {
     expect(await copyOf(fixtureUrl, 2)).toContain('(LTR control)');
   });
+});
+
+it('Arabic text copies and selects in the same order on a page that is turned', async () => {
+  await clearState();
+  const app = await boot();
+  const layer = (): HTMLElement => document.querySelector('.textLayer') as HTMLElement;
+  const spans = (): Element[] => [...document.querySelectorAll('.textLayer span')].filter(s => s.textContent?.trim());
+  const read = (): { copy: string; order: string } => {
+    const range = document.createRange();
+    range.selectNodeContents(layer());
+    const selection = window.getSelection() as Selection;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const clipboardData = new DataTransfer();
+    layer().dispatchEvent(new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true }));
+    return { copy: clipboardData.getData('text/plain'), order: spans().map(s => s.textContent).join('|') };
+  };
+  /** The spans arrive in pieces: wait until no more do. */
+  const complete = async (selector: string): Promise<void> => {
+    let count = -1;
+    await until(`the text of ${selector}`, async () => {
+      const before = count;
+      await new Promise(r => { setTimeout(r, 250); });
+      count = document.querySelector(selector) ? spans().length : -1;
+      return count > 20 && count === before;
+    });
+  };
+  try {
+    await app._loadDocumentFiles([pdfFile(new Uint8Array(await (await fetch(fixtureUrl)).arrayBuffer()), 'ar.pdf')]);
+    await complete('.textLayer');
+    const upright = read();
+    expect(upright.copy).toContain('السلام');
+    for (const turn of [90, 180, 270]) {
+      await app._rotatePage(app.documentModel.pages[0].id, 90);
+      await complete(`.textLayer[data-main-rotation="${turn}"]`);
+      expect(read()).toEqual(upright);
+    }
+  } finally {
+    app._closeDocument();
+    await new Promise(r => { setTimeout(r, 900); });
+  }
 });

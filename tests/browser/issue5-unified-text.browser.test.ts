@@ -36,7 +36,7 @@ function buildAppCtx(doc: pdfjsLib.PDFDocumentProxy) {
       sourcePdfs: new Map([['s1', { doc, bytes: new Uint8Array() }]]),
     },
     ui: { canvas },
-    zoomScale: 1,
+    zoomScale: 1, mode: 'editText',
     addTextAtPosition: () => { calls.addTextAt++; },
     reportError: { info: (k: string) => { calls.infoKeys.push(k); }, warn: () => {}, silent: () => {} },
   } as unknown as IAppContext;
