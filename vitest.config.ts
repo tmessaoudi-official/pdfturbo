@@ -1,6 +1,8 @@
 import { defineConfig, configDefaults } from 'vitest/config';
+import { pdfjsAlias } from './scripts/pdfjs-legacy.mjs';
 
 export default defineConfig({
+  resolve: { alias: pdfjsAlias }, // the pdf.js build that ships
   test: {
     environment: 'jsdom',
     // Mirror the browser config (vitest.browser.config.ts, commit 87180d1): the

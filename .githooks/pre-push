@@ -14,6 +14,19 @@
 # `git push --no-verify`.
 set -euo pipefail
 
+# The gate needs Node 26 (package.json engines). A shell may put an older one first — a cloud session's default is v22,
+# where the suite hangs instead of failing — so take the one .claude/cloud-setup.sh installs, or stop and say so.
+fits() { local v; v=$("$1" --version 2>/dev/null) || return 1; v=${v#v}; [ "${v%%.*}" -ge 26 ]; }
+NODE_DIR=${PDFTURBO_NODE_DIR:-/usr/local/bin}
+if ! fits node; then
+  if fits "$NODE_DIR/node"; then
+    export PATH="$NODE_DIR:$PATH"
+  else
+    echo "pre-push: the gate needs Node 26 or newer; this shell runs $(node --version 2>/dev/null || echo none)." >&2
+    exit 1
+  fi
+fi
+
 echo "pre-push: running type-check + lint + test (CI gate)…"
 npm run type-check
 npm run lint
