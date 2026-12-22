@@ -145,10 +145,10 @@ a picture and words shows and exports only its first picture.
 | core-12 | P2 | 'Match current page' inserts an A4 page when the current page is a PDF page | `src/core/pageService.ts` | 1/1 | fixed |
 | core-13 | P2 | Find searches the old text after a true text edit | `src/handlers/textSearchHandler.ts` | 1/1 | fixed |
 | core-14 | P2 | A blank page can be painted over by the previous page's render still in flight | `src/infra/pdfRenderer.ts` | 1/1 | fixed |
-| core-16 | P2 | The eraser deletes annotations, including redaction boxes, while the README says it does not | `src/handlers/eraserHandler.ts` | 1/1 | ask |
+| core-16 | P2 | The eraser deletes annotations, including redaction boxes, while the README says it does not | `src/handlers/eraserHandler.ts` | 1/1 | fixed |
 | core-17 | P2 | Thumbnails do not refresh after an annotation or redaction is added | `src/ui/pageThumbnailPanel.ts` | 1/1 | fixed |
 | core-18 | P2 | Export preview draws element outlines in the wrong place on a rotated page | `src/ui/exportPreviewPanel.ts` | 1/1 | fixed |
-| core-19 | P2 | Two tabs share one session slot and overwrite or delete each other's recovery | `src/infra/storage.ts` | 1/1 | ask |
+| core-19 | P2 | Two tabs share one session slot and overwrite or delete each other's recovery | `src/infra/storage.ts` | 1/1 | fixed |
 | core-20 | P2 | Redo leaves ink unrotated on a rotated page after a clear | `src/core/pageService.ts` | 1/1 | fixed |
 | core-5 | P2 | Ink of the previous document is carried into the next one opened | `src/ui/documentLoader.ts` | 1/1 | fixed |
 | core-6 | P2 | OCR in visible mode that finishes after a document switch writes the old document's text into the new one | `src/handlers/ocrHandler.ts` | 1/1 | fixed |
@@ -158,7 +158,7 @@ a picture and words shows and exports only its first picture.
 | evidence-15 | P2 | What no automated check covers (named list) | `tests/ui/keyboardBinder.test.ts` | 1/1 | partial: all done but a pyHanko check in CI and the two table buttons (covered by browser tests) |
 | evidence-3 | P2 | In Arabic, copying the page-range example into Extract pages selects no pages | `src/utils/pageRange.ts` | 1/1 | fixed |
 | evidence-4 | P2 | Keyboard nudge is neither undoable nor saved | `src/ui/binders/keyboardBinder.ts` | 1/1 | fixed |
-| evidence-5 | P2 | README says the eraser does not affect annotation elements; it deletes them, redactions included | `README.md` | 1/1 | ask |
+| evidence-5 | P2 | README says the eraser does not affect annotation elements; it deletes them, redactions included | `README.md` | 1/1 | fixed |
 | evidence-6 | P2 | Forms with a button or signature field tell the user checkboxes and dropdowns are unsupported | `locales/en.json` | 1/1 | fixed |
 | evidence-7 | P2 | 39 unit tests re-implement the code they claim to guard and cannot fail when the app breaks | `tests/core/pdfTurboApp.unit.test.ts` | 1/1 | fixed |
 | evidence-8 | P2 | The published accessibility statement claims keyboard-only use; no annotation can be placed or selected by keyboard | `public/accessibility.html` | 1/1 | ask |
@@ -194,7 +194,7 @@ a picture and words shows and exports only its first picture.
 | evidence-10 | P3 | The DOCX editor dialog has no accessible name and keeps its first language after a language switch | `src/docx/docxEditorController.ts` | 1/1 | fixed |
 | evidence-11 | P3 | Success messages state false facts: JPEG export says PNG, DOCX export says text only | `src/export/exportService.ts` | 1/1 | fixed |
 | evidence-12 | P3 | Align button is announced as the raw identifier 'align-left' in every language | `src/ui/uiController.ts` | 1/1 | fixed |
-| evidence-13 | P3 | 'Cached the first time they are used' is not true during the very first visit | `README.md` | 1/1 | ask |
+| evidence-13 | P3 | 'Cached the first time they are used' is not true during the very first visit | `README.md` | 1/1 | fixed |
 | evidence-14 | P3 | The deploy-blocking accessibility check passes when axe could not run | `scripts/qa-sweep.mjs` | 1/1 | fixed |
 | evidence-9 | P3 | FEATURES.md advertises page duplication, which does not exist | `FEATURES.md` | 1/1 | fixed |
 | export-13 | P3 | A hyperlink URL with an unbalanced parenthesis or a backslash is lost or truncated | `src/export/pdfElementRenderer.ts` | 1/1 | fixed |
@@ -202,7 +202,7 @@ a picture and words shows and exports only its first picture.
 | export-15 | P3 | The underline of a justified line stops at the unjustified width | `src/export/pdfElementRenderer.ts` | 1/1 | fixed |
 | export-16 | P3 | One control character in a comment makes the whole exported XFDF unreadable | `src/utils/xfdf.ts` | 1/1 | fixed |
 | flowdocx-19 | P3 | Markdown export passes raw HTML and Markdown link syntax from the PDF text through unescaped | `src/utils/flowDocWriters.ts` | 1/1 | fixed |
-| privacy-11 | P3 | File names, error text and screen-reader labels show HTML entities | `src/utils/i18n.ts` | 1/1 | ask |
+| privacy-11 | P3 | File names, error text and screen-reader labels show HTML entities | `src/utils/i18n.ts` | 1/1 | fixed |
 | privacy-12 | P3 | Importing an XFDF ink annotation with several strokes joins them with straight lines | `src/export/xfdfMapping.ts` | 1/1 | fixed |
 | signing-12 | P3 | An unreadable .p12 file leaves the Sign button disabled and the spinner running | `src/handlers/signingHandler.ts` | 1/1 | fixed |
 | signing-13 | P3 | An elliptic-curve .p12 is reported as having no private key | `src/signing/p12.ts` | 1/1 | fixed |

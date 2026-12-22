@@ -19,7 +19,7 @@ _Last updated: 2026-12-22 · Version 1.1.0_
 - Text search with highlighted matches (RTL/Arabic-aware), and "add highlight" on a match
 - Session persistence (IndexedDB) with restore-or-start-fresh on reload
 - Installable PWA; app shell works offline (fonts, OCR and pdf.js data files and the QR scanner after their first
-  online use, for up to 90 days after that download; the phone signing page only on a phone where the app was opened and the page was then opened online,
+  online use once the app has been opened before, for up to 90 days after that download; the phone signing page only on a phone where the app was opened and the page was then opened online,
   for up to 30 days after its last online opening and until the app updates on that phone)
 
 ## Annotation & markup
@@ -31,7 +31,7 @@ _Last updated: 2026-12-22 · Version 1.1.0_
 - **Shapes** — arrow, rectangle, ellipse, line, freehand draw.
   **A filled shape over text conceals nothing** — the covered text remains fully extractable, even though
   it looks identical to a redaction on screen. Use **Redaction** to remove content
-- **Highlight** brush over existing text; **eraser** for ink strokes; **fill bucket** for ink regions
+- **Highlight** brush over existing text; **eraser** for ink and annotations (never a redaction box); **fill bucket** for ink regions
 - **Image overlay** (PNG/JPEG/WebP); **comment / sticky notes**
 - **Barcode / QR** generator (1D/2D, formats, error-correction, styling)
 - Undo / redo — 50-command history (Ctrl+Z / Ctrl+Y)

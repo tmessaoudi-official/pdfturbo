@@ -2,6 +2,7 @@ import type { DocumentPage, WatermarkSettings } from '../core/documentModel';
 import type { BatesSettings } from '../export/batesStamp';
 import type { ElementJSON } from '../elements/annotationElement';
 import type { InkStroke } from './inkLayer';
+import { ownsSession } from './sessionLock';
 
 export interface SavedState {
   elements: ElementJSON[];
@@ -95,6 +96,7 @@ function openDB(): Promise<IDBDatabase> {
 export { openDB as openAppDB };
 
 export async function saveState(state: SavedState): Promise<void> {
+  if (!(await ownsSession())) return;
   let db: IDBDatabase;
   try {
     db = await openDB();
@@ -132,6 +134,7 @@ export async function saveState(state: SavedState): Promise<void> {
 }
 
 export async function loadState(): Promise<SavedState | null> {
+  if (!(await ownsSession())) return null;
   let db: IDBDatabase;
   try {
     db = await openDB();
@@ -155,6 +158,7 @@ export async function loadState(): Promise<SavedState | null> {
 }
 
 export async function clearState(): Promise<void> {
+  if (!(await ownsSession())) return;
   let db: IDBDatabase;
   try {
     db = await openDB();

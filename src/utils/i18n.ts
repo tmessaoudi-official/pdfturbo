@@ -88,7 +88,9 @@ export async function initI18n(opts: { lng?: string; store?: boolean } = {}): Pr
         lookupLocalStorage: 'i18nextLng',
         caches: opts.lng || opts.store === false ? [] : ['localStorage'],
       },
-      interpolation: { escapeValue: true },
+      // Every place that shows a translation is plain text, where an escape is read as written ("d&#39;identité"). No string
+      // is parsed as HTML in src/, which tests/utils/i18nInterpolation.test.ts holds.
+      interpolation: { escapeValue: false },
     });
 
   updateHtmlDir();

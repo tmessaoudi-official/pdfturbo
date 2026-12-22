@@ -1,3 +1,4 @@
+import { ownsSession } from '../infra/sessionLock';
 import { clearState, saveState } from '../infra/storage';
 import type { DocumentModel } from './documentModel';
 import type { PDFElement } from '../elements/annotationElement';
@@ -17,6 +18,8 @@ export class SessionManager {
   private _timer: ReturnType<typeof setTimeout> | null = null;
   /** This session has stored a document: only then is a page-less one a document that was undone away. */
   private _stored = false;
+  /** The document whose work was said not to be saved, because another tab saves. */
+  private _unsavedTold: DocumentModel | null = null;
 
   schedule(snapshot: () => SessionSnapshot): void {
     clearTimeout(this._timer ?? undefined);
@@ -31,6 +34,11 @@ export class SessionManager {
         this._stored = false;
         await clearState();
       }
+      return;
+    }
+    if (!(await ownsSession())) {
+      if (this._unsavedTold !== snap.documentModel) snap.errors.warn('toast.sessionInOtherTab');
+      this._unsavedTold = snap.documentModel;
       return;
     }
     this._stored = true;

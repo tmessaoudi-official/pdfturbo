@@ -83,6 +83,7 @@ export class EraserHandler {
     const splits: Array<{ original: ShapeElement; replacements: ShapeElement[] }> = [];
 
     for (const el of pageElements) {
+      if (el.type === 'redaction') continue; // a swipe must not bring back what it hides; Delete still removes it
       if ((el as ShapeElement).shapeType === 'freehand') {
         const s = el as ShapeElement;
         if (s.points.length < 2) { toDelete.push(el); continue; }

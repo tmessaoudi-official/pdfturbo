@@ -781,3 +781,12 @@ eight modes; the QA sweep's phone pass repeats it while viewing and while drawin
   after a scrolled document.
 - Finger sizes for a tablet, which keeps the desktop layout, are the `(pointer: coarse)` block at the end of `modals.css`; the
   phone's are in `phone.css`.
+
+### Eraser and saved session (ruled 2026-12-22)
+
+- The eraser skips `redaction` elements. The eraser and the ink layer each record a step for one swipe; `navigationBinder`
+  joins them (`HistoryManager.joinNewestTwo`).
+- `infra/sessionLock.ts`: the first tab holds a Web Lock for its life. `saveState`, `loadState` and `clearState` do nothing in
+  any other tab, so a new path to the store is covered without asking. A second tab never takes over: it would replace the
+  first one's saved work. The warning comes from `SessionManager`, once per document. In a test, "another tab" is an iframe that
+  loads the modules (`two-tabs.browser.test.ts`); `vi.resetModules` does not give a browser test a second copy.

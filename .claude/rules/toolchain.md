@@ -571,10 +571,10 @@ it is actually about. Whole-file `toContain` over compressed data is a coin flip
 
 ### i18n
 
-Every user-visible string goes through `t()`; `escapeValue: true` is set
-(`i18n.ts:70`) — i18next HTML-escapes interpolated values, so the XSS surface is small.
-Still prefer `textContent` over `innerHTML` for any user/translation data, and never
-disable escaping. The three locale files must stay key-identical (a hook checks this on
+Every user-visible string goes through `t()`. `escapeValue` is **false** (developer ruling 2026-12-22, replacing "never
+disable escaping"): every place that shows a translation is plain text (`textContent`, `setAttribute`), so escaping only
+made people read `d&#39;identité`. What it stood for is held by `tests/utils/i18nInterpolation.test.ts`: `src/` writes no
+string to a place that parses HTML, but for the files it lists with a reason. Keep `textContent`; add no such write. The three locale files must stay key-identical (a hook checks this on
 write). **Arabic review status — STRINGS COMPLETE (2026-07-30):** a native speaker reviewed and validated
 **all 31 keys** that had carried `ar [Unverified]`, across two rounds (15, then a further 16 that the
 first extraction missed: `findReplace.*`, `docxEditor.deleteImage`, `docxToolbar.insertImage`,

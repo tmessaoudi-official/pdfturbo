@@ -558,6 +558,7 @@
     "storageFull": "التخزين ممتلئ — صدِّر PDF لتجنب فقدان العمل",
     "sessionRestored": "تم استعادة الجلسة",
     "sessionRestoreFailed": "تعذر استعادة الجلسة السابقة — بدء جديد",
+    "sessionInOtherTab": "لن يُحفظ عملك هنا: PDFturbo مفتوح في علامة تبويب أو نافذة أخرى. نزّل عملك قبل إغلاق هذه.",
     "sessionNeedsPassword": "لم تُستعد الجلسة لعدم إدخال كلمة مرور ملف PDF — أعد تحميل الصفحة للمحاولة مجددًا",
     "sessionCleared": "تم مسح الجلسة",
     "blankPageInserted": "تم إدراج صفحة فارغة",

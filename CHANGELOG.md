@@ -20,6 +20,11 @@ All notable changes to PDFturbo are documented here. This project follows
   to zoom the whole app, so the buttons left the screen.
 
 ### Changed
+- **The eraser leaves redaction boxes alone.** A swipe that crossed one removed it, and what it hid was back in the export.
+  Everything else it crosses is still erased, and one Undo takes a whole swipe back.
+- **Two tabs no longer overwrite each other.** The first tab open keeps the saved session; another says that its work is
+  not saved, and never replaces or clears the first one's.
+- File names and messages show their real characters: "Relevé d'identité" instead of "Relevé d&#39;identité".
 - The signature dialog's colour box has the editor's colour swatches beside it: the preset colours (white left
   out: it does not show on paper), your recent colours, and a custom colour. A swatch sets the colour of your next
   stroke and of the phone link, and the current colour is marked.

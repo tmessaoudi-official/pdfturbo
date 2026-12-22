@@ -28,6 +28,15 @@ More*, 2020-03-24, webkit.org/blog/10218). So in Safari the saved session, the o
 first use (the "up to 30 / 90 days" in the README) can be gone sooner. Other browsers may also clear site data
 under storage pressure; no claim is made here about any other browser's rule.
 
+**Nothing used on the very first visit is kept for offline use.** The service worker that keeps the fonts, the OCR data,
+pdf.js's data files and the QR scanner starts with the visit after it was installed. Use them once more, online, after
+opening the app again.
+
+**One tab saves.** With the app open in two tabs or windows, the first one keeps the saved session. The other one works, but
+says that its work is not saved, and never reads, replaces or clears what the first one saved. It does not start saving when
+the first one closes: that would replace the first one's work. A browser without the Web Locks API (Safari before 15.4)
+cannot tell, and there the last tab to save still wins.
+
 ---
 
 ## Escape-hatch families (the levers — most ceilings map to one)

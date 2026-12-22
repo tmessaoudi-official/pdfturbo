@@ -216,8 +216,12 @@ export function bindNavigationEvents(app: PDFTurboApp): void {
   document.addEventListener('pointerup', (e) => {
     app.interactionHandler.handlePointerUp(e);
     app.drawingHandler.handlePointerUp(e);
+    // One swipe of the eraser cuts annotations and ink through a handler each: one Undo takes both back.
+    const before = app.historyManager.latest;
     app.eraserHandler.handlePointerUp(e);
+    const erased = app.historyManager.latest;
     app.inkLayerHandler.handlePointerUp(e);
+    if (erased !== before && app.historyManager.latest !== erased) app.historyManager.joinNewestTwo();
   });
   document.addEventListener('pointercancel', (e) => {
     app.interactionHandler.handlePointerCancel(e);

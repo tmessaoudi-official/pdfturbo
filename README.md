@@ -40,7 +40,7 @@ A GitHub Actions workflow (`.github/workflows/deploy.yml`) handles deployment au
 - **Shapes** — arrow, rectangle, ellipse, freehand draw. A filled shape drawn over text **does not hide
   it** — the text underneath stays fully selectable and copyable. To remove content, use **Redaction**
 - **Highlight** — semi-transparent highlight over existing text
-- **Eraser** — erase freehand ink strokes (does not affect annotation elements)
+- **Eraser** — swipe over ink, text, shapes, pictures or notes to erase them; a redaction box stays until you select it and press Delete
 - **Fill bucket** — flood-fill enclosed regions of freehand ink drawings with a chosen colour
 - **Signature pad** — draw a signature on a canvas, then place it anywhere
 - **Sign on your phone** — the PC shows a QR code that opens a signing page on your phone; you sign with your finger, the phone
@@ -88,7 +88,8 @@ A GitHub Actions workflow (`.github/workflows/deploy.yml`) handles deployment au
 - Keyboard shortcuts for all major tools
 - PWA: installable, works offline for the app shell. Files only some documents need — the Arabic font,
   the OCR engine and languages, pdf.js's CJK CMaps, image decoders and colour profile, the QR scanner — are cached
-  the first time they are used, so each needs one online use before it works offline, and then works offline for up to
+  the first time they are used once the app has been opened before (not on the very first visit), so each needs one such
+  online use before it works offline, and then works offline for up to
   90 days after it was downloaded. The phone signing page
   registers no service worker: it needs the network to open, unless the app itself was opened in that phone's browser
   and the signing page was then opened there online (the app's worker keeps that copy for up to 30 days after the page was

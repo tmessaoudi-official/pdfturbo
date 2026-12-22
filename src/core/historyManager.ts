@@ -47,6 +47,11 @@ export class HistoryManager {
     return this.redoStack.length ? null : this.undoStack[this.undoStack.length - 1] ?? null;
   }
 
+  /** The two newest steps are one from here on: one gesture that two tools recorded. */
+  joinNewestTwo(): void {
+    if (this.undoStack.length >= 2) this.undoStack.push(new MacroCmd(this.undoStack.splice(-2)));
+  }
+
   /**
    * Take a text box left empty off the page, without a step of its own: nobody asked for one, and undoing it would only
    * bring the empty box back.
