@@ -25,7 +25,7 @@ import {
 } from '@cantoo/pdf-lib';
 import { isArabicText } from '../shared-kernel/text/script';
 import { arabicCovers, arabicSegmenter, getArabicFont, getLatinFont, shapedShowOps } from './arabicOverlay';
-import { noteUndrawn } from './undrawn';
+import { drawable, isWinAnsi, noteUndrawn } from './undrawn';
 
 /**
  * The height of an Arabic line, in ems. Measured ink runs from 0.89 above the baseline to 0.43 below (`textExtent.ts`):
@@ -41,23 +41,50 @@ function shownText(field: TextualField): string {
   return field instanceof PDFDropdown ? field.getSelected()[0] ?? '' : field.getOptions().join('\n');
 }
 
+/** Whether flatten draws `field` on a page of `exported` (page indices), finding a widget's page as flatten does. */
+function isExported(srcDoc: PDFDocument, field: TextualField, exported: ReadonlySet<number>): boolean {
+  const pages = srcDoc.getPages();
+  return field.acroField.getWidgets().some((widget) => {
+    const named = pages.findIndex(p => p.ref === widget.P());
+    if (named >= 0) return exported.has(named);
+    const ref = srcDoc.context.getObjectRef(widget.dict);
+    const page = ref && srcDoc.findPageForAnnotationRef(ref);
+    return !!page && exported.has(pages.indexOf(page));
+  });
+}
+
 /**
- * Give every field that flatten is about to redraw, and whose value holds Arabic, its appearance in the Arabic font;
- * and record for `outDoc`'s warning every character of a value that will still be drawn as `?`. A field that needs no
- * redraw keeps its own appearance. A combed field (one character per cell) stays with pdf-lib: Arabic letters join.
+ * Give every field that flatten is about to redraw, and whose value pdf-lib would print with a `?`, an appearance that
+ * does not: Arabic in the Arabic font, a hyphen or space Helvetica lacks as the plain one. Record for `outDoc`'s warning
+ * every character that will still be drawn as `?`. A field that needs no redraw keeps its own appearance, and one on no
+ * page of `exported` is left alone: it is not in the file. A combed field (one character per cell) stays in Helvetica:
+ * Arabic letters join.
  */
-export async function prepareFieldAppearances(srcDoc: PDFDocument, form: PDFForm, outDoc: PDFDocument): Promise<void> {
+export async function prepareFieldAppearances(
+  srcDoc: PDFDocument, form: PDFForm, outDoc: PDFDocument, exported: ReadonlySet<number>,
+): Promise<void> {
   for (const field of form.getFields()) {
     if (!(field instanceof PDFTextField || field instanceof PDFDropdown || field instanceof PDFOptionList)) continue;
     if (!field.needsAppearancesUpdate()) continue;
     const text = shownText(field);
+    if ([...text].every(isWinAnsi) || !isExported(srcDoc, field, exported)) continue;
     if (isArabicText(text) && !(field instanceof PDFTextField && field.isCombed())) {
       noteUndrawn(outDoc, text, await arabicCovers(srcDoc));
       await drawArabicValue(srcDoc, field);
     } else {
       noteUndrawn(outDoc, text);
+      if (drawable(text) !== text) drawPlainValue(form, field);
     }
   }
+}
+
+/** pdf-lib's own appearance, except that its font measures and draws the {@link drawable} form of the value. */
+function drawPlainValue(form: PDFForm, field: TextualField): void {
+  const font = form.getDefaultFont();
+  const standIn = Object.create(font) as PDFFont;
+  standIn.widthOfTextAtSize = (text, size) => font.widthOfTextAtSize(drawable(text), size);
+  standIn.encodeText = text => font.encodeText(drawable(text));
+  field.updateAppearances(standIn);
 }
 
 /**

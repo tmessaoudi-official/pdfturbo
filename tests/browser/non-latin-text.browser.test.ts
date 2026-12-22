@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorkerShimUrl from '../../src/utils/pdf-worker-shim?worker&url';
-import { PDFDocument } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFName } from '@cantoo/pdf-lib';
 import { ExportService, type IExportContext } from '../../src/export/exportService';
 import type { PDFElement } from '../../src/elements/annotationElement';
 import { TextElement } from '../../src/elements/textElement';
@@ -27,6 +27,8 @@ interface Case {
   bates?: object;
   source?: Uint8Array;
   formValues?: Record<string, string>;
+  /** Which page of `source` is exported (default 1); any other counts as deleted. */
+  sourcePage?: number;
 }
 
 /** Export through the real service; the text pdf.js reads back (left to right, per line), the ink, and the warnings. */
@@ -37,7 +39,7 @@ async function run(c: Case) {
     documentModel: {
       pageCount: 1, currentPageIndex: 0,
       pages: [c.source
-        ? { id: 'p1', sourcePdfId: 's', sourcePageNum: 1, rotation: 0 }
+        ? { id: 'p1', sourcePdfId: 's', sourcePageNum: c.sourcePage ?? 1, rotation: 0 }
         : { id: 'p1', sourcePdfId: 'blank', sourcePageNum: 0, rotation: 0, blankWidth: W, blankHeight: H }],
       sourcePdfs: new Map(c.source ? [['s', { bytes: c.source }]] : []),
       watermark: { enabled: false, ...c.watermark }, bates: { enabled: false, ...c.bates },
@@ -192,5 +194,52 @@ describe('what no bundled font can draw is said', () => {
     const r = await run({ elements: [te, new CommentElement(20, 100, 'p1', { text: 'Zoé\u200e\nok' })] });
     expect(undrawn(r)).toEqual([]);
     expect(r.text).not.toContain('?');
+  });
+
+  it.each([[1, []], [2, ['Ł']]])('a form value counts only when its page is exported (page %i)', async (sourcePage, said) => {
+    const doc = await PDFDocument.create({ updateMetadata: false });
+    const [one, two] = [doc.addPage([W, H]), doc.addPage([W, H])];
+    doc.getForm().createTextField('one').addToPage(one, { x: 20, y: 300, width: 200, height: 24 });
+    doc.getForm().createTextField('two').addToPage(two, { x: 20, y: 300, width: 200, height: 24 });
+    const r = await run({ source: await doc.save(), sourcePage, formValues: { one: 'Jean', two: 'Łukasz' } });
+    expect(r.text).toContain(sourcePage === 1 ? 'Jean' : 'ukasz');
+    expect(undrawn(r)).toEqual(said);
+  });
+
+  it('a field on both pages counts when either is exported, and one whose widget names no page is still found', async () => {
+    const doc = await PDFDocument.create({ updateMetadata: false });
+    const [one, two] = [doc.addPage([W, H]), doc.addPage([W, H])];
+    const both = doc.getForm().createTextField('both');
+    both.addToPage(one, { x: 20, y: 300, width: 200, height: 24 });
+    both.addToPage(two, { x: 20, y: 300, width: 200, height: 24 });
+    for (const w of both.acroField.getWidgets()) w.dict.delete(PDFName.of('P'));
+    const source = await doc.save();
+    expect(undrawn(await run({ source, sourcePage: 1, formValues: { both: 'Łukasz' } }))).toEqual(['Ł']);
+    expect(undrawn(await run({ source, sourcePage: 2, formValues: { both: 'Łukasz' } }))).toEqual(['Ł']);
+  });
+});
+
+describe('a hyphen or a space of another kind, as pasted from Word, is printed as the plain one', () => {
+  const typed = 'non\u2011breaking well\u2010known 12\u202f500 a\u2009b', printed = 'non-breaking well-known 12 500 a b';
+  it.each<[string, () => Promise<Case>]>([
+    ['a text box', () => Promise.resolve({ elements: [Object.assign(new TextElement(20, 20, 'p1', { width: 300, height: 30 }), { text: typed })] })],
+    ['a note', () => Promise.resolve({ elements: [new CommentElement(20, 20, 'p1', { text: typed, width: 300 })] })],
+    ['a form value', async () => ({
+      source: await formPdf((f, p) => f.createTextField('a').addToPage(p, { x: 20, y: 300, width: 300, height: 24 })), formValues: { a: typed },
+    })],
+    ['a form value holding an invisible character', async () => ({
+      source: await formPdf((f, p) => f.createTextField('a').addToPage(p, { x: 20, y: 300, width: 300, height: 24 })), formValues: { a: `\u200b${typed}\u200e` },
+    })],
+  ])('%s', async (_name, make) => {
+    const r = await run(await make());
+    expect(r.text.replace(/\u00a0/g, ' ')).toBe(printed);
+    expect(undrawn(r)).toEqual([]);
+  });
+
+  it('in the Latin part of an Arabic line', async () => {
+    const te = Object.assign(new TextElement(20, 20, 'p1', { width: 300, height: 30 }), { text: 'رقم A\u202fB well\u2010known' });
+    const r = await run({ elements: [te] });
+    expect(r.text).not.toContain('?');
+    expect(undrawn(r)).toEqual([]);
   });
 });

@@ -20,6 +20,17 @@ export function dropInvisible(text: string): string {
   return text.replace(INVISIBLE, '');
 }
 
+/**
+ * `text` as Helvetica draws it: no invisible characters, and the hyphens and spaces WinAnsi lacks (pasted from Word, or
+ * a French thousands separator) as the plain one that looks the same. Never longer than `text`.
+ */
+export function drawable(text: string): string {
+  return dropInvisible(text)
+    .replace(/[\u2010\u2011]/g, '-')
+    .replace(/[\u2007\u202f]/g, '\u00a0') // the two that do not break a line
+    .replace(/[\u2000-\u200a\u205f\u3000]/g, ' ');
+}
+
 /** True for a character Helvetica (WinAnsi) can draw. */
 export function isWinAnsi(ch: string): boolean {
   return !hasNonWinAnsi(ch);
@@ -27,7 +38,7 @@ export function isWinAnsi(ch: string): boolean {
 
 /** Record every character of `text` that `covered` (default: WinAnsi) rejects. */
 export function noteUndrawn(doc: PDFDocument, text: string, covered: (ch: string) => boolean = isWinAnsi): void {
-  for (const ch of dropInvisible(text)) {
+  for (const ch of drawable(text)) {
     if (/[\b\v\u0085\u2028\u2029]/.test(ch) || covered(ch)) continue; // drawText strips or spaces these itself
     let set = _undrawn.get(doc);
     if (!set) { set = new Set(); _undrawn.set(doc, set); }

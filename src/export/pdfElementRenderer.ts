@@ -9,7 +9,7 @@ import type { CommentElement } from '../elements/commentElement';
 import { dataUrlToUint8Array } from '../utils/binaryUtils';
 import { transformPoint, hexToRgbValues, cosSinDeg } from '../utils/geometry';
 import { drawArabicLine, drawOverlayLine, overlayMeasurer } from './arabicOverlay';
-import { dropInvisible, noteUndrawn } from './undrawn';
+import { drawable, noteUndrawn } from './undrawn';
 import { isArabicText } from '../shared-kernel/text/script';
 import { drawStyledTextLine, hasAdvancedText } from './styledText';
 import { arabicAlign, layoutTextLines } from './textLayout';
@@ -462,7 +462,7 @@ async function renderComment(element: PDFElement, ctx: PdfRenderCtx, hlp: Render
   page.drawRectangle({ x: a.x, y: a.y, width: ew, height: eh, color: rgb(col.r, col.g, col.b), opacity: 0.85, borderColor: rgb(0.5, 0.5, 0.5), borderWidth: 1, ...(pdfRotVal ? { rotate: pdfRotVal } : {}) });
   const typed = clampCommentText(ce.text ?? '');
   const arabic = isArabicText(typed);
-  const text = arabic ? typed : dropInvisible(typed); // Arabic needs its joiners until it is shaped
+  const text = arabic ? typed : drawable(typed); // Arabic needs its joiners until it is shaped
   if (!text) return;
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
   // Upright in the editor's frame, so it wraps at the DISPLAY width and turns with the box.

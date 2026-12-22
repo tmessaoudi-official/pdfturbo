@@ -597,7 +597,7 @@
     "extractDone": "{{count}} page(s) extraite(s)",
     "extractNoPages": "Aucune page valide dans cette plage",
     "formValueDropped": "{{count}} valeur(s) de formulaire ne correspondai(en)t à aucune option du champ et ont été ignorée(s)",
-    "charsNotDrawn": "Aucune police intégrée ne contient ces caractères, ils sont imprimés « ? » : {{chars}}",
+    "charsNotDrawn": "Ces caractères n'ont pas pu être dessinés et sont imprimés « ? » : {{chars}}",
     "tableExtracted": "Tableau extrait — {{rows}} lignes × {{cols}} colonnes",
     "flattenDone": "Aplati — champs de formulaire et annotations intégrés dans une copie statique",
     "flattenAnnotationsSkipped": "{{count}} annotation(s) sans apparence à dessiner, laissée(s) telle(s) quelle(s)",

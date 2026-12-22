@@ -914,7 +914,8 @@ export class ExportService {
             if (!applyFormFieldValue(form, fieldName, value)) droppedFields.push(fieldName);
           }
         }
-        await prepareFieldAppearances(srcDoc, form, pdfDoc);
+        const exported = new Set(docPages.filter(p => p.sourcePdfId === id).map(p => p.sourcePageNum - 1));
+        await prepareFieldAppearances(srcDoc, form, pdfDoc, exported);
         form.flatten();
       }
       // B1: surface silently-dropped form values once, rather than losing them

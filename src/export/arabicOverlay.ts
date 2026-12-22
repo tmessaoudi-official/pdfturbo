@@ -76,7 +76,7 @@ import { mirrorForDisplay, visualRuns } from '../utils/bidi';
 import { cosSinDeg } from '../utils/geometry';
 import { isArabicText } from '../shared-kernel/text/script';
 import { alignedStart, type LineAlign } from './textLayout';
-import { dropInvisible, isWinAnsi, noteUndrawn } from './undrawn';
+import { drawable, dropInvisible, isWinAnsi, noteUndrawn } from './undrawn';
 
 const _fontCache = new WeakMap<PDFDocument, Promise<PDFFont>>();
 let _notoBytes: Promise<Uint8Array> | null = null;
@@ -372,7 +372,8 @@ function notoLtrSeg(arFont: PDFFont, text: string, size: number, cs: number, hs:
 }
 
 /** A stretch drawn in Helvetica, measured the way the bake draws it. pdf-lib writes `?` for what WinAnsi lacks. */
-function latinSeg(latFont: PDFFont, text: string, size: number): Seg {
+function latinSeg(latFont: PDFFont, typed: string, size: number): Seg {
+  const text = drawable(typed);
   return { text, useLatin: true, hex: '', width: latFont.widthOfTextAtSize(text, size) };
 }
 
@@ -437,7 +438,7 @@ export async function arabicSegmenter(pdfDoc: PDFDocument): Promise<(text: strin
  * Arabic bake's own measure for one with. The Arabic font is loaded only when `text` holds some.
  */
 export async function overlayMeasurer(pdfDoc: PDFDocument, font: PDFFont, text: string): Promise<(line: string, size: number) => number> {
-  const plain = (line: string, size: number) => font.widthOfTextAtSize(dropInvisible(line), size);
+  const plain = (line: string, size: number) => font.widthOfTextAtSize(drawable(line), size);
   if (!isArabicText(text)) return plain;
   const segs = await arabicSegmenter(pdfDoc);
   return (line, size) => (isArabicText(line) ? segs(line, size).reduce((s, r) => s + r.width, 0) : plain(line, size));
@@ -460,7 +461,7 @@ export interface OverlayLineOpts {
 export async function drawOverlayLine(pdfDoc: PDFDocument, page: PDFPage, text: string, opts: OverlayLineOpts): Promise<void> {
   if (!isArabicText(text)) {
     noteUndrawn(pdfDoc, text);
-    page.drawText(dropInvisible(text), opts);
+    page.drawText(drawable(text), opts);
     return;
   }
   const { red: r, green: g, blue: b } = opts.color;

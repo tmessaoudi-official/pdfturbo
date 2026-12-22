@@ -11,7 +11,7 @@ import type { TextElement } from '../elements/textElement';
 import { applyListMarkers } from '../utils/listMarkers';
 import { isArabicText } from '../utils/flowDoc';
 import { effectiveLineWidth, justifyWordSpacing } from './styledText';
-import { dropInvisible } from './undrawn';
+import { drawable } from './undrawn';
 
 export type LineAlign = 'left' | 'center' | 'right';
 
@@ -68,8 +68,8 @@ export function layoutTextLines(te: TextLayoutInput, font: WidthMeasurer, advanc
   const out: LaidLine[] = [];
   for (let i = 0; i < lines.length; i++) {
     const arabic = isArabicText(lines[i]);
-    // A zero-width character has no ink and would be drawn as `?`; an Arabic line keeps its own, they order and join it.
-    const line = arabic ? lines[i] : dropInvisible(lines[i]);
+    // An Arabic line keeps its invisible characters: they order and join it.
+    const line = arabic ? lines[i] : drawable(lines[i]);
     if (!line) continue;
     // 0.9 = measured Arial fontBoundingBoxAscent/fontSize ratio (avg across 8–72px);
     // aligns PDF baseline with the browser's CSS text baseline. Max residual error < 0.6pt.
