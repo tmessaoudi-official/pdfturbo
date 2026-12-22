@@ -127,6 +127,32 @@ describe('SigningHandler.sign — narrow ISigningContext (M2 #18)', () => {
   });
 });
 
+describe('another document opened while one is being signed', () => {
+  it('the file keeps the name and the drawn signature of the document that was signed', async () => {
+    vi.clearAllMocks();
+    globalThis.URL.createObjectURL = vi.fn().mockReturnValue('blob:x');
+    globalThis.URL.revokeObjectURL = vi.fn();
+    const ui = makeUi();
+    ui.signSourceGenerate.checked = true;
+    ui.signGenCN.value = 'Jean'; ui.signGenPassword.value = 'pw';
+    const { ctx, assemblePdfBytes } = makeCtx(ui);
+    const app = ctx as { currentFilename: string; currentSignature: string | null };
+    app.currentSignature = `data:image/png;base64,${btoa('A')}`;
+    preflightMock.mockResolvedValue(undefined);
+    generateMock.mockResolvedValue({ p12: new Uint8Array([5]), pem: 'PEM' });
+    signMock.mockResolvedValue({ bytes: new Uint8Array([9]), signerCommonName: 'CN=Jean' });
+    assemblePdfBytes.mockImplementation(() => {
+      app.currentFilename = 'other.pdf'; app.currentSignature = `data:image/png;base64,${btoa('B')}`;
+      return Promise.resolve(new Uint8Array([1]));
+    });
+    const names: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download); });
+    try { await new SigningHandler(ctx).runSignFlow(); } finally { click.mockRestore(); }
+    expect(names).toEqual(['Jean.p12', 'Jean.pem', 'doc-signed.pdf']);
+    expect(JSON.stringify(signMock.mock.calls[0][1])).toContain(JSON.stringify(new Uint8Array([65])));
+  });
+});
+
 describe('SigningHandler.runSignFlow — orchestration moved out of the god-class (M2 #19)', () => {
   beforeEach(() => {
     vi.clearAllMocks();

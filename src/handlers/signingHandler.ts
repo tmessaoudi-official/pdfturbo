@@ -174,6 +174,8 @@ export class SigningHandler {
     source: { cn: string; genPw: string } | { certFile: File }, stopped: () => boolean,
   ): Promise<void> {
     const ui = this.app.ui;
+    // The document being signed can be replaced during the waits below: its name and drawn signature are read now.
+    const fileName = this._signedName(), drawn = this.app.currentSignature;
     // Parse placement ONCE; reused for both the preflight and the signer form.
     const page1 = parseInt(ui.signPage.value, 10) || 1;
     const rect = {
@@ -246,8 +248,8 @@ export class SigningHandler {
         location: ui.signLocation.value,
         name: genName ?? ui.signName.value,
         // F-C: embed the drawn signature (✍) if one exists and wasn't removed.
-        appearanceImage: dataUrlToBytes(this.app.currentSignature),
-      }, assembled, stopped);
+        appearanceImage: dataUrlToBytes(drawn),
+      }, assembled, stopped, fileName);
       if (stopped()) return;
       this.app.closeSignModal();
       this.app.reportError.info('toast.signed', { name: signedCn ?? '' });
@@ -289,10 +291,11 @@ export class SigningHandler {
    *   it can preflight the SAME bytes before cert generation (S-FLOW) without
    *   re-running `assemblePdfBytes()`. Omitted callers assemble here.
    * @param stopped  Asked once the file is signed: true drops it instead of downloading it.
+   * @param fileName  The download's name; omitted, it is read here, before the first wait.
    * @returns the signer common name (CN) on success.
    * @throws {import('../signing').SignError} on any validation/crypto failure.
    */
-  async sign(form: SignFormInput, preassembled?: Uint8Array, stopped?: () => boolean): Promise<string | undefined> {
+  async sign(form: SignFormInput, preassembled?: Uint8Array, stopped?: () => boolean, fileName = this._signedName()): Promise<string | undefined> {
     try {
       const assembled = preassembled ?? (await this.app.assemblePdfBytes());
       const { bytes, signerCommonName } = await new PdfSigner().sign(
@@ -300,7 +303,7 @@ export class SigningHandler {
         buildSignOptions(form),
       );
       if (stopped?.()) return undefined;
-      this._download(bytes, this._signedName());
+      this._download(bytes, fileName);
       return signerCommonName;
     } finally {
       form.p12.fill(0); // scrub cert material from memory
