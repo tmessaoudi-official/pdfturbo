@@ -87,6 +87,18 @@ describe('Arabic overlay — mirrored brackets and list markers (row 25, D17)', 
     expect(visual(d)).toBe('[(A)]');
   });
 
+  // The bracket pair decides the order (UAX#9 N0), so the line must be ordered BEFORE its brackets are mirrored: mirrored
+  // first, the last one was a stray and jumped to the right end of a line that starts in Latin.
+  it.each([
+    ['Note: مرحبا (نعم)', 'Note:(A)A'],
+    ['Note: مرحبا [نعم (لا) هنا]', 'Note:[A(A)A]A'],
+    ['Total (المجموع): 12', 'Total(A):12'],
+  ])('brackets in Arabic after a Latin start stay round their words: %s', async (text, want) => {
+    const d = await draw(text);
+    expect(noNul(d)).toBe(true);
+    expect(visual(d)).toBe(want);
+  });
+
   it('a bullet marker is drawn, at the right end', async () => {
     const d = await draw('• مرحبا');
     expect(noNul(d)).toBe(true);

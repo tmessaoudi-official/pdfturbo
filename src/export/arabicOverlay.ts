@@ -27,7 +27,7 @@
  * Mixed Arabic + Latin/digit lines get char-level bidi via the shared UAX#9 engine
  * (visualRuns in utils/bidi → drawBidiLine): the engine resolves embedding levels and
  * returns runs already in visual L→R order, each drawn with its own font (Noto vs
- * Helvetica). Brackets and guillemets at an RTL level are mirrored first (UAX#9 L4 —
+ * Helvetica). Brackets and guillemets at an RTL level are mirrored (UAX#9 L4 —
  * fontkit draws a glyph as given), and a character Noto has no glyph for — `( ) [ ] •`,
  * `-`, `%` — is drawn in Helvetica instead of as a `.notdef` box (limits row 25, D17).
  * Numbers read left to right even inside Arabic (UAX#9), so a line with Arabic-Indic or Persian digits is segmented
@@ -72,7 +72,7 @@ import {
 // Vite resolves ?url to the bundled asset URL. MUST be a TTF/OTF (see header note):
 // the WOFF of this font is mis-embedded by fontkit/pdf-lib (glyphs render blank).
 import notoNaskhUrl from '../assets/fonts/NotoNaskhArabic-Regular.ttf?url';
-import { mirrorForDisplay, visualRuns } from '../utils/bidi';
+import { displayRuns, mirrorForDisplay, visualRuns } from '../utils/bidi';
 import { cosSinDeg } from '../utils/geometry';
 import { isArabicText } from '../shared-kernel/text/script';
 import { alignedStart, type LineAlign } from './textLayout';
@@ -383,7 +383,7 @@ export interface Seg { text: string; useLatin: boolean; hex: string; width: numb
  * Split a line into segments in visual L→R order and measure each one exactly as {@link drawBidiLine}
  * draws it. Shared with {@link measureArabicLine} so the redaction drop tests the width that is drawn.
  *
- * The text is mirrored first (UAX#9 L4, {@link mirrorForDisplay}); `visualRuns` then orders it. An LTR run is drawn
+ * `displayRuns` orders the text, then mirrors its brackets (UAX#9 L4). An LTR run is drawn
  * in Helvetica, except the characters WinAnsi lacks and Noto has (Arabic-Indic and Persian digits), which split off
  * into Noto pieces in the same left-to-right order. An RTL run is drawn in Noto, except the characters Noto lacks:
  * those split off into Helvetica pieces. Inside an RTL run
@@ -394,7 +394,7 @@ export interface Seg { text: string; useLatin: boolean; hex: string; width: numb
  */
 function measureBidiRuns(arFont: PDFFont, latFont: PDFFont, text: string, size: number, cs: number, hs: number): Seg[] {
   const covered = coverageOf(arFont);
-  return visualRuns(mirrorForDisplay(text)).flatMap((r): Seg[] => {
+  return displayRuns(text).flatMap((r): Seg[] => {
     const pieces: Array<{ text: string; latin: boolean }> = [];
     for (const ch of r.text) {
       const noto = covered.has(ch.codePointAt(0) ?? 0);

@@ -38,8 +38,9 @@ export function logicalToVisual(text: string, base: BidiBase = 'auto'): string {
 /**
  * UAX#9 rule L4 on LOGICAL text: every Bidi_Mirrored character that resolves to an odd (RTL) embedding
  * level is replaced by its mirror (`(` ↔ `)`, `«` ↔ `»`), so a renderer that draws glyphs as given —
- * fontkit does not apply mirroring — shows the shape a bidi-aware viewer shows. Mirrored pairs share
- * their bidi class, so the result resolves to the SAME levels as the input. Unchanged on a throw.
+ * fontkit does not apply mirroring — shows the shape a bidi-aware viewer shows. Do not order the result: a swapped
+ * pair is no pair to UAX#9 N0, so its levels can differ from the input's. {@link displayRuns} orders and mirrors.
+ * Unchanged on a throw.
  */
 export function mirrorForDisplay(text: string, base: BidiBase = 'auto'): string {
   if (!text) return text;
@@ -182,8 +183,7 @@ export interface BidiVisualRun {
  * Logical text → runs in visual left-to-right order. Uses bidi-js reordered indices to
  * place runs; each run's `text` is rebuilt in LOGICAL order so the overlay can shape an
  * Arabic run with fontkit (which itself emits visual glyphs) and draw an LTR run directly.
- * The overlay mirrors brackets BEFORE calling this ({@link mirrorForDisplay}); the levels are
- * the same, so the runs are too.
+ * Brackets are as typed; {@link displayRuns} is the one to draw.
  */
 export function visualRuns(text: string, base: BidiBase = 'auto'): BidiVisualRun[] {
   if (!text) return [];
@@ -209,4 +209,9 @@ export function visualRuns(text: string, base: BidiBase = 'auto'): BidiVisualRun
   } catch {
     return [{ text, rtl: false }];
   }
+}
+
+/** {@link visualRuns} as they are drawn: the Bidi_Mirrored characters of each right-to-left run are mirrored (UAX#9 L4). */
+export function displayRuns(text: string, base: BidiBase = 'auto'): BidiVisualRun[] {
+  return visualRuns(text, base).map(r => (r.rtl ? { ...r, text: Array.from(r.text, ch => mirroredChar(ch) ?? ch).join('') } : r));
 }
