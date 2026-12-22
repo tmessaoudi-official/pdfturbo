@@ -134,3 +134,24 @@ describe('an emptied text box is removed through the history (core-2)', () => {
     expect(app.elements.map(e => (e as TextElement).text)).toContain('typed');
   });
 });
+
+describe('one colour drag is one undo step (core-9)', () => {
+  it('60 picker events after a delete leave the delete undoable', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    const gone = place(textBox(p, 'gone'));
+    const el = place(textBox(p, 'kept'));
+    app.removeElement(gone.id);
+    for (let i = 0; i < 60; i++) {
+      app.ui.colorInput.value = `#0000${i.toString(16).padStart(2, '0')}`;
+      app.ui.colorInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    expect(el.color).toBe('#00003b');
+    app.undo();
+    expect(el.color).toBe('#000000');
+    app.redo();
+    expect(el.color).toBe('#00003b');
+    app.undo(); app.undo();
+    expect(texts()).toEqual(['gone', 'kept']);
+  });
+});
+

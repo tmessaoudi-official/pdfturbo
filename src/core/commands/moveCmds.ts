@@ -16,6 +16,8 @@ export class MoveResizeCmd implements Command {
     const live = this.elements.find(e => e.id === this.el.id) ?? _warnMissing('MoveResizeCmd', this.el.id, this.el);
     Object.assign(live, this.before);
   }
+  /** Move the step's end state: one live control (a colour drag) is one step, from the value it started at. */
+  amend(after: Record<string, unknown>): void { this.after = after; }
 }
 
 /**

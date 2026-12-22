@@ -911,3 +911,70 @@ describe('FormattingService links', () => {
     expect(dst.linkUrl).toBeUndefined();
   });
 });
+
+// core-9: a picker or a slider fires `input` on every move of the pointer; one drag is one undo step.
+describe('FormattingService — a live control is one undo step per run', () => {
+  const steps = (h: HistoryManager) => { let n = 0; while (h.undo()) n++; return n; };
+  function shapeCtx() {
+    const el = new ShapeElement('rect', 0, 0, 10, 10, 'p1');
+    const ctx = makeCtx(el);
+    ctx.elements.push(el);
+    return { el, ctx, svc: new FormattingService(ctx) };
+  }
+
+  it.each<[string, (s: FormattingService, i: number) => void]>([
+    ['background', (s, i) => s.setTextBackground(`#00000${i}`)],
+    ['opacity', (s, i) => s.setTextOpacity(1 - i / 10)],
+    ['character spacing', (s, i) => s.setCharSpacing(i)],
+    ['horizontal scale', (s, i) => s.setHorizontalScale(100 + i)],
+    ['outline', (s, i) => s.setTextStroke(i)],
+    ['colour', (s, i) => s.setElementColor(`#00000${i}`)],
+  ])('%s', (_n, drag) => {
+    const { svc, te, history, ctx } = makeTextCtx();
+    ctx.elements.push(te);
+    const start = JSON.stringify(te);
+    for (let i = 1; i < 9; i++) drag(svc, i);
+    expect(steps(history)).toBe(1);
+    expect(JSON.stringify(te)).toBe(start);
+  });
+
+  it('shape fill and stroke are separate steps', () => {
+    const { svc, ctx } = shapeCtx();
+    svc.setFillColor('#111111'); svc.setFillColor('#222222');
+    svc.setElementColor('#333333'); svc.setElementColor('#444444');
+    expect(steps(ctx.historyManager)).toBe(2);
+  });
+
+  it('redaction colour', () => {
+    const re = new RedactionElement(0, 0, 10, 10, 'p1');
+    const ctx = makeCtx(re);
+    ctx.elements.push(re);
+    const svc = new FormattingService(ctx);
+    svc.setRedactColor('#111111'); svc.setRedactColor('#222222');
+    expect(steps(ctx.historyManager)).toBe(1);
+  });
+
+  it('a pause, or another step in between, starts a new one', () => {
+    vi.useFakeTimers();
+    try {
+      const { svc, ctx } = shapeCtx();
+      svc.setFillColor('#111111');
+      vi.advanceTimersByTime(600);
+      svc.setFillColor('#222222'); // after a pause
+      svc.setShapeStrokeWidth(5);
+      svc.setFillColor('#333333'); // after another step
+      expect(steps(ctx.historyManager)).toBe(4);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('an undone run is not written to again: the next change is its own step', () => {
+    const { svc, el, ctx } = shapeCtx();
+    svc.setFillColor('#111111');
+    ctx.historyManager.undo();
+    svc.setFillColor('#222222');
+    ctx.historyManager.undo();
+    expect(el.fillColor).toBeUndefined();
+    ctx.historyManager.redo();
+    expect(el.fillColor).toBe('#222222');
+  });
+});

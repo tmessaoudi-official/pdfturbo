@@ -25,7 +25,30 @@ export class FormattingService {
   private _noFill = true;
   private _copiedTextStyle: Record<string, unknown> | null = null;
 
+  /** The step the live control being dragged is writing to. */
+  private _live: { cmd: MoveResizeCmd; elementId: number; props: string; at: number } | null = null;
+
   constructor(private readonly _ctx: IFormattingContext) {}
+
+  /**
+   * Record a change from a control that fires on every `input` — a colour picker or a slider being dragged. A run of
+   * them on one element and property is ONE step, as a run of typing is (the same 500 ms): one step per event filled
+   * the 50-step history in a single drag and pushed out everything before it.
+   */
+  private _recordLive(el: PDFElement, before: Record<string, unknown>, after: Record<string, unknown>): void {
+    const { historyManager, elements } = this._ctx;
+    const props = Object.keys(after).join();
+    const run = this._live;
+    const now = Date.now();
+    if (run && run.elementId === el.id && run.props === props && now - run.at < 500 && historyManager.latest === run.cmd) {
+      run.cmd.amend(after);
+      run.at = now;
+      return;
+    }
+    const cmd = new MoveResizeCmd(elements, el, before, after);
+    historyManager.record(cmd);
+    this._live = { cmd, elementId: el.id, props, at: now };
+  }
 
   get effectiveFillColor(): string | undefined {
     return this._noFill ? undefined : this._ctx.ui.fillColorInput.value;
@@ -145,14 +168,14 @@ export class FormattingService {
       const te = this._ctx.selectedElement as TextElement;
       const before = { color: te.color };
       te.color = value;
-      this._ctx.historyManager.record(new MoveResizeCmd(this._ctx.elements, te, before, { color: value }));
+      this._recordLive(te, before, { color: value });
       this._ctx.rebuildElementLayer();
       this._ctx.autosave();
     } else if (this._ctx.selectedElement?.type === 'shape') {
       const she = this._ctx.selectedElement as ShapeElement;
       const before = { strokeColor: she.strokeColor };
       she.strokeColor = value;
-      this._ctx.historyManager.record(new MoveResizeCmd(this._ctx.elements, she, before, { strokeColor: value }));
+      this._recordLive(she, before, { strokeColor: value });
       this._ctx.rebuildElementLayer();
       this._ctx.autosave();
     } else if (this._ctx.selectedElement?.type === 'redaction') {
@@ -160,7 +183,7 @@ export class FormattingService {
       const before = { color: re.color };
       re.color = value;
       this._ctx.ui.redactColorInput.value = value;
-      this._ctx.historyManager.record(new MoveResizeCmd(this._ctx.elements, re, before, { color: value }));
+      this._recordLive(re, before, { color: value });
       this._ctx.rebuildElementLayer();
       this._ctx.autosave();
     }
@@ -191,7 +214,7 @@ export class FormattingService {
       const she = this._ctx.selectedElement as ShapeElement;
       const before = { fillColor: she.fillColor };
       she.fillColor = value;
-      this._ctx.historyManager.record(new MoveResizeCmd(this._ctx.elements, she, before, { fillColor: value }));
+      this._recordLive(she, before, { fillColor: value });
       this._ctx.rebuildElementLayer();
       this._ctx.autosave();
     }
@@ -202,7 +225,7 @@ export class FormattingService {
     const re = this._ctx.selectedElement as RedactionElement;
     const before = { color: re.color };
     re.color = value;
-    this._ctx.historyManager.record(new MoveResizeCmd(this._ctx.elements, re, before, { color: value }));
+    this._recordLive(re, before, { color: value });
     this._ctx.rebuildElementLayer();
     this._ctx.autosave();
   }
@@ -264,7 +287,7 @@ export class FormattingService {
     const o = Math.min(1, Math.max(0, v));
     const before = { opacity: te.opacity };
     te.opacity = o;
-    this._ctx.historyManager.record(new MoveResizeCmd(this._ctx.elements, te, before, { opacity: o }));
+    this._recordLive(te, before, { opacity: o });
     this._ctx.rebuildElementLayer();
     this._ctx.autosave();
   }
@@ -274,7 +297,7 @@ export class FormattingService {
     const te = this._ctx.selectedElement as TextElement;
     const before = { backgroundColor: te.backgroundColor };
     te.backgroundColor = value;
-    this._ctx.historyManager.record(new MoveResizeCmd(this._ctx.elements, te, before, { backgroundColor: value }));
+    this._recordLive(te, before, { backgroundColor: value });
     this._ctx.rebuildElementLayer();
     this._ctx.autosave();
   }
@@ -297,7 +320,7 @@ export class FormattingService {
     const w = Math.min(10, Math.max(0, Number.isFinite(width) ? width : 0));
     const before = { strokeWidth: te.strokeWidth };
     te.strokeWidth = w;
-    this._ctx.historyManager.record(new MoveResizeCmd(this._ctx.elements, te, before, { strokeWidth: w }));
+    this._recordLive(te, before, { strokeWidth: w });
     this._ctx.rebuildElementLayer();
     this._ctx.autosave();
   }
@@ -307,7 +330,7 @@ export class FormattingService {
     const te = this._ctx.selectedElement as TextElement;
     const before = { strokeWidth: te.strokeWidth };
     te.strokeWidth = undefined;
-    this._ctx.historyManager.record(new MoveResizeCmd(this._ctx.elements, te, before, { strokeWidth: undefined }));
+    this._recordLive(te, before, { strokeWidth: undefined });
     this._ctx.rebuildElementLayer();
     this._ctx.autosave();
   }
@@ -318,7 +341,7 @@ export class FormattingService {
     const v = Math.min(20, Math.max(-5, Number.isFinite(pt) ? pt : 0));
     const before = { charSpacing: te.charSpacing };
     te.charSpacing = v;
-    this._ctx.historyManager.record(new MoveResizeCmd(this._ctx.elements, te, before, { charSpacing: v }));
+    this._recordLive(te, before, { charSpacing: v });
     this._ctx.rebuildElementLayer();
     this._ctx.autosave();
   }
@@ -329,7 +352,7 @@ export class FormattingService {
     const v = Math.min(200, Math.max(50, Number.isFinite(pct) ? pct : 100));
     const before = { horizontalScale: te.horizontalScale };
     te.horizontalScale = v;
-    this._ctx.historyManager.record(new MoveResizeCmd(this._ctx.elements, te, before, { horizontalScale: v }));
+    this._recordLive(te, before, { horizontalScale: v });
     this._ctx.rebuildElementLayer();
     this._ctx.autosave();
   }
