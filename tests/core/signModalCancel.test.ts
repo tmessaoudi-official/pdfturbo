@@ -23,6 +23,7 @@ function openDialog() {
   a.assemblePdfBytes = () => new Promise((resolve) => { answer = resolve; });
   a._focusTrapService = { getCleanup: () => null, setCleanup: vi.fn() };
   a._exportPassword = null;
+  a._signatureManager = { currentSignature: null };
   a._signingHandler = new SigningHandler(app);
   return { app, ui, assembled: () => answer(new Uint8Array([1, 2, 3])) };
 }
