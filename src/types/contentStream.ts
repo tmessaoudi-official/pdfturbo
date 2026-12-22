@@ -37,6 +37,7 @@ export interface TextOpInfo {
   /** Text origin in page user space (PDF coords, baseline), CTM-transformed. */
   origin: { x: number; y: number };
   fontKey: string;
+  /** Glyph size in the stream's user space: the `Tf` size through the text matrix and the CTM, never negative. */
   fontSize: number;
   /**
    * Raw PDF fill color ops string captured from the content stream, e.g.:

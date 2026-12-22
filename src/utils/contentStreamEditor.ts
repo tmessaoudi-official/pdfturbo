@@ -959,144 +959,148 @@ function translateMatrix(tx: number, ty: number, m: Matrix): Matrix {
 
 const SHOW_OPS = new Set(['Tj', 'TJ', "'", '"']);
 
+/** The graphics state `q` saves and `Q` restores, as far as an edit needs it. */
+interface GraphicsState {
+  ctm: Matrix;
+  fontKey: string;
+  fontSize: number;
+  leading: number;
+  renderMode: number;
+  charSpacing: number;
+  wordSpacing: number;
+  hScale: number;
+  textRise: number;
+  fillColor?: string;
+  strokeColor?: string;
+  lineWidth?: number;
+  extGStateName?: string;
+  dashPattern?: string;
+  lineCap?: number;
+  lineJoin?: number;
+  tfOpIndex?: number;
+  colorOpIndex?: number;
+  /** A clip path is in force. */
+  clipped?: true;
+}
+
+const INITIAL_STATE: GraphicsState = {
+  ctm: IDENTITY, fontKey: '', fontSize: 0, leading: 0, renderMode: 0, charSpacing: 0, wordSpacing: 0, hScale: 100, textRise: 0,
+};
+
+/** What a stream leaves behind it: the state after its last op, the `q`s still open, the `Q`s that had none to close. */
+interface StreamEnd { state: GraphicsState; openQ: number; strayQ: number[] }
+
 /**
  * Walk ops tracking PDF text state (including CTM via q/Q/cm).
  * Returns every text-showing op with its origin and fill color.
  * Origin is reported in page user space (CTM-transformed).
  */
 export function locateTextOps(ops: CsOp[]): TextOpInfo[] {
+  return walkTextOps(ops).found;
+}
+
+function walkTextOps(ops: CsOp[]): { found: TextOpInfo[]; end: StreamEnd } {
   const found: TextOpInfo[] = [];
   let textMatrix: Matrix = [...IDENTITY];
   let lineMatrix: Matrix = [...IDENTITY];
-  let fontKey = '';
-  let fontSize = 0;
-  let leading = 0;
-  let renderMode = 0;
-  let charSpacing = 0;
-  let wordSpacing = 0;
-  let hScale = 100;
-  let textRise = 0;
-  let fillColor: string | undefined;
-  let strokeColor: string | undefined;
-  let lineWidth: number | undefined;
-  let extGStateName: string | undefined;
-  let dashPattern: string | undefined;
-  let lineCap: number | undefined;
-  let lineJoin: number | undefined;
-  let tfOpIndex: number | undefined;
-  let colorOpIndex: number | undefined;
-  // CTM stack — tracks q/Q nesting and cm transforms
-  let ctm: Matrix = [...IDENTITY];
-  const ctmStack: Matrix[] = [];
+  // The whole state is saved and restored, not the CTM alone: a grey `g` inside a closed `q … Q` box is not the colour
+  // of the text after it. Every write below replaces a field, so a shallow copy is a full save.
+  let st: GraphicsState = { ...INITIAL_STATE };
+  const stack: GraphicsState[] = [];
+  const strayQ: number[] = [];
 
   const num = (t: CsToken | undefined): number => t?.value ?? 0;
+  const rawOp = (op: CsOp): string => [...op.operands.map(t => t.raw), op.operator].join(' ');
 
   ops.forEach((op, opIndex) => {
     switch (op.operator) {
       case 'q':
-        ctmStack.push([...ctm]);
+        stack.push({ ...st });
         break;
       case 'Q': {
-        const saved = ctmStack.pop();
-        if (saved) ctm = saved;
+        const saved = stack.pop();
+        if (saved) st = saved;
+        else strayQ.push(opIndex);
         break;
       }
-      case 'cm': {
-        const m_cm: Matrix = [
-          num(op.operands[0]), num(op.operands[1]),
-          num(op.operands[2]), num(op.operands[3]),
-          num(op.operands[4]), num(op.operands[5]),
-        ];
-        ctm = multiplyMatrix(m_cm, ctm);
+      case 'cm':
+        st.ctm = multiplyMatrix(op.operands.slice(0, 6).map(num) as Matrix, st.ctm);
         break;
-      }
+      case 'W':
+      case 'W*':
+        st.clipped = true;
+        break;
       case 'BT':
         textMatrix = [...IDENTITY];
         lineMatrix = [...IDENTITY];
         break;
       case 'gs':
-        // A2: remember the active ExtGState resource so a Path-3 redraw can recover
-        // its fill/stroke alpha. Last-seen wins (mirrors fill/stroke-color tracking,
-        // which is likewise not q/Q-restored — a documented Path-3 limitation).
-        extGStateName = op.operands[0]?.raw?.replace(/^\//, '') || undefined;
+        // A2: remember the active ExtGState resource so a Path-3 redraw can recover its fill/stroke alpha.
+        st.extGStateName = op.operands[0]?.raw?.replace(/^\//, '') || undefined;
         break;
       case 'd': {
         // A6a: dash array + phase for outline text. An EMPTY array ('[]') is the
         // solid default → leave undefined so plain text stays byte-identical.
         const arr = op.operands[0]?.raw ?? '';
-        dashPattern = arr.replace(/\s/g, '') === '[]' ? undefined : op.operands.map(t => t.raw).join(' ');
+        st.dashPattern = arr.replace(/\s/g, '') === '[]' ? undefined : op.operands.map(t => t.raw).join(' ');
         break;
       }
       case 'J':
-        lineCap = num(op.operands[0]) || undefined; // cap 0 (butt) is the default
+        st.lineCap = num(op.operands[0]) || undefined; // cap 0 (butt) is the default
         break;
       case 'j':
-        lineJoin = num(op.operands[0]) || undefined; // join 0 (miter) is the default
+        st.lineJoin = num(op.operands[0]) || undefined; // join 0 (miter) is the default
         break;
       case 'Tf':
-        fontKey = op.operands[0]?.raw ?? '';
-        fontSize = num(op.operands[1]);
-        tfOpIndex = opIndex;
+        st.fontKey = op.operands[0]?.raw ?? '';
+        st.fontSize = num(op.operands[1]);
+        st.tfOpIndex = opIndex;
         break;
       case 'TL':
-        leading = num(op.operands[0]);
+        st.leading = num(op.operands[0]);
         break;
       case 'Tr':
-        renderMode = num(op.operands[0]);
+        st.renderMode = num(op.operands[0]);
         break;
       case 'Tc':
-        charSpacing = num(op.operands[0]);
+        st.charSpacing = num(op.operands[0]);
         break;
       case 'Tw':
-        wordSpacing = num(op.operands[0]);
+        st.wordSpacing = num(op.operands[0]);
         break;
       case 'Tz':
-        hScale = num(op.operands[0]);
+        st.hScale = num(op.operands[0]);
         break;
       case 'Ts':
-        textRise = num(op.operands[0]);
+        st.textRise = num(op.operands[0]);
         break;
       case 'TD':
-        leading = -num(op.operands[1]);
-        lineMatrix = translateMatrix(num(op.operands[0]), num(op.operands[1]), lineMatrix);
-        textMatrix = [...lineMatrix];
-        break;
       case 'Td':
+        if (op.operator === 'TD') st.leading = -num(op.operands[1]);
         lineMatrix = translateMatrix(num(op.operands[0]), num(op.operands[1]), lineMatrix);
         textMatrix = [...lineMatrix];
         break;
-      case 'Tm': {
-        const m = op.operands.slice(0, 6).map(t => t.value ?? 0);
-        lineMatrix = m as Matrix;
+      case 'Tm':
+        lineMatrix = op.operands.slice(0, 6).map(num) as Matrix;
         textMatrix = [...lineMatrix];
         break;
-      }
       case 'T*':
-        lineMatrix = translateMatrix(0, -leading, lineMatrix);
+        lineMatrix = translateMatrix(0, -st.leading, lineMatrix);
         textMatrix = [...lineMatrix];
         break;
       // Fill color operators — tracked so replacement can preserve text color
       case 'rg':
-        fillColor = op.operands.map(t => t.raw).join(' ') + ' rg';
-        colorOpIndex = opIndex;
-        break;
       case 'g':
-        fillColor = op.operands.map(t => t.raw).join(' ') + ' g';
-        colorOpIndex = opIndex;
-        break;
       case 'k':
-        fillColor = op.operands.map(t => t.raw).join(' ') + ' k';
-        colorOpIndex = opIndex;
-        break;
       case 'sc':
       case 'scn':
-        fillColor = op.operands.map(t => t.raw).join(' ') + ' ' + op.operator;
-        colorOpIndex = opIndex;
+        st.fillColor = rawOp(op);
+        st.colorOpIndex = opIndex;
         break;
       case 'cs':
         // Color space change — color value no longer reliable; reset.
-        fillColor = undefined;
-        colorOpIndex = undefined;
+        st.fillColor = undefined;
+        st.colorOpIndex = undefined;
         break;
       // Stroke color operators (uppercase) — tracked so a Path-3 redraw of
       // stroked/outline text keeps its stroke color (F2).
@@ -1105,15 +1109,15 @@ export function locateTextOps(ops: CsOp[]): TextOpInfo[] {
       case 'K':
       case 'SC':
       case 'SCN':
-        strokeColor = op.operands.map(t => t.raw).join(' ') + ' ' + op.operator;
+        st.strokeColor = rawOp(op);
         break;
       case 'CS':
         // Stroke color space change — stroke color no longer reliable; reset.
-        strokeColor = undefined;
+        st.strokeColor = undefined;
         break;
       case 'w':
         // Line width — re-emitted by a Path-3 redraw so stroked text keeps weight.
-        lineWidth = num(op.operands[0]);
+        st.lineWidth = num(op.operands[0]);
         break;
       default:
         break;
@@ -1121,24 +1125,23 @@ export function locateTextOps(ops: CsOp[]): TextOpInfo[] {
 
     if (SHOW_OPS.has(op.operator)) {
       if (op.operator === "'" || op.operator === '"') {
-        lineMatrix = translateMatrix(0, -leading, lineMatrix);
+        lineMatrix = translateMatrix(0, -st.leading, lineMatrix);
         textMatrix = [...lineMatrix];
         // The `"` op (aw ac string ") sets word + char spacing as PERSISTENT graphics
         // state — spec: `"` ≡ `aw Tw ac Tc string '`. Capture them so a later Path-3
         // redraw of this run uses the correct spacing (F8); previously ignored.
         if (op.operator === '"') {
-          wordSpacing = num(op.operands[0]);
-          charSpacing = num(op.operands[1]);
+          st.wordSpacing = num(op.operands[0]);
+          st.charSpacing = num(op.operands[1]);
         }
       }
-      const vScale = Math.hypot(textMatrix[2], textMatrix[3]) || 1;
       // Combined text→user linear transform (textMatrix × CTM). For upright,
       // uniformly-scaled text the off-diagonals are ~0 and the horizontal scale
       // (after dividing out the Tz hScale) matches the vertical scale; anything
       // else means a scalar axis-aligned underline would be mis-placed → tilted.
-      const trm = multiplyMatrix(textMatrix, ctm);
+      const trm = multiplyMatrix(textMatrix, st.ctm);
       const sxRaw = Math.hypot(trm[0], trm[1]);
-      const sx = sxRaw / (hScale / 100 || 1);
+      const sx = sxRaw / (st.hScale / 100 || 1);
       const sy = Math.hypot(trm[2], trm[3]);
       const tilted =
         Math.abs(trm[1]) > 1e-3 ||
@@ -1146,7 +1149,7 @@ export function locateTextOps(ops: CsOp[]): TextOpInfo[] {
         (sy > 1e-6 && Math.abs(sx - sy) > 0.02 * sy);
       // A1: capture the full text→user linear part [a,b,c,d] when it is NOT an
       // upright unit matrix, so a Path-3 redraw can reproduce the orientation. The
-      // raw Tf size (`fontSize`, pre-vScale) is kept as `baseFontSize` — the redraw
+      // raw Tf size (pre-scale) is kept as `baseFontSize` — the redraw
       // must use it when emitting the matrix, or the scale double-applies.
       const matrixIsIdentity =
         Math.abs(trm[0] - 1) < 1e-3 && Math.abs(trm[1]) < 1e-3 &&
@@ -1154,32 +1157,32 @@ export function locateTextOps(ops: CsOp[]): TextOpInfo[] {
       found.push({
         opIndex,
         operator: op.operator,
-        origin: applyMatrixToPoint(ctm, textMatrix[4], textMatrix[5]),
-        fontKey,
-        fontSize: fontSize * vScale,
-        fillColor,
-        tfOpIndex,
-        colorOpIndex,
-        renderMode,
+        origin: applyMatrixToPoint(st.ctm, textMatrix[4], textMatrix[5]),
+        fontKey: st.fontKey,
+        fontSize: Math.abs(st.fontSize) * (sy || 1),
+        fillColor: st.fillColor,
+        tfOpIndex: st.tfOpIndex,
+        colorOpIndex: st.colorOpIndex,
+        renderMode: st.renderMode,
         // Only carry non-default graphics state (keeps unaffected ops byte-identical).
-        ...(charSpacing !== 0 ? { charSpacing } : {}),
-        ...(wordSpacing !== 0 ? { wordSpacing } : {}),
-        ...(hScale !== 100 ? { hScale } : {}),
-        ...(textRise !== 0 ? { textRise } : {}),
-        ...(strokeColor !== undefined ? { strokeColor } : {}),
-        ...(lineWidth !== undefined ? { lineWidth } : {}),
+        ...(st.charSpacing !== 0 ? { charSpacing: st.charSpacing } : {}),
+        ...(st.wordSpacing !== 0 ? { wordSpacing: st.wordSpacing } : {}),
+        ...(st.hScale !== 100 ? { hScale: st.hScale } : {}),
+        ...(st.textRise !== 0 ? { textRise: st.textRise } : {}),
+        ...(st.strokeColor !== undefined ? { strokeColor: st.strokeColor } : {}),
+        ...(st.lineWidth !== undefined ? { lineWidth: st.lineWidth } : {}),
         ...(tilted ? { tilted: true as const } : {}),
-        ...(extGStateName !== undefined ? { extGStateName } : {}),
-        baseFontSize: fontSize,
+        ...(st.extGStateName !== undefined ? { extGStateName: st.extGStateName } : {}),
+        baseFontSize: st.fontSize,
         ...(matrixIsIdentity ? {} : { textMatrix: [trm[0], trm[1], trm[2], trm[3]] as [number, number, number, number] }),
-        ...(dashPattern !== undefined ? { dashPattern } : {}),
-        ...(lineCap !== undefined ? { lineCap } : {}),
-        ...(lineJoin !== undefined ? { lineJoin } : {}),
+        ...(st.dashPattern !== undefined ? { dashPattern: st.dashPattern } : {}),
+        ...(st.lineCap !== undefined ? { lineCap: st.lineCap } : {}),
+        ...(st.lineJoin !== undefined ? { lineJoin: st.lineJoin } : {}),
       });
     }
   });
 
-  return found;
+  return { found, end: { state: st, openQ: stack.length, strayQ } };
 }
 
 // ── Decoration rules (underline / strikethrough) ────────────────────────────────
@@ -1737,11 +1740,15 @@ interface EditTarget {
  *    splice that op's bytes in the ORIGINAL source, keep every other byte verbatim;
  *  - ZERO ops changed but an appended tail (addDecorationAt) → keep source verbatim;
  *  - otherwise → today's full re-serialize (`serializeOps`), zero regression.
- * `appendedTail` (the Path-3 redraw / decoration block) is always concatenated last.
+ * `appendedTail` (the Path-3 redraw / decoration block) is always concatenated last, and is written in the page's own
+ * frame: a stream that ends with state still on (Chrome leaves its page-wide `cm` open) is closed first, see
+ * {@link isolateLeftoverState}.
  * Preserves inline images and any byte the tokenizer mis-models, for the common edit.
  */
 export function buildStreamContent(found: EditTarget, appendedTail = ''): string {
   const { ops, source, origSerialized } = found;
+  const [open, close] = appendedTail ? isolateLeftoverState(ops) : ['', ''];
+  const tail = close + appendedTail;
   const changed: number[] = [];
   for (let k = 0; k < ops.length; k++) {
     if (serializeOp(ops[k]) !== origSerialized[k]) changed.push(k);
@@ -1752,11 +1759,28 @@ export function buildStreamContent(found: EditTarget, appendedTail = ''): string
       typeof op.byteStart === 'number' && typeof op.byteEnd === 'number' &&
       op.byteStart >= 0 && op.byteEnd <= source.length && op.byteStart <= op.byteEnd
     ) {
-      return source.slice(0, op.byteStart) + serializeOp(op) + source.slice(op.byteEnd) + appendedTail;
+      return open + source.slice(0, op.byteStart) + serializeOp(op) + source.slice(op.byteEnd) + tail;
     }
   }
-  if (changed.length === 0 && appendedTail) return source + appendedTail;
-  return serializeOps(ops) + appendedTail;
+  if (changed.length === 0 && appendedTail) return open + source + tail;
+  return open + serializeOps(ops) + tail;
+}
+
+/**
+ * The `q` and `Q`s to put around a stream so that what is appended after it starts from a clean state, or two empty
+ * strings when the stream already ends clean (the ordinary case: its bytes stay as they are). Without them the appended
+ * block is transformed a second time by a leftover `cm`, cut by a leftover clip, or spaced by a leftover `Tc`. A fill
+ * colour, font or leading left on does not count: every appended block sets its own. A `Q` that closes nothing draws
+ * nothing today, but inside the new `q` it would close that one, so it is emptied (`ops` is changed).
+ */
+function isolateLeftoverState(ops: CsOp[]): [string, string] {
+  const { state: s, openQ, strayQ } = walkTextOps(ops).end;
+  const leftover = openQ > 0 || s.clipped || s.ctm.some((v, i) => Math.abs(v - IDENTITY[i]) > 1e-6) ||
+    s.charSpacing !== 0 || s.wordSpacing !== 0 || s.textRise !== 0 || s.hScale !== 100 || s.renderMode !== 0 ||
+    (s.lineWidth ?? 1) !== 1 || s.dashPattern !== undefined || !!s.lineCap || !!s.lineJoin || s.extGStateName !== undefined;
+  if (!leftover) return ['', ''];
+  for (const i of strayQ) ops[i].operator = '';
+  return ['q\n', '\nQ'.repeat(openQ + 1)];
 }
 
 /** Write modified ops back to either the page stream or an XObject stream; false when the form write failed. */
@@ -2702,8 +2726,7 @@ export async function replaceTextAt(
     // A1: a transformed run emits its full textMatrix as the redraw Tm, which already
     // carries the scale — so Tf must use the BASE size (raw Tf operand), or the scale
     // double-applies. A style fontSize override still wins (sets the new on-page size).
-    // Upright runs (no textMatrix) keep the effective size, byte-identical.
-    const size = style?.fontSize ?? (target.textMatrix ? (target.baseFontSize ?? target.fontSize) : target.fontSize) ?? 12;
+    const size = style?.fontSize ?? target.baseFontSize ?? target.fontSize;
     // Encode through the embedded font so its (WinAnsi) encoding is honoured —
     // handles accented Latin text, not just pure ASCII.
     const showOperand = font.encodeText(newText).toString();
