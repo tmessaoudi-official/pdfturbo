@@ -19,7 +19,11 @@ type Picker = typeof globalThis & { showSaveFilePicker?: unknown };
 const ORIGINAL_PICKER = (globalThis as Picker).showSaveFilePicker;
 afterEach(() => { (globalThis as Picker).showSaveFilePicker = ORIGINAL_PICKER; });
 
-async function run(over: Record<string, unknown>, go: (s: ExportService) => Promise<void>, pages: unknown[], sources: Map<string, unknown>, elements: PDFElement[] = []) {
+/** `meanwhile` changes the app while the export loads its sources: right after the export has taken its copy of it. */
+async function run(
+  over: Record<string, unknown>, go: (s: ExportService) => Promise<void>, pages: unknown[], sources: Map<string, unknown>,
+  elements: PDFElement[] = [], meanwhile?: (ctx: IExportContext) => void,
+) {
   let out: Blob | undefined;
   (globalThis as Picker).showSaveFilePicker = () => Promise.resolve({
     name: 'out',
@@ -30,15 +34,20 @@ async function run(over: Record<string, unknown>, go: (s: ExportService) => Prom
   });
   const errors: string[] = [], infos: string[] = [];
   let settled = '';
-  const svc = new ExportService({
+  const ctx = {
     documentModel: { pageCount: pages.length, currentPageIndex: 0, pages, sourcePdfs: sources, watermark: { enabled: false }, bates: { enabled: false } },
     elements, formValues: {}, currentFilename: 'x.pdf', exportPassword: null, inkLayer: { getStrokes: () => [] },
     reportError: { info(k: string) { infos.push(k); }, warn(k: string) { errors.push(k); }, silent() {}, error(k: string, e?: unknown) { errors.push(`${k} ${String(e ?? '')}`); } },
-    progress: { begin: () => ({ done() { settled = 'done'; }, failed() { settled = 'failed'; }, update() {}, setFraction() {} }) },
+    progress: {
+      begin: () => {
+        queueMicrotask(() => meanwhile?.(ctx));
+        return { done() { settled = 'done'; }, failed() { settled = 'failed'; }, update() {}, setFraction() {} };
+      },
+    },
     cleanEmptyTextElements() {}, renderCurrentPage: () => Promise.resolve(), rebuildElementLayer() {},
     ...over,
-  } as unknown as IExportContext);
-  await go(svc);
+  } as unknown as IExportContext;
+  await go(new ExportService(ctx));
   await expect.poll(() => settled, { timeout: 20_000 }).not.toBe('');
   return { blob: out, errors, infos, settled };
 }
@@ -128,4 +137,29 @@ describe('a page with form fields', () => {
     expect(await image({})).toBeGreaterThan(300);
     expect(await image({ s1: { kept: '', typed: '', cleared: '' } })).toBe(0);
   });
+
+  // Opening another document replaces the values, and an undo edits them in place; either could land while the
+  // export loads its sources, and the file then carried the original value of a field the user had cleared.
+  const CHANGES: Record<string, (ctx: IExportContext) => void> = {
+    'another document is opened': ctx => { ctx.formValues = {}; },
+    'the clearing is undone': ctx => { delete ctx.formValues.s1.kept; delete ctx.formValues.s1.typed; delete ctx.formValues.s1.cleared; },
+  };
+  const EXPORTS: Record<string, (s: ExportService) => Promise<void>> = {
+    'Download': s => s.downloadPDF(),
+    'Extract pages': s => s.downloadPageRange([0]),
+    'Export page': s => s.downloadPage(0),
+    'Flatten': s => s.downloadFlattened(),
+    'Page as image': s => s.downloadPageAsImage(0, { scale: 2 }),
+  };
+  for (const [change, meanwhile] of Object.entries(CHANGES)) {
+    for (const [name, go] of Object.entries(EXPORTS)) {
+      it(`${name} saves the values as they were when it started, though ${change} meanwhile`, async () => {
+        const formValues = { s1: { kept: '', typed: '', cleared: '' } };
+        const r = await run({ formValues }, go, pages, await source(), [], meanwhile);
+        expect(r.errors).toEqual([]);
+        if (name === 'Page as image') expect((await dark(r.blob)).n).toBe(0);
+        else expect(await open(r.blob)).toMatchObject({ text: '', widgets: 0 });
+      });
+    }
+  }
 });

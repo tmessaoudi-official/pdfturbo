@@ -306,7 +306,8 @@ export class ExportService {
    * The source PDFs too (M2 round 4, R4-1): `ReplaceSourcePdfBytesCmd` writes `bytes` and `doc` on the live source
    * object, so a true-edit delete undone mid-export put the deleted text back into a file whose element copy no longer
    * held the redaction removed after the edit. A shallow copy holds, because the command REPLACES both fields.
-   * Not in it, read live: the ink layer, the form values, the watermark and Bates settings, the export password and the
+   * The form values are copied at the same moment by the exports that write them (`_formValuesNow`).
+   * Not copied, read live: the ink layer, the watermark and Bates settings, the export password and the
    * file name — none decides what a redaction removes (M2 round 5; a close mid-export leaves the plain pages without
    * the watermark and Bates stamp, disclosed in KNOWN_ISSUES.md).
    */
@@ -317,6 +318,15 @@ export class ExportService {
       elements: this._ctx.elements.map(el => Object.assign(Object.create(Object.getPrototypeOf(el) as object) as PDFElement, el)),
       sources: new Map([...sourcePdfs].map(([id, src]) => [id, { ...src }])),
     };
+  }
+
+  /**
+   * The form values as they are NOW. Taken together with `_snapshotNow`, for the same reason: opening another document
+   * replaces them and an undo edits them in place, and an export that read them once its sources had loaded saved the
+   * original value of a field the user had cleared.
+   */
+  private _formValuesNow(): IExportContext['formValues'] {
+    return Object.fromEntries(Object.entries(this._ctx.formValues).map(([id, values]) => [id, { ...values }]));
   }
 
   async downloadPDF(): Promise<void> {
@@ -873,6 +883,7 @@ export class ExportService {
   ): Promise<import('@cantoo/pdf-lib').PDFDocument> {
     const { documentModel, reportError } = this._ctx;
     const snap = this._snapshotNow();
+    const formValues = this._formValuesNow();
     const { elements } = snap;
     // A subset (an extract range, the sign-rect box) names its pages; each is exported as the snapshot has it.
     const docPages = pagesSubset
@@ -915,7 +926,7 @@ export class ExportService {
       // What this and the annotation flatten below draw into a page is told apart from the page's own content: a
       // page with a redaction renders the two separately (`layerRedactedPage`).
       const watched = [...srcDocs].map(([id, srcDoc]) => [id, watchFlattening(srcDoc)] as const);
-      await this._bakeFormValues(srcDocs, pdfDoc, docPages, opts?.flattenAllForms);
+      await this._bakeFormValues(srcDocs, formValues, pdfDoc, docPages, opts?.flattenAllForms);
 
       // Limits row 23 (D12): with flattenAllForms every source annotation that has an appearance is drawn into its
       // page too. It runs on the source, before any page is copied or rasterised, so an annotation under a redaction
@@ -1059,13 +1070,14 @@ export class ExportService {
    */
   private async _bakeFormValues(
     srcDocs: ReadonlyMap<string, import('@cantoo/pdf-lib').PDFDocument>,
+    formValues: IExportContext['formValues'],
     pdfDoc: import('@cantoo/pdf-lib').PDFDocument,
     exportedPages: readonly DocumentPage[],
     all = false,
   ): Promise<void> {
     const droppedFields: string[] = [];
     for (const [id, srcDoc] of srcDocs) {
-      const vals = this._ctx.formValues[id];
+      const vals = formValues[id];
       const hasVals = !!vals && Object.keys(vals).length > 0;
       if (!hasVals && !all) continue;
       const form = srcDoc.getForm();
@@ -1128,6 +1140,7 @@ export class ExportService {
   async downloadPageAsImage(pageIdx?: number, opts?: ImageExportOptions): Promise<void> {
     const { documentModel, reportError, progress } = this._ctx;
     const { pages, elements, sources } = this._snapshotNow();
+    const formValues = this._formValuesNow();
     const idx = pageIdx ?? documentModel.currentPageIndex;
     const docPage = pages[idx];
     if (!docPage) return;
@@ -1160,7 +1173,7 @@ export class ExportService {
         }
         const srcDoc = await loadPdfDocument(srcEntry.bytes, { viewerCheck: 'source' });
         const added = watchFlattening(srcDoc);
-        await this._bakeFormValues(new Map([[docPage.sourcePdfId, srcDoc]]), pdfDoc, [docPage]);
+        await this._bakeFormValues(new Map([[docPage.sourcePdfId, srcDoc]]), formValues, pdfDoc, [docPage]);
         flattened = added()[docPage.sourcePageNum - 1];
         const copied = await copySourcePages(pdfDoc, srcDoc, [docPage.sourcePageNum - 1]);
         page = copied.pages[0];

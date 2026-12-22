@@ -246,9 +246,9 @@ their physical size and the resolution you chose.
 > moved, the page turned); every other export reads the same copy, which is what protects it, without its own test.
 > Whether such an in-place undo ever misplaced a burn in a PDF export before the fix was not measured [Inferred: the
 > rasteriser read the page's rotation, its crop and the boxes at different moments, with awaits between them]; the
-> copy removes the question. Still read as they are when the export reaches them: your handwriting (ink), the form
-> values, the watermark and Bates settings, the Lock PDF password and the file name — none decides what a redaction
-> removes, and none but the form values can be undone. One consequence is disclosed in `KNOWN_ISSUES.md`: closing the
+> copy removes the question. Still read as they are when the export reaches them: your handwriting (ink), the
+> watermark and Bates settings, the Lock PDF password and the file name — none decides what a redaction
+> removes. The form values are part of the copy too. One consequence is disclosed in `KNOWN_ISSUES.md`: closing the
 > document during a PDF export drops the watermark and Bates stamp from its plain pages while its redacted pages keep
 > them [Inferred for the redacted pages: measured on a plain page only]. The fifth round (2026-10-17) found the same race in the other direction — not an export, a write: a text edit
 > or an OCR searchable layer is built from the file's bytes over several steps, and an undo or redo landing meanwhile
