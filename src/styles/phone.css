@@ -299,7 +299,9 @@ html.phone-ui .phone-start-open {
 html.phone-ui .phone-start .phone-row { background: #fff; }
 html.phone-ui.phone-installed .phone-start-install { display: none; }
 html.phone-ui .phone-start-note { margin: 10px 6px 0; color: var(--phone-muted); font-size: 14px; line-height: 1.4; text-align: center; }
-html.phone-ui:not(.phone-has-doc) #pdfCanvas { display: none; }
+/* Hidden but still laid out: a restored page places its text and fields from the canvas before this shell shows it. */
+html.phone-ui:not(.phone-has-doc) #pdfCanvas { visibility: hidden; height: 0 !important; }
+html.phone-ui:not(.phone-has-doc) .canvas-container { overflow: hidden; }
 
 /* ── What the desktop floats over everything ─────────── */
 html.phone-ui #progress-overlay { z-index: 9990; }

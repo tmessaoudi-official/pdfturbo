@@ -767,3 +767,13 @@ eight modes; the QA sweep's phone pass repeats it while viewing and while drawin
 ### Extract pages refuses a list it cannot read in full (2026-12-22)
 - `unreadablePageParts` is asked before `parsePageRange`; both read the list through `readParts`, so they cannot disagree. The dialog stays open and `toast.extractUnreadable` names the parts as typed. The key uses `{{- parts}}` (unescaped): safe only because the toast writes textContent.
 - Two numbers with only a space between them are unreadable, not one number. Pages the document lacks are still left out without a message.
+
+### The text layer turns with the page, and a hidden canvas keeps its place (whole-app audit, 2026-12-22)
+
+- pdf.js lays a turned page's text out unturned and sets `data-main-rotation`; its viewer's CSS, which the app does not load,
+  does the turning. The three rules live in `pdf-layers.css`. Code that reads spans as lines (Arabic copy and order) measures
+  through `unturned()` in `textLayer.ts`.
+- Text, fields and watermark are placed from the canvas's `offsetLeft`/`offsetTop`, which are 0 under `display: none`. A phone
+  hides the canvas with `visibility` until a document is open, because a restored session is drawn before the shell knows.
+- A placed comment gets the focus, as a text box does; without it the first letters typed ran as tool shortcuts.
+- `input[type="file"] { display: none }` hides every file field that a button opens; `#signCertInput` has no button and is shown.

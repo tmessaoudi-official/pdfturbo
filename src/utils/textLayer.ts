@@ -79,12 +79,13 @@ export class TextLayerManager {
     if (!raw || !isArabicText(raw) || !this._textDiv || !sel || sel.rangeCount === 0) return;
     const range = sel.getRangeAt(0);
     const spans: SpanGeom[] = [];
-    this._textDiv.querySelectorAll('span').forEach((el) => {
+    const layer = this._textDiv;
+    unturned(layer, () => layer.querySelectorAll('span').forEach((el) => {
       const text = el.textContent ?? '';
       if (!text || !range.intersectsNode(el)) return;
       const r = el.getBoundingClientRect();
       spans.push({ text, left: r.left, right: r.right, top: r.top, height: r.height });
-    });
+    }));
     const logical = reconstructLogicalText(spans);
     if (logical && e.clipboardData) {
       e.clipboardData.setData('text/plain', logical);
@@ -170,6 +171,16 @@ export class TextLayerManager {
   }
 }
 
+/** Measure the layer as the page is written: on a turned page the CSS turns it, and its lines no longer run left to right. */
+function unturned<T>(layer: HTMLElement, measure: () => T): T {
+  layer.style.transform = 'none';
+  try {
+    return measure();
+  } finally {
+    layer.style.transform = '';
+  }
+}
+
 /**
  * #6c — align text-layer span DOM order with visual reading order (top, then left).
  *
@@ -201,10 +212,10 @@ export function alignSpanOrderToVisual(container: HTMLElement): boolean {
   const rtl = withText.reduce((n, s) => n + (isArabicText(s.textContent ?? '') ? 1 : 0), 0);
   if (rtl * 2 <= withText.length) return false;
   // Measure once, then re-append in visual order via a single fragment (one reflow).
-  const measured = spans.map((s) => {
+  const measured = unturned(container, () => spans.map((s) => {
     const r = s.getBoundingClientRect();
     return { s, t: r.top, l: r.left };
-  });
+  }));
   measured.sort((a, b) => (Math.abs(a.t - b.t) > 3 ? a.t - b.t : a.l - b.l));
   const frag = document.createDocumentFragment();
   for (const m of measured) frag.appendChild(m.s);

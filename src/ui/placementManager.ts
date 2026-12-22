@@ -163,6 +163,8 @@ export class PlacementManager {
       this._ctx.setMode('select');
       this._ctx.rebuildElementLayer();
       this._ctx.selectElement(commentEl);
+      // Without the focus, what is typed next runs as tool shortcuts.
+      this._ctx.ui.container.querySelector<HTMLElement>(`[data-id='${commentEl.id}'] textarea`)?.focus();
 
     } else if (mode === 'addCode') {
       const dataUrl = this._pendingCodeDataUrl;

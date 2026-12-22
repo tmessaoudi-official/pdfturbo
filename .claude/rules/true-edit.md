@@ -218,7 +218,13 @@ real `HistoryManager` + `ReplaceSourcePdfBytesCmd`: `liveAfterCommit: "V1-SECRET
 takes a REQUIRED `base` — the bytes the caller built from — and discards (silently, like the mid-parse case; the
 callers' success toasts are gated on the result) when `src.bytes !== base`. Required, not optional, so a new caller
 cannot forget it: `tsc` names every call site. The editor carries it as `opts.baseBytes`, read where `libDoc` is loaded.
-Bound: a discarded text edit says nothing — the same as the mid-parse supersession it joins. Guards: the R5-1 case in
+**An edit under way is waited for (whole-app audit, 2026-12-22).** Leaving the editor starts a write that takes a few
+hundred milliseconds, and whatever ran in that window used the old bytes: clicking straight from one line to the next lost
+the second edit without a word, a file saved right after typing lacked it, and an undo took back the step before it.
+`TextEditHandler.finishEdit()` leaves an open editor and gives the write under way; a click on the page, `undo`/`redo` and
+every export of `PDFTurboApp` (`_afterEdit`) wait for it. A new action that reads `src.bytes` or the history goes through it
+too. A text edit that is still discarded (the OCR layer landed while someone typed) now says `toast.trueEditFailed`.
+Guard: `tests/browser/edit-flow-app.browser.test.ts` (the real app). Guards of the base check: the R5-1 case in
 `tests/core/applySourcePdfEdit.test.ts`, one in `tests/handlers/ocrContext.test.ts` and one in
 `tests/handlers/textEditHandler.test.ts`. Sabotage, predicted first, each restored with `cmp`: the base check removed →
 exactly the commit case; OCR passing the source's bytes at commit → exactly the OCR case; the editor passing them at

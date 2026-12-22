@@ -238,16 +238,38 @@ export function clusterBaselineRun(items: PdfTextItem[], best: PdfTextItem): Bas
 export class TextEditHandler {
   /** Commits the inline editor that is open, if one is. */
   private _leaveEditor: (() => void) | null = null;
+  /** The edit being written into the source, from leaving its editor until the page shows it. */
+  private _writing: Promise<void> | null = null;
+
+  /**
+   * Leave the open editor and give the edit under way, or null when there is none. Whatever reads the source's bytes or
+   * the history waits for it: another click, an undo, an export.
+   */
+  finishEdit(): Promise<void> | null {
+    this._leaveEditor?.();
+    return this._writing;
+  }
 
   async handleCanvasClick(e: MouseEvent, app: IAppContext): Promise<void> {
+    const rect = app.ui.canvas.getBoundingClientRect();
+    const canvasX = (e.clientX - rect.left) / app.zoomScale;
+    const canvasY = (e.clientY - rect.top)  / app.zoomScale;
+    await this._editAt(canvasX, canvasY, e, app);
+  }
+
+  /** `canvasX`/`canvasY`: the click in page points, from the top left of the page as displayed. */
+  private async _editAt(canvasX: number, canvasY: number, e: MouseEvent, app: IAppContext): Promise<void> {
     const docPage = app.documentModel.currentPage;
     if (!docPage) return;
     const src = app.documentModel.sourcePdfs.get(docPage.sourcePdfId);
     if (!src) return;
 
-    const rect = app.ui.canvas.getBoundingClientRect();
-    const canvasX = (e.clientX - rect.left) / app.zoomScale;
-    const canvasY = (e.clientY - rect.top)  / app.zoomScale;
+    // This click left an editor whose edit replaces the bytes read below.
+    const writing = this.finishEdit();
+    if (writing) {
+      await writing;
+      if (app.documentModel.currentPage !== docPage) return;
+    }
 
     const userRot = docPage.rotation ?? 0;
     const page = await src.doc.getPage(docPage.sourcePageNum);
@@ -311,9 +333,10 @@ export class TextEditHandler {
     }
 
     // ── True edit first: content-stream surgery on the source PDF ──
+    // The edit is computed from these bytes; the commit refuses it if the source moved on while the user typed (R5-1).
+    const baseBytes = src.bytes;
+    let open: (() => void) | null = null;
     try {
-      // The edit is computed from these bytes; the commit refuses it if the source moved on while the user typed (R5-1).
-      const baseBytes = src.bytes;
       const libDoc = await loadPdfDocument(baseBytes, { viewerCheck: 'source' });
 
       const pageIndex = docPage.sourcePageNum - 1;
@@ -355,7 +378,7 @@ export class TextEditHandler {
         if (originalText !== null) {
           const itemHeight = Math.max(Math.abs(best.height), 10);
           const itemWidth = Math.max(target.span ? lengthOf(target.span) : Math.abs(best.width), 40);
-          this._openTrueEditInput(e, app, {
+          open = () => this._openTrueEditInput(e, app, {
             libDoc,
             baseBytes,
             src,
@@ -370,12 +393,17 @@ export class TextEditHandler {
             box: displayBox(viewport, matchedOrigin, best.transform, itemWidth, itemHeight),
             target,
           });
-          return;
         }
       }
     } catch {
       // Encrypted or unparseable source PDF — overlay fallback below.
     }
+
+    // An editor that a quicker click opened meanwhile is left now, and its edit may have replaced the bytes read above.
+    await this.finishEdit();
+    if (app.documentModel.currentPage !== docPage) return;
+    if (src.bytes !== baseBytes) return this._editAt(canvasX, canvasY, e, app);
+    if (open) { open(); return; }
 
     // G7: cover + text from the clustered baseline RUN (not the single clicked
     // glyph). On glyph-positioned PDFs `best.width` was floored to 40pt → a
@@ -563,8 +591,6 @@ export class TextEditHandler {
       target: TextOpInfo;
     }
   ): void {
-    this._leaveEditor?.();
-
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'true-edit-input';
@@ -686,13 +712,13 @@ export class TextEditHandler {
       const stays = pressingField ||
         document.activeElement === ev.target || // the window lost the focus (a picker of the system), not the control
         to === input || [...buttons, ...fields].some(c => c.contains(to));
-      if (!stays) void commit();
+      if (!stays) commit();
     };
     const onKey = (ev: KeyboardEvent): void => {
       if (ev.key !== 'Enter' && ev.key !== 'Escape') return;
       ev.stopPropagation();
       ev.preventDefault();
-      if (ev.key === 'Enter') void commit(); else close();
+      if (ev.key === 'Enter') commit(); else close();
     };
     for (const b of buttons) b.addEventListener('mousedown', ev => { ev.preventDefault(); }, { signal });
     for (const f of fields) f.addEventListener('pointerdown', () => { pressingField = true; }, { signal });
@@ -727,12 +753,28 @@ export class TextEditHandler {
     let done = false;
     const close = () => {
       done = true;
+      this._leaveEditor = null;
       input.remove();
       resetToolbar();
     };
 
-    const commit = async () => {
+    const commit = (): void => {
       if (done) return;
+      const writing = write()
+        .catch((err: unknown) => { app.reportError.error('toast.trueEditFailed', err); })
+        .finally(() => { if (this._writing === writing) this._writing = null; });
+      this._writing = writing;
+    };
+
+    /** Put the edit in the source. When it is refused the person is told: what they typed is not on the page. */
+    const apply = async (newBytes: Uint8Array): Promise<boolean> => {
+      if (await app._applySourcePdfEdit(opts.src, newBytes, opts.pageId, opts.baseBytes)) return true;
+      // Also after a failure the app has named itself: the same words, shown once.
+      if (app.documentModel.sourcePdfs.get(opts.src.id) === opts.src) app.reportError.warn('toast.trueEditFailed');
+      return false;
+    };
+
+    const write = async (): Promise<void> => {
       const newText = input.value;
 
       // Snapshot toolbar state before close() resets the controls.
@@ -792,7 +834,7 @@ export class TextEditHandler {
           return;
         }
         const newBytes = await opts.libDoc.save();
-        if (await app._applySourcePdfEdit(opts.src, newBytes, opts.pageId, opts.baseBytes)) {
+        if (await apply(newBytes)) {
           app.reportError.info('toast.trueTextDeleted');
         }
         return;
@@ -821,7 +863,7 @@ export class TextEditHandler {
             return;
           }
           const newBytes = await opts.libDoc.save();
-          if (await app._applySourcePdfEdit(opts.src, newBytes, opts.pageId, opts.baseBytes)) {
+          if (await apply(newBytes)) {
             // One toast per commit: ToastQueue replaces an info/warn on screen at once, so a second one hides the first.
             if (deco.missed) app.reportError.warn('toast.trueEditDecorationSkipped');
             else app.reportError.info('toast.trueTextEdited');
@@ -858,7 +900,7 @@ export class TextEditHandler {
 
       const deco = await applyDecorations();
       const newBytes = await opts.libDoc.save();
-      if (await app._applySourcePdfEdit(opts.src, newBytes, opts.pageId, opts.baseBytes)) {
+      if (await apply(newBytes)) {
         // Slice B: 'substituted' means a non-standard embedded font was redrawn in
         // a base-14 substitute — tell the user honestly. Path 1/2 (font kept) → the
         // plain edited toast.
@@ -875,7 +917,7 @@ export class TextEditHandler {
     input.addEventListener('blur', onLeave);
 
     document.body.appendChild(input);
-    this._leaveEditor = () => void commit();
+    this._leaveEditor = commit;
     input.focus();
     input.select();
   }

@@ -207,6 +207,33 @@ describe('renderElementToPdfLib — pixel-region export (M1 #13, closes the P0)'
     expect(Math.abs(red.y / SCALE - (cy + dx * Math.sin(t) + dy * Math.cos(t)))).toBeLessThan(2);
   });
 
+  it('draws a note inside its box, and cuts one that is too long (the ink stops at the box, and the cut is counted)', async () => {
+    const { CommentElement } = await import('../../src/elements/commentElement');
+    const { cutNotes } = await import('../../src/export/undrawn');
+    const bake = async (text: string): Promise<{ img: Img; cut: number }> => {
+      const pdfDoc = await PDFDocument.create();
+      const page = pdfDoc.addPage([W, H]);
+      const note = new CommentElement(20, 20, 'p', { width: 120, height: 60, text });
+      await renderElementToPdfLib(note, {
+        pdfDoc, page, libs: { rgb, StandardFonts, degrees }, h: H, w: W, W_orig: W, H_orig: H, totalRot: 0, cropOriginX: 0, cropOriginY: 0,
+      });
+      return { img: await rasterize(await pdfDoc.save()), cut: cutNotes(pdfDoc) };
+    };
+    /** Dark pixels between two heights of the page, in points. */
+    const dark = ({ data, width }: Img, top: number, bottom: number): number => {
+      let n = 0;
+      for (let i = top * SCALE * width * 4; i < bottom * SCALE * width * 4; i += 4) if (data[i] + data[i + 1] + data[i + 2] < 240) n++;
+      return n;
+    };
+    const short = await bake('Short');
+    expect(short.cut).toBe(0);
+    expect(dark(short.img, 20, 80)).toBeGreaterThan(20);
+    const long = await bake('word '.repeat(200));
+    expect(long.cut).toBe(1);
+    expect(dark(long.img, 20, 80)).toBeGreaterThan(dark(short.img, 20, 80));
+    expect(dark(long.img, 82, H)).toBe(0);
+  });
+
   it('rotates a filled shape around its center (rotation anchor)', async () => {
     // Same 100×40 rect centered at element (100,100); render at 0° and 90°.
     const base = { type: 'shape', shapeType: 'rect', x: 50, y: 80, width: 100, height: 40, strokeColor: '#ff0000', strokeWidth: 0, fillColor: '#ff0000' };

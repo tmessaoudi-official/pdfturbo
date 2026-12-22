@@ -45,6 +45,15 @@
 input[type="file"] {
   display: none;
 }
+/* The one file field with no button of its own. */
+#signCertInput {
+  display: block;
+  max-width: 100%;
+  min-height: 32px;
+}
+@media (pointer: coarse) {
+  #signCertInput { min-height: 44px; }
+}
 .canvas-container {
   position: relative;
   touch-action: pan-x pan-y; /* one finger scrolls; two zoom the document (navigationBinder), never the browser page */

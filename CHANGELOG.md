@@ -60,7 +60,11 @@ All notable changes to PDFturbo are documented here. This project follows
 - **Editing text on the page** keeps the word in its place, at its size and colour, and the rest of its line and its
   columns too; a click opens the line you clicked; the text is shown with its real spaces, quotes and dashes; bold, italic,
   size, font and colour work during the edit, on a phone too; and the replacement box lands on the text on cropped and
-  rotated pages. *Find* sees the new text and marks the right place on rotated pages.
+  rotated pages. *Find* sees the new text and marks the right place on rotated pages. Clicking straight from one line to
+  the next, saving or undoing right after typing no longer loses an edit.
+- **Text on a rotated page** can be selected and copied where it is shown.
+- A new comment is ready to type in; the first letters used to switch tools. The e-signature dialog shows the button that
+  chooses your certificate file.
 - **The exported PDF is closer to the editor**: watermark tilt and spacing, shape borders and arrow heads, underline and
   background of rotated text boxes, phone photos the way round you see them, long notes inside their box (what does not fit is cut,
   and a message says so), and what you add
