@@ -86,7 +86,7 @@ export class AddPagesCmd implements Command {
   }
 }
 
-// Rotate a page CCW by delta degrees; undo restores prior rotation exactly
+// Rotate a page by delta degrees, clockwise when positive (a PDF rotation); undo restores prior rotation exactly
 export class RotatePageCmd implements Command {
   private prevRotation = 0;
 

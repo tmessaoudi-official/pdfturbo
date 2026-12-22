@@ -21,6 +21,10 @@ const IMAGE_EXPORT_PRESETS: { labelKey: string; opts?: ImageExportOptions }[] = 
   { labelKey: 'thumbnail.imgPngHi', opts: { format: 'png', scale: 300 / 72 } },
 ];
 
+/** Page rotation is a PDF rotation: a POSITIVE quarter turn is clockwise as seen. Every rotate control uses these two. */
+const TURN_LEFT = -90;
+const TURN_RIGHT = 90;
+
 export class PageThumbnailPanel {
   private container: HTMLElement;
   private strip: HTMLElement;
@@ -194,8 +198,8 @@ export class PageThumbnailPanel {
     menu.className = 'thumb-action-menu';
     menu.setAttribute('role', 'menu');
     const rows: { icon: string; labelKey: string; isExportImg?: boolean; run: () => void }[] = [
-      { icon: '↺', labelKey: 'thumbnail.rotateCcw', run: () => this.onRotate(pageId, 90) },
-      { icon: '↻', labelKey: 'thumbnail.rotateCw', run: () => this.onRotate(pageId, -90) },
+      { icon: '↺', labelKey: 'thumbnail.rotateCcw', run: () => this.onRotate(pageId, TURN_LEFT) },
+      { icon: '↻', labelKey: 'thumbnail.rotateCw', run: () => this.onRotate(pageId, TURN_RIGHT) },
       { icon: '📄', labelKey: 'thumbnail.exportPagePdf', run: () => this.onDownload(index) },
       { icon: '🖼', labelKey: 'thumbnail.exportPageImg', isExportImg: true, run: () => { this._closeMenu(); this._openImageMenu(anchor, index); } },
       { icon: '×', labelKey: 'thumbnail.deletePage', run: () => { this._focusSlotAfterRender = index; this.onDelete(pageId); } },
@@ -235,8 +239,8 @@ export class PageThumbnailPanel {
     });
     const page = { page: index + 1 };
     openActionSheet(t('phone.pageTitle', page), [
-      { icon: 'rotateLeft', label: t('phone.rotateLeft'), run: stay(() => this.onRotate(pageId, 90)) },
-      { icon: 'rotateRight', label: t('phone.rotateRight'), run: stay(() => this.onRotate(pageId, -90)) },
+      { icon: 'rotateLeft', label: t('phone.rotateLeft'), run: stay(() => this.onRotate(pageId, TURN_LEFT)) },
+      { icon: 'rotateRight', label: t('phone.rotateRight'), run: stay(() => this.onRotate(pageId, TURN_RIGHT)) },
       { icon: 'up', label: t('phone.moveEarlier'), disabled: index === 0, run: move(index - 1) },
       { icon: 'down', label: t('phone.moveLater'), disabled: index === ids.length - 1, run: move(index + 1) },
       { icon: 'file', label: t('phone.savePage'), run: () => this.onDownload(index) },
@@ -368,13 +372,13 @@ export class PageThumbnailPanel {
       rotateCcw.className = 'thumb-rotate thumb-rotate-ccw';
       rotateCcw.textContent = '↺';
       rotateCcw.title = t('thumbnail.rotateCcw');
-      rotateCcw.addEventListener('click', (e) => { e.stopPropagation(); this.onRotate(page.id, 90); });
+      rotateCcw.addEventListener('click', (e) => { e.stopPropagation(); this.onRotate(page.id, TURN_LEFT); });
 
       const rotateCw = document.createElement('button');
       rotateCw.className = 'thumb-rotate thumb-rotate-cw';
       rotateCw.textContent = '↻';
       rotateCw.title = t('thumbnail.rotateCw');
-      rotateCw.addEventListener('click', (e) => { e.stopPropagation(); this.onRotate(page.id, -90); });
+      rotateCw.addEventListener('click', (e) => { e.stopPropagation(); this.onRotate(page.id, TURN_RIGHT); });
 
       // Per-page download buttons
       const dlPdfBtn = document.createElement('button');

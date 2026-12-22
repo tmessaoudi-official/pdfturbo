@@ -367,10 +367,11 @@ describe('PageThumbnailPanel — mobile ⋮ action menu (F2b)', () => {
     await panel.render();
     (container.querySelectorAll('.thumb-more')[1] as HTMLElement).click(); // page-1
     document.body.querySelectorAll<HTMLElement>('.thumb-action-menu-item')[0].click();
-    expect(onRotate).toHaveBeenCalledWith('page-1', 90);
+    // Counter-clockwise is the NEGATIVE turn; the direction itself is asserted in thumbnail-rotate-direction.browser.test.ts.
+    expect(onRotate).toHaveBeenCalledWith('page-1', -90);
     (container.querySelectorAll('.thumb-more')[1] as HTMLElement).click();
     document.body.querySelectorAll<HTMLElement>('.thumb-action-menu-item')[1].click();
-    expect(onRotate).toHaveBeenLastCalledWith('page-1', -90);
+    expect(onRotate).toHaveBeenLastCalledWith('page-1', 90);
     (container.querySelectorAll('.thumb-more')[1] as HTMLElement).click();
     document.body.querySelectorAll<HTMLElement>('.thumb-action-menu-item')[2].click();
     expect(onDownload).toHaveBeenCalledWith(1);
