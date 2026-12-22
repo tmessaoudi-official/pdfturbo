@@ -4,9 +4,9 @@
  * /ActualText. Every position and string comes from pdf.js (`shownText`), never from the engine under test.
  */
 import { describe, it, expect } from 'vitest';
-import { PDFDocument, PDFDict, PDFName } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFDict, PDFName, PDFString } from '@cantoo/pdf-lib';
 import {
-  replaceTextAt, deleteTextAt, addDecorationAt, getEditableTextAt, findTextOpAt, isByteSwapUnsafeFont, locateTextOps, groupOps, tokenizeContentStream,
+  replaceTextAt, deleteTextAt, addDecorationAt, changeSizeAt, getEditableTextAt, findTextOpAt, isByteSwapUnsafeFont, locateTextOps, groupOps, tokenizeContentStream,
 } from '../../src/utils/contentStreamEditor';
 import { loadContentPdf, shownText, pageStream } from './_contentPdfFixture';
 
@@ -239,6 +239,58 @@ describe('WinAnsi, MacRoman and Standard bytes of a non-embedded font (trueedit-
     expect(await replaceTextAt(doc, 0, at(72, 700), 'café')).toBe(true);
     expect(pageStream(doc)).toContain('GSEdit');
     expect((await shownText(doc)).map(t => t.str)).toEqual(['café']);
+  });
+});
+
+describe('/ActualText around edited text (trueedit-11)', () => {
+  const span = (props: string, text = 'Jane Secret') => `/Span ${props} BDC BT /F1 12 Tf 72 700 Td (${text}) Tj ET EMC`;
+  const KEYS = '/ActualText (Jane Secret) /Alt <4A616E6520536563726574> /E (Jane Secret)';
+  const everyByte = async (doc: PDFDocument) => {
+    // The page as an export carries it: only what the page still reaches.
+    const out = await PDFDocument.create({ updateMetadata: false });
+    const [p] = await out.copyPages(doc, [0]);
+    out.addPage(p);
+    return Buffer.from(await out.save({ useObjectStreams: false })).toString('latin1') + pageStream(out);
+  };
+
+  it.each([
+    ['deleted', async (d: PDFDocument) => deleteTextAt(d, 0, at(72, 700))],
+    ['replaced in place', async (d: PDFDocument) => replaceTextAt(d, 0, at(72, 700), 'Redacted')],
+    ['redrawn', async (d: PDFDocument) => replaceTextAt(d, 0, at(72, 700), 'Redacted', 5, REDRAW)],
+  ])('goes with the text when it is %s', async (_n, edit) => {
+    const doc = await loadContentPdf(span(`<</MCID 3 ${KEYS} /Lang (en)>>`));
+    expect(await edit(doc)).toBe(true);
+    const s = await everyByte(doc);
+    expect(s).not.toMatch(/Jane Secret|4A616E6520536563726574/);
+    expect(pageStream(doc)).toMatch(/\/Span <<\s*\/MCID 3 \/Lang \(en\)\s*>> BDC/); // the rest of the list stays
+  });
+
+  it('is dropped from an enclosing span and from a named property list, and only there', async () => {
+    const doc = await loadContentPdf(
+      `/Span <</ActualText (Bob Public)>> BDC BT /F1 12 Tf 72 500 Td (Bob Public) Tj ET EMC ` +
+      `/P /MC0 BDC ${span('<</ActualText (Jane Secret)>>')} EMC`,
+      { resources: { Properties: { MC0: { MCID: 1, ActualText: PDFString.of('Jane Secret') } } } });
+    expect(await deleteTextAt(doc, 0, at(72, 700))).toBe(true);
+    const s = await everyByte(doc);
+    expect(s).not.toContain('Jane Secret');
+    expect(s).not.toMatch(/\/MC0\s*<<[^>]*ActualText/);
+    expect(s).toContain('/ActualText (Bob Public)');
+  });
+
+  it('is dropped around the form that holds the text', async () => {
+    const doc = await loadContentPdf('/Span <</ActualText (Jane Secret)>> BDC q /Fm0 Do Q EMC', { form: { content: span('<</ActualText (Jane Secret)>>') } });
+    expect(await deleteTextAt(doc, 0, at(72, 700))).toBe(true);
+    expect(await everyByte(doc)).not.toContain('Jane Secret');
+  });
+
+  it('control: a size or colour change keeps it, and a stream without one is spliced as before', async () => {
+    const doc = await loadContentPdf(span('<</ActualText (Jane Secret)>>'));
+    await changeSizeAt(doc, 0, at(72, 700), 20);
+    expect(pageStream(doc)).toContain('/ActualText (Jane Secret)');
+    const src = '/P  <</MCID 0>>  BDC BT /F1 12 Tf 72 700 Td (Hello) Tj ET EMC';
+    const plain = await loadContentPdf(src);
+    await deleteTextAt(plain, 0, at(72, 700));
+    expect(pageStream(plain).trim()).toBe(src.replace('(Hello)', '()'));
   });
 });
 

@@ -1873,6 +1873,8 @@ interface EditTarget {
   source: string;
   /** serializeOp(op) for each op, captured BEFORE any mutation — the diff baseline. */
   origSerialized: string[];
+  /** For a target in a form: the page stream that draws it, and the index of its `Do` there. */
+  host?: Pick<EditTarget, 'ops' | 'source' | 'origSerialized'> & { doIndex: number };
   /** The widths of this stream's fonts, to measure the target again once its string changed. */
   advanceOf?: AdvanceReader;
 }
@@ -1909,7 +1911,7 @@ function withSpan(t: TextOpInfo, toPage: Matrix): TextOpInfo {
  * {@link isolateLeftoverState}.
  * Preserves inline images and any byte the tokenizer mis-models, for the common edit.
  */
-export function buildStreamContent(found: EditTarget, appendedTail = ''): string {
+export function buildStreamContent(found: Pick<EditTarget, 'ops' | 'source' | 'origSerialized'>, appendedTail = ''): string {
   const { ops, source, origSerialized } = found;
   const [open, close] = appendedTail ? isolateLeftoverState(ops) : ['', ''];
   const tail = close + appendedTail;
@@ -1947,12 +1949,70 @@ function isolateLeftoverState(ops: CsOp[]): [string, string] {
   return ['q\n', '\nQ'.repeat(openQ + 1)];
 }
 
-/** Write modified ops back to either the page stream or an XObject stream; false when the form write failed. */
-function writeBack(doc: PDFDocument, pageIndex: number, found: EditTarget): boolean {
-  const content = buildStreamContent(found, '');
-  if (found.xObjectName) return setFormXObjectContent(doc, pageIndex, found.xObjectName, content);
-  setPageContent(doc, pageIndex, content);
+/**
+ * Write modified ops, then `appendedTail`, back to either the page stream or an XObject stream; false when the form
+ * write failed. The page stream around an edited form is written only when it changed too.
+ */
+function writeBack(doc: PDFDocument, pageIndex: number, found: EditTarget, appendedTail = ''): boolean {
+  const content = buildStreamContent(found, appendedTail);
+  if (!found.xObjectName) {
+    setPageContent(doc, pageIndex, content);
+    return true;
+  }
+  if (!setFormXObjectContent(doc, pageIndex, found.xObjectName, content)) return false;
+  const { host } = found;
+  if (host?.ops.some((op, i) => serializeOp(op) !== host.origSerialized[i])) setPageContent(doc, pageIndex, buildStreamContent(host));
   return true;
+}
+
+/** The entries of a marked-content property list that repeat, in clear, the text the marks enclose. */
+const REPLACEMENT_TEXT_KEYS = new Set(['/ActualText', '/Alt', '/E']);
+const isReplacementTextKey = (raw: string): boolean =>
+  REPLACEMENT_TEXT_KEYS.has(raw.replace(/#([0-9A-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))));
+
+/**
+ * Drop /ActualText, /Alt and /E from every marked-content list around text the edit changed. A reader copies and reads
+ * aloud that entry in place of the glyphs, so deleted text stayed in the file and replaced text still read as before.
+ * The rest of the list (the /MCID the structure tree uses, /Lang …) stays. Call it once the ops are final.
+ */
+function dropReplacementText(doc: PDFDocument, pageIndex: number, found: EditTarget): void {
+  const { ops, origSerialized, textOps, host, xObjectName } = found;
+  const changed = textOps.filter(t => serializeOp(ops[t.opIndex]) !== origSerialized[t.opIndex]).map(t => t.opIndex);
+  dropAround(ops, changed, xObjectName);
+  if (host) dropAround(host.ops, [host.doIndex]);
+
+  function dropAround(stream: CsOp[], indices: number[], form?: string): void {
+    const around = new Set<CsOp>();
+    const open: CsOp[] = [];
+    stream.forEach((op, i) => {
+      if (op.operator === 'BDC' || op.operator === 'BMC') open.push(op);
+      else if (op.operator === 'EMC') open.pop();
+      if (indices.includes(i)) for (const mark of open) around.add(mark);
+    });
+    for (const { operands: [, props] } of around) {
+      if (props?.type === 'dict') {
+        const tokens = tokenizeContentStream(props.raw.slice(2, -2));
+        const kept: string[] = [];
+        for (let i = 0; i < tokens.length; i += 2) {
+          if (!isReplacementTextKey(tokens[i].raw)) kept.push(...tokens.slice(i, i + 2).map(t => t.raw));
+        }
+        if (kept.length < tokens.length) props.raw = `<<${kept.join(' ')}>>`;
+      } else if (props?.type === 'name') {
+        const lists = getStreamResources(doc, pageIndex, form)?.lookup(PDFName.of('Properties'));
+        const list = lists instanceof PDFDict ? lists.lookup(PDFName.of(props.raw.slice(1))) : undefined;
+        if (list instanceof PDFDict) for (const key of list.keys()) if (isReplacementTextKey(key.asString())) list.delete(key);
+      }
+    }
+  }
+}
+
+/** The resources a page's stream, or a form's, resolves its names in. A form without its own uses the page's. */
+function getStreamResources(doc: PDFDocument, pageIndex: number, xObjectName?: string): PDFDict | undefined {
+  const page = doc.getPage(pageIndex).node.Resources();
+  const forms = xObjectName ? page?.lookup(PDFName.of('XObject')) : undefined;
+  const form = forms instanceof PDFDict && xObjectName ? forms.lookup(PDFName.of(xObjectName)) : undefined;
+  const own = form instanceof PDFRawStream ? form.dict.lookup(PDFName.of('Resources')) : undefined;
+  return own instanceof PDFDict ? own : page;
 }
 
 function findTarget(
@@ -1992,12 +2052,12 @@ function findTarget(
   // through its /Matrix and then the page CTM at the `Do` (limits row 48 — the CTM used to be left out, so a form
   // placed with `cm` hit-tested at its unplaced position). An edit writes the form's ONE stream, so a form drawn
   // more than once, or named by another page, is not a target: editing it would change text the user did not click.
-  interface XCandidate { dist: number; target: TextOpInfo; ops: CsOp[]; textOps: TextOpInfo[]; xObjectName: string; source: string; advanceOf: AdvanceReader }
+  interface XCandidate { dist: number; target: TextOpInfo; ops: CsOp[]; textOps: TextOpInfo[]; xObjectName: string; source: string; advanceOf: AdvanceReader; doIndex: number }
   let bestX: XCandidate | null = null;
   const placements = formPlacements(pageOps);
   // Count placements by the STREAM drawn, not the name: two names for one stream are two placements.
   const keys = placements.map(pl => formStreamKey(doc, pageIndex, pl.name));
-  for (const [i, { name: raw, ctm }] of placements.entries()) {
+  for (const [i, { name: raw, ctm, opIndex: doIndex }] of placements.entries()) {
     if (keys.filter(k => k === keys[i]).length > 1) continue;
     if (formDrawnByAnotherPage(doc, pageIndex, raw)) continue;
     const xContent = getFormXObjectContent(doc, pageIndex, raw);
@@ -2014,7 +2074,7 @@ function findTarget(
         // Flag the target as XObject-sourced so callers (textEditHandler) can
         // treat it as not-truly-editable and fall back to an overlay (A1).
         const xObjectName = raw.replace(/^\//, '');
-        bestX = { dist, target: { ...withSpan(t, toPage), inXObject: true, xObjectName }, ops: xOps, textOps: xTextOps, xObjectName, source: xContent, advanceOf: xAdvanceOf };
+        bestX = { dist, target: { ...withSpan(t, toPage), inXObject: true, xObjectName }, ops: xOps, textOps: xTextOps, xObjectName, source: xContent, advanceOf: xAdvanceOf, doIndex };
       }
     }
   }
@@ -2023,6 +2083,7 @@ function findTarget(
       ops: bestX.ops, target: bestX.target, textOps: bestX.textOps,
       xObjectName: bestX.xObjectName, source: bestX.source,
       origSerialized: bestX.ops.map(serializeOp), advanceOf: bestX.advanceOf,
+      host: { ops: pageOps, source: pageContent, origSerialized: pageOps.map(serializeOp), doIndex: bestX.doIndex },
     };
   }
 
@@ -2178,6 +2239,7 @@ export function deleteTextAt(
   // Remove the orphaned underline/strike rule, if exactly one belongs to this text
   // (matched by its own width — no font metrics needed since we only neutralise it).
   if (opts?.adjustDecorations) removeDecorationForText(found.ops, found.target);
+  dropReplacementText(doc, pageIndex, found);
   return writeBack(doc, pageIndex, found);
 }
 
@@ -2651,10 +2713,7 @@ export async function addDecorationAt(
   const block = buildStandaloneDecoration({ x0, x1, y, thickness, color });
   // F3: no op is mutated (pure append) → buildStreamContent keeps the source verbatim
   // and appends the decoration (fast path B). `block` already starts with '\n'.
-  const content = buildStreamContent(found, block);
-  if (found.xObjectName) return setFormXObjectContent(doc, pageIndex, found.xObjectName, content);
-  setPageContent(doc, pageIndex, content);
-  return true;
+  return writeBack(doc, pageIndex, found, block);
 }
 
 export async function replaceTextAt(
@@ -2682,6 +2741,7 @@ export async function replaceTextAt(
     blankAllNearby(found, targetPayload, newLength);
     if (newLength !== null) updateHeldPlace(found, newLength);
     if (applyDeco) await applyDeco(newText, ops, newLength);
+    dropReplacementText(doc, pageIndex, found);
     return writeBack(doc, pageIndex, found);
   };
   // Capture the original shown payload BEFORE any path mutates the op, so the
@@ -2869,6 +2929,7 @@ export async function replaceTextAt(
   holdPlace(ops, target, newLength);
   blankAllNearby(found, targetPayload, newLength);
   updateHeldPlace(found, newLength);
+  dropReplacementText(doc, pageIndex, found);
   // F3: when only the target op was blanked (no shadow duplicates) the byte-splice
   // preserves the rest of the stream verbatim and appends the redraw; if blankAllNearby
   // touched more ops, buildStreamContent falls back to serializeOps (today's output).
@@ -2878,10 +2939,7 @@ export async function replaceTextAt(
   // TEST-2: a failed form write is reported, never claimed. The redraw's font (and, for translucent text, its
   // ExtGState) was already added to the form's /Resources above; on this false it stays there, unused — harmless,
   // and the stream itself is unchanged.
-  const newContent = buildStreamContent(found, redraw);
-  if (found.xObjectName) {
-    if (!setFormXObjectContent(doc, pageIndex, found.xObjectName, newContent)) return false;
-  } else setPageContent(doc, pageIndex, newContent);
+  if (!writeBack(doc, pageIndex, found, redraw)) return false;
 
   // Slice B — honest substitution signal. Path 3 redraws in a base-14 standard
   // font. That is a genuine, lossy substitution ONLY when the ORIGINAL font was
@@ -3628,12 +3686,12 @@ export function getPageRotation(doc: PDFDocument, pageIndex: number): 0 | 90 | 1
  * Every `Do` in a stream with the CTM in effect at it, tracked through q/Q/cm in PDF order (a later `cm` applies
  * first — limits row 47). One entry per occurrence, so a form drawn twice yields two placements.
  */
-function formPlacements(ops: CsOp[]): { name: string; ctm: Matrix }[] {
-  const out: { name: string; ctm: Matrix }[] = [];
+function formPlacements(ops: CsOp[]): { name: string; ctm: Matrix; opIndex: number }[] {
+  const out: { name: string; ctm: Matrix; opIndex: number }[] = [];
   let ctm: Matrix = [...IDENTITY];
   const stack: Matrix[] = [];
   const num = (t: CsToken | undefined): number => t?.value ?? 0;
-  for (const op of ops) {
+  for (const [opIndex, op] of ops.entries()) {
     if (op.operator === 'q') stack.push([...ctm]);
     else if (op.operator === 'Q') ctm = stack.pop() ?? ctm;
     else if (op.operator === 'cm') {
@@ -3643,7 +3701,7 @@ function formPlacements(ops: CsOp[]): { name: string; ctm: Matrix }[] {
       ], ctm);
     } else if (op.operator === 'Do') {
       const name = op.operands[0]?.raw ?? '';
-      if (name) out.push({ name, ctm: [...ctm] });
+      if (name) out.push({ name, ctm: [...ctm], opIndex });
     }
   }
   return out;
