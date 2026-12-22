@@ -122,3 +122,16 @@ describe('where the fallback box and the inline editor land (trueedit-7)', () =>
     expect(parseFloat(input?.style.top ?? '')).toBeCloseTo(792 - 700 - 12 - 4, 0);
   });
 });
+
+describe('the toolbar after an edit (trueedit-8)', () => {
+  it.each(['Escape', 'Enter'])('gets back the colour that was picked for new drawings (%s)', async (key) => {
+    const p = await open('BT /F1 12 Tf 72 700 Td (Hello) Tj ET');
+    p.ui.colorInput.value = '#0000ff';
+    const input = await p.click(80, 792 - 703);
+    expect(p.ui.colorInput.value).toBe('#000000');
+    press(input, key);
+    expect(p.editor()).toBeNull();
+    expect(p.ui.colorInput.value).toBe('#0000ff');
+    expect(p.unchanged()).toBe(true);
+  });
+});

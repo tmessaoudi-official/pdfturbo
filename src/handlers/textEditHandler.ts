@@ -634,6 +634,7 @@ export class TextEditHandler {
     const detectedColorHex   = opts.target.fillColor ? (fillColorToHex(opts.target.fillColor) ?? '') : '';
     // Text that sets no plain colour (black by default, a spot colour) starts from the colour it shows.
     const originalColorHex   = detectedColorHex ? `#${detectedColorHex.toLowerCase()}` : overlayContext.textColor;
+    const colorForDrawing    = ui.colorInput.value;
     ui.colorInput.value = originalColorHex;
 
     const rect = app.ui.canvas.getBoundingClientRect();
@@ -694,6 +695,7 @@ export class TextEditHandler {
 
     const resetToolbar = () => {
       session.abort();
+      ui.colorInput.value = colorForDrawing;
       ui.boldBtn.removeEventListener('click', onBoldClick);
       ui.italicBtn.removeEventListener('click', onItalicClick);
       ui.underlineBtn.removeEventListener('click', onUnderlineClick);
