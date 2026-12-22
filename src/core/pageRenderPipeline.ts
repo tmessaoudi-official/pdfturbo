@@ -94,7 +94,7 @@ export class PageRenderPipeline {
     if (this._ctx.exportPreviewOpen) return;
 
     const wm = this._ctx.documentModel.watermark;
-    if (!wm.enabled || !wm.text) return;
+    if (!wm.enabled || !wm.text || !this._ctx.documentModel.currentPage) return;
 
     const canvas = this._ctx.ui.canvas;
     const overlay = document.createElement('canvas');

@@ -1,6 +1,8 @@
 import type { PDFElement } from '../elements/annotationElement';
 
 export interface IPageNavigationContext {
+  /** Show the start screen when no page is left (an undone first page), the document when there is one again. */
+  syncEmptyState(): void;
   /** Phone layout: fit the page shown now, whose shape a rotation or a delete may have changed. Undefined: nothing to do. */
   refitAfterPageChange(): Promise<void> | undefined;
   renderCurrentPage(): Promise<void>;
@@ -29,6 +31,7 @@ export class PageNavigationController {
     try {
       do {
         this._rerunRequested = false;
+        this._ctx.syncEmptyState();
         const refit = this._ctx.refitAfterPageChange();
         if (refit) await refit; // no extra tick on the desktop, where this never refits
         await this._ctx.renderCurrentPage();

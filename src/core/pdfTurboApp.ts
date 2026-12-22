@@ -223,6 +223,12 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
   refreshExportPreviewIfOpen(): void { if (this._exportPreviewPanel.isOpen) this._exportPreviewPanel.show(); }
   hideEmptyState(): void { (document.getElementById('emptyState') as HTMLElement).style.display = 'none'; }
   enableFileMenuDocItems(): void { this._enableFileMenuDocItems(); }
+  syncEmptyState(): void {
+    const empty = !this.documentModel.pageCount;
+    (document.getElementById('emptyState') as HTMLElement).style.display = empty ? 'flex' : 'none';
+    this.ui.pageThumbnailContainer.style.display = empty ? 'none' : '';
+    if (empty) { this._disableFileMenuDocItems(); this.clearCanvases(); } else this._enableFileMenuDocItems();
+  }
   onPageStructureChange(): Promise<void> { return this._onPageStructureChange(); }
   invalidateThumbnail(pageId: string): void { this._thumbnailPanel?.invalidateThumb(pageId); }
   invalidateAllThumbnails(): void { this._thumbnailPanel?.invalidateAll(); }

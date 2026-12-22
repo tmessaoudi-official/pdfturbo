@@ -4,7 +4,7 @@ import { bootApp, openPages, settle } from './_bootApp';
 import type { PDFTurboApp } from '../../src/core/pdfTurboApp';
 import { AddElementCmd } from '../../src/core/historyManager';
 import { TextElement } from '../../src/elements/textElement';
-import { clearState } from '../../src/infra/storage';
+import { clearState, loadState } from '../../src/infra/storage';
 import type { PDFElement } from '../../src/elements/annotationElement';
 
 vi.mock('pdfjs-dist', async (orig) => ({
@@ -127,5 +127,28 @@ describe('rotating a blank page (core-24)', () => {
     const el = place(textBox(page.id, 'note'));
     for (let i = 0; i < 4; i++) await app._rotatePage(page.id, 90);
     expect([page.blankWidth, page.blankHeight, el.x, el.y, el.rotation]).toEqual([600, 800, 10, 10, 0]);
+  });
+});
+
+describe('undoing the first blank page (core-25)', () => {
+  it('returns to the start screen and forgets the saved session; redo brings the page back to both', async () => {
+    const empty = document.getElementById('emptyState') as HTMLElement;
+    app._insertBlankPage();
+    await vi.waitFor(async () => expect((await loadState())?.pages.length).toBe(1), { timeout: 5000 });
+    expect(empty.style.display).toBe('none');
+    app.undo();
+    await vi.waitFor(async () => expect(await loadState()).toBeNull(), { timeout: 5000 });
+    expect(app.documentModel.pageCount).toBe(0);
+    expect(empty.style.display).toBe('flex');
+    expect(app.ui.pageThumbnailContainer.style.display).toBe('none');
+    expect(app.ui.fileMenuClose.disabled).toBe(true);
+    app.documentModel.watermark.enabled = true;
+    await app.renderCurrentPage();
+    expect(document.getElementById('watermarkOverlay')).toBeNull(); // no page to mark
+    app.redo();
+    await vi.waitFor(async () => expect((await loadState())?.pages.length).toBe(1), { timeout: 5000 });
+    expect(empty.style.display).toBe('none');
+    expect(app.ui.pageThumbnailContainer.style.display).toBe('');
+    expect(app.ui.fileMenuClose.disabled).toBe(false);
   });
 });

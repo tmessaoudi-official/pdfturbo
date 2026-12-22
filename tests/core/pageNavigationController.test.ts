@@ -5,6 +5,7 @@ vi.mock('../../src/utils/i18n', () => ({ t: (key: string) => key }));
 
 function makeCtx(): IPageNavigationContext {
   return {
+    syncEmptyState: vi.fn(),
     refitAfterPageChange: vi.fn((): Promise<void> | undefined => undefined),
     renderCurrentPage: vi.fn().mockResolvedValue(undefined),
     renderThumbnails: vi.fn().mockResolvedValue(undefined),

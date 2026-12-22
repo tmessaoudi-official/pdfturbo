@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { SessionManager, type SessionSnapshot } from '../../src/core/sessionManager';
-import { saveState } from '../../src/infra/storage';
+import { clearState, saveState } from '../../src/infra/storage';
 
-vi.mock('../../src/infra/storage', () => ({ saveState: vi.fn() }));
+vi.mock('../../src/infra/storage', () => ({ saveState: vi.fn(), clearState: vi.fn(() => Promise.resolve()) }));
 
 function makeSnapshot(errors: SessionSnapshot['errors']): SessionSnapshot {
   return {
@@ -67,5 +67,33 @@ describe('SessionManager autosave error handling (M0 #12)', () => {
     mgr.schedule(() => makeSnapshot(errors));
     await vi.runAllTimersAsync();
     expect(saveState).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SessionManager with no page left (core-25)', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); (saveState as Mock).mockResolvedValue(undefined); });
+  afterEach(() => { vi.useRealTimers(); });
+  const empty = (): SessionSnapshot => {
+    const s = makeSnapshot(makeErrors());
+    (s.documentModel as unknown as { pageCount: number }).pageCount = 0;
+    return s;
+  };
+
+  it('clears the copy it stored, once', async () => {
+    const mgr = new SessionManager();
+    mgr.schedule(() => makeSnapshot(makeErrors()));
+    await vi.runAllTimersAsync();
+    mgr.schedule(empty);
+    await vi.runAllTimersAsync();
+    mgr.schedule(empty);
+    await vi.runAllTimersAsync();
+    expect(clearState).toHaveBeenCalledOnce();
+    expect(saveState).toHaveBeenCalledOnce();
+  });
+
+  it('leaves an earlier session alone while nothing was stored from this one', async () => {
+    new SessionManager().schedule(empty);
+    await vi.runAllTimersAsync();
+    expect(clearState).not.toHaveBeenCalled();
   });
 });

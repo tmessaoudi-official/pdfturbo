@@ -1,4 +1,4 @@
-import { saveState } from '../infra/storage';
+import { clearState, saveState } from '../infra/storage';
 import type { DocumentModel } from './documentModel';
 import type { PDFElement } from '../elements/annotationElement';
 import type { InkLayer } from '../infra/inkLayer';
@@ -15,6 +15,8 @@ export interface SessionSnapshot {
 /** Debounced autosave — schedules a save 800ms after the last call. */
 export class SessionManager {
   private _timer: ReturnType<typeof setTimeout> | null = null;
+  /** This session has stored a document: only then is a page-less one a document that was undone away. */
+  private _stored = false;
 
   schedule(snapshot: () => SessionSnapshot): void {
     clearTimeout(this._timer ?? undefined);
@@ -22,7 +24,16 @@ export class SessionManager {
   }
 
   private async _flush(snap: SessionSnapshot): Promise<void> {
-    if (!snap.documentModel.pageCount) return;
+    if (!snap.documentModel.pageCount) {
+      // The stored copy still holds the page that was undone, and would be offered on the next start. Never when
+      // nothing was stored from here: at start-up that copy is the earlier session the user has yet to answer about.
+      if (this._stored) {
+        this._stored = false;
+        await clearState();
+      }
+      return;
+    }
+    this._stored = true;
     const sourcePdfs = Array.from(snap.documentModel.sourcePdfs.values()).map(s => ({
       id: s.id, name: s.name, bytes: s.bytes,
     }));
