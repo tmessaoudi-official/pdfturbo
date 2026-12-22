@@ -128,6 +128,10 @@ export interface FlowParagraph {
   listFormat?: ListFormat;
   /** Ordered-list docx level-text template, e.g. '%1.', '%1)', '(%1)'. */
   listOrdinalText?: string;
+  /** The value the PDF printed on an ordered marker ('3.' → 3, 'c)' → 3, '(iv)' → 4): the Word list starts there. */
+  listOrdinal?: number;
+  /** The ordered marker as printed ('3.', '(iv)'): MD and TXT write it back as it is. */
+  listMarker?: string;
   /** Left indent of the whole block relative to its column, in PDF points (>0 when inset). */
   indentLeft?: number;
   /** First-line-only indent relative to the block left, in PDF points (>0 when inset). */
@@ -931,25 +935,44 @@ function isMultiCharRoman(s: string): boolean {
 // ("A. Smith") and sentence-start false positives. Roman is intentionally not
 // distinguished from letters (ambiguous per-paragraph); a parenthesized single
 // letter maps to lowerLetter/upperLetter. Order: parenthesized before close-paren
-// (disjoint anyway), decimal before alpha.
+// (disjoint anyway), decimal before alpha. A number of 5+ digits is a reference, not a marker (and Word starts no list
+// past 32767): it stays in the text.
 const _ORDERED_MARKERS: { re: RegExp; format: ListFormat; ordinalText: string }[] = [
-  { re: /^(\d+)\.\s+/,    format: 'decimal',     ordinalText: '%1.'  }, // 1.
-  { re: /^(\d+)\)\s+/,    format: 'decimal',     ordinalText: '%1)'  }, // 1)
-  { re: /^\((\d+)\)\s+/,  format: 'decimal',     ordinalText: '(%1)' }, // (1)
+  { re: /^(\d{1,4})\.\s+/,   format: 'decimal',     ordinalText: '%1.'  }, // 1.
+  { re: /^(\d{1,4})\)\s+/,   format: 'decimal',     ordinalText: '%1)'  }, // 1)
+  { re: /^\((\d{1,4})\)\s+/, format: 'decimal',     ordinalText: '(%1)' }, // (1)
   { re: /^\(([a-z])\)\s+/, format: 'lowerLetter', ordinalText: '(%1)' }, // (a)
   { re: /^([a-z])\)\s+/,  format: 'lowerLetter', ordinalText: '%1)'  }, // a)
   { re: /^\(([A-Z])\)\s+/, format: 'upperLetter', ordinalText: '(%1)' }, // (A)
   { re: /^([A-Z])\)\s+/,  format: 'upperLetter', ordinalText: '%1)'  }, // A)
 ];
 
+const _ROMAN_VALUE: Record<string, number> = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
+/** The number an ordered marker prints: '3' → 3, 'c' → 3, 'iv' → 4. */
+function markerValue(marker: string, format: ListFormat): number {
+  if (format === 'decimal') return parseInt(marker, 10);
+  const lower = marker.toLowerCase();
+  if (format === 'lowerLetter' || format === 'upperLetter') return lower.charCodeAt(0) - 96;
+  const values = [...lower].map(c => _ROMAN_VALUE[c]);
+  return values.reduce((sum, v, i) => sum + (v < (values[i + 1] ?? 0) ? -v : v), 0);
+}
+
+/** What {@link detectListPrefix} found; the ordered-only fields are absent on a bullet. */
+export interface ListPrefix {
+  type: 'bullet' | 'ordered';
+  stripped: string;
+  format?: ListFormat;
+  ordinalText?: string;
+  /** The printed value of an ordered marker. */
+  ordinal?: number;
+}
+
 /**
  * Detect and strip a list prefix from the start of a paragraph's text.
- * Returns `{ type, stripped, format?, ordinalText? }` when a prefix is found
- * (format/ordinalText set only for ordered markers), or null otherwise.
+ * Returns `{ type, stripped, format?, ordinalText?, ordinal? }` when a prefix is found
+ * (the last three set only for ordered markers), or null otherwise.
  */
-export function detectListPrefix(
-  text: string,
-): { type: 'bullet' | 'ordered'; stripped: string; format?: ListFormat; ordinalText?: string } | null {
+export function detectListPrefix(text: string): ListPrefix | null {
   const bm = _BULLET_RE.exec(text);
   if (bm) return { type: 'bullet', stripped: text.slice(bm[0].length) };
   // Multi-char parenthesized roman (`(ii)`, `iv)`, `(III)`) — matched BEFORE the
@@ -959,18 +982,40 @@ export function detectListPrefix(
   if (romanParen && isMultiCharRoman(romanParen[1])) {
     const isUpper = romanParen[1] === romanParen[1].toUpperCase();
     const hasOpenParen = text.startsWith('(');
+    const format: ListFormat = isUpper ? 'upperRoman' : 'lowerRoman';
     return {
       type: 'ordered',
       stripped: text.slice(romanParen[0].length),
-      format: isUpper ? 'upperRoman' : 'lowerRoman',
+      format,
       ordinalText: hasOpenParen ? '(%1)' : '%1)',
+      ordinal: markerValue(romanParen[1], format),
     };
   }
   for (const { re, format, ordinalText } of _ORDERED_MARKERS) {
     const m = re.exec(text);
-    if (m) return { type: 'ordered', stripped: text.slice(m[0].length), format, ordinalText };
+    if (m) return { type: 'ordered', stripped: text.slice(m[0].length), format, ordinalText, ordinal: markerValue(m[1], format) };
   }
   return null;
+}
+
+/**
+ * Take a list marker off a paragraph's first run and record it on the paragraph — its kind, its format and, for an
+ * ordered one, the number and the marker as printed. False when the paragraph opens with no marker.
+ */
+function takeListPrefix(para: FlowParagraph): boolean {
+  const first = para.runs[0];
+  const trimmed = first.text.trimStart();
+  const match = detectListPrefix(trimmed);
+  if (!match) return false;
+  first.text = first.text.slice(0, first.text.length - trimmed.length) + match.stripped;
+  para.listType = match.type;
+  if (match.format) {
+    para.listFormat = match.format;
+    para.listOrdinalText = match.ordinalText;
+    para.listOrdinal = match.ordinal;
+    para.listMarker = trimmed.slice(0, trimmed.length - match.stripped.length).trimEnd();
+  }
+  return true;
 }
 
 
@@ -1428,24 +1473,12 @@ function buildParagraph(
   }
 
   // List detection: check first run for a leading bullet or ordered marker.
-  if (runs.length > 0) {
-    const firstText = runs[0].text;
-    const trimmed = firstText.trimStart();
-    const match = detectListPrefix(trimmed);
-    if (match) {
-      const leading = firstText.length - trimmed.length;
-      runs[0].text = firstText.slice(0, leading) + match.stripped;
-      para.listType = match.type;
-      // Nesting depth from the item's left indent relative to the column edge,
-      // in whole font-size units (Gap 4). A top-level item sits at colLeft →
-      // depth 0; each ~1 font-size of extra indent advances one level. Clamped
-      // to a sane max so a stray far-right item can't invent depth 50.
-      para.listDepth = Math.max(0, Math.min(8, Math.round((group[0].x0 - colLeft) / Math.max(domSize, 1))));
-      if (match.format) {
-        para.listFormat = match.format;
-        para.listOrdinalText = match.ordinalText;
-      }
-    }
+  if (runs.length > 0 && takeListPrefix(para)) {
+    // Nesting depth from the item's left indent relative to the column edge,
+    // in whole font-size units (Gap 4). A top-level item sits at colLeft →
+    // depth 0; each ~1 font-size of extra indent advances one level. Clamped
+    // to a sane max so a stray far-right item can't invent depth 50.
+    para.listDepth = Math.max(0, Math.min(8, Math.round((group[0].x0 - colLeft) / Math.max(domSize, 1))));
   }
 
   return { para, geom: { x0: group[0].x0, lines: group.length, size: domSize } };
@@ -1760,17 +1793,7 @@ function _structBlockParagraph(
   if (listCtx) {
     // The tag says this is a list item: strip an inline/Lbl marker and pick
     // ordered vs bullet from it; default bullet when no recognizable marker.
-    const first = runs[0];
-    const trimmed = first.text.trimStart();
-    const match = detectListPrefix(trimmed);
-    if (match) {
-      const leading = first.text.length - trimmed.length;
-      first.text = first.text.slice(0, leading) + match.stripped;
-      para.listType = match.type;
-      if (match.format) { para.listFormat = match.format; para.listOrdinalText = match.ordinalText; }
-    } else {
-      para.listType = 'bullet';
-    }
+    if (!takeListPrefix(para)) para.listType = 'bullet';
     para.listDepth = Math.max(0, Math.min(8, listCtx.depth));
   }
   return para;
@@ -2225,6 +2248,13 @@ function computeMargins(words: Word[], pageWidth: number, pageHeight: number): P
   };
 }
 
+/** '2. Definitions' at a heading size is a numbered heading, not a list item: put the printed number back in its text. */
+function restoreHeadingNumber(p: FlowParagraph): void {
+  if (p.listMarker === undefined || !p.runs.length) return;
+  p.runs[0].text = `${p.listMarker} ${p.runs[0].text.trimStart()}`;
+  for (const key of ['listType', 'listDepth', 'listFormat', 'listOrdinalText', 'listOrdinal', 'listMarker'] as const) delete p[key];
+}
+
 /**
  * Document-wide heading inference (pymupdf4llm recipe): the modal font size
  * weighted by text length is the body; distinct larger sizes rank to H1–H3.
@@ -2256,6 +2286,7 @@ export function assignHeadings(doc: FlowDoc): void {
       const domSize = sizes.length ? Math.max(...sizes) : bodySize;
       const rank = headingSizes.indexOf(domSize);
       p.heading = rank === -1 ? 0 : ((rank + 1) as 1 | 2 | 3 | 4 | 5 | 6);
+      if (p.heading > 0 && p.listType === 'ordered') restoreHeadingNumber(p);
     }
   }
 

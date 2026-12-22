@@ -13,19 +13,19 @@ import { detectListPrefix } from '../../src/utils/flowDoc';
 describe('detectListPrefix — roman numerals', () => {
   it('detects multi-char lower roman in (ii) form', () => {
     expect(detectListPrefix('(ii) second')).toEqual({
-      type: 'ordered', stripped: 'second', format: 'lowerRoman', ordinalText: '(%1)',
+      type: 'ordered', stripped: 'second', format: 'lowerRoman', ordinalText: '(%1)', ordinal: 2,
     });
   });
 
   it('detects multi-char lower roman in ii) form', () => {
     expect(detectListPrefix('iv) fourth')).toEqual({
-      type: 'ordered', stripped: 'fourth', format: 'lowerRoman', ordinalText: '%1)',
+      type: 'ordered', stripped: 'fourth', format: 'lowerRoman', ordinalText: '%1)', ordinal: 4,
     });
   });
 
   it('detects multi-char UPPER roman in (III) form', () => {
     expect(detectListPrefix('(III) third')).toEqual({
-      type: 'ordered', stripped: 'third', format: 'upperRoman', ordinalText: '(%1)',
+      type: 'ordered', stripped: 'third', format: 'upperRoman', ordinalText: '(%1)', ordinal: 3,
     });
   });
 

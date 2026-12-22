@@ -218,7 +218,7 @@ function buildSpacing(
 
 // ── Ordered-list numbering (shared by DOCX/MD/TXT) ───────────────────────────
 
-/** Numbering reference key for an ordered paragraph (decimal `%1.` keeps the legacy id). */
+/** One key per marker FORMAT (decimal `%1.` keeps the legacy id); paragraphs sharing it can belong to one list. */
 export function orderedRefKey(p: FlowParagraph): string {
   const fmt = p.listFormat ?? 'decimal';
   const txt = p.listOrdinalText ?? '%1.';
@@ -246,8 +246,9 @@ function toRoman(n: number): string {
   return s || 'I';
 }
 
-/** Render the n-th (1-based) ordinal in the paragraph's list format into its template. */
+/** The marker to print: the PDF's own when it was read from one, else the n-th ordinal in the paragraph's format. */
 function orderedMarker(p: FlowParagraph, n: number): string {
+  if (p.listMarker !== undefined) return p.listMarker;
   const fmt = p.listFormat ?? 'decimal';
   const tmpl = p.listOrdinalText ?? '%1.';
   const ord =
@@ -260,9 +261,9 @@ function orderedMarker(p: FlowParagraph, n: number): string {
 }
 
 /**
- * Per-paragraph 1-based ordinal within its ordered-list instance. Consecutive
- * ordered paragraphs sharing a reference continue; any break (non-ordered para or
- * a different reference) restarts at 1 — same instance logic as the DOCX writer.
+ * The number each ordered paragraph shows, in every writer. The PDF's printed number wins: counting again from 1
+ * after a body paragraph turned clauses 1, 2, 3 into 1, 1, 1. A paragraph that carries none is counted — consecutive
+ * ones sharing a format continue, any break (a non-ordered paragraph or another format) restarts at 1.
  */
 function computeOrderedOrdinals(doc: FlowDoc): Map<FlowParagraph, number> {
   const out = new Map<FlowParagraph, number>();
@@ -272,7 +273,8 @@ function computeOrderedOrdinals(doc: FlowDoc): Map<FlowParagraph, number> {
     for (const p of page.paragraphs) {
       if (p.listType === 'ordered') {
         const key = orderedRefKey(p);
-        if (key === lastKey) n++; else { n = 1; lastKey = key; }
+        n = p.listOrdinal ?? (key === lastKey ? n + 1 : 1);
+        lastKey = key;
         out.set(p, n);
       } else {
         lastKey = null;
@@ -434,28 +436,27 @@ export async function flowDocToDocxBase64(doc: FlowDoc): Promise<string> {
     justify: AlignmentType.JUSTIFIED,
   } as const;
 
-  // Each distinct ordered marker FORMAT (decimal `%1.`/`%1)`/`(%1)`, lower/upper
-  // alpha) gets its own numbering reference. Backward-compat: plain decimal `%1.`
-  // keeps the legacy id 'ordered-list'. Consecutive ordered paragraphs sharing
-  // the SAME reference continue one instance; any break (non-ordered paragraph or
-  // a different reference) starts a new instance → Word restarts numbering at 1.
-  const refKeyOf = orderedRefKey; // shared module helper (also used by MD/TXT writers)
-  const orderedInstances = new Map<FlowParagraph, number>();
-  const usedRefs = new Map<string, { format: ListFormat; text: string }>();
+  // Word counts a list itself, so each run of consecutive numbers at one depth is one list instance that STARTS at the
+  // number its first item shows; an item that is not the next number opens a new one. The numbering definition carries
+  // the start (the package copies it into every instance's start override), hence one reference per format, depth and
+  // start, defining every level up to the depth its items use.
+  const ordinals = computeOrderedOrdinals(doc);
+  const orderedLists = new Map<FlowParagraph, { reference: string; instance: number }>();
+  const usedRefs = new Map<string, { format: ListFormat; text: string; depth: number; start: number }>();
+  const openLists = new Map<string, { reference: string; instance: number; next: number }>();
   let instanceCounter = 0;
-  let lastRefKey: string | null = null;
-  for (const page of doc.pages) {
-    for (const p of page.paragraphs) {
-      if (p.listType === 'ordered') {
-        const key = refKeyOf(p);
-        if (key !== lastRefKey) instanceCounter++;
-        orderedInstances.set(p, instanceCounter);
-        usedRefs.set(key, { format: p.listFormat ?? 'decimal', text: p.listOrdinalText ?? '%1.' });
-        lastRefKey = key;
-      } else {
-        lastRefKey = null;
-      }
+  for (const [p, n] of ordinals) {
+    if (!paragraphText(p).trim()) continue; // no body paragraph is written for it, so Word would not count it
+    const depth = p.listDepth ?? 0;
+    const listKey = `${orderedRefKey(p)}-l${depth}`;
+    let list = openLists.get(listKey);
+    if (!list || list.next !== n) {
+      list = { reference: `${listKey}-s${n}`, instance: ++instanceCounter, next: n };
+      openLists.set(listKey, list);
+      usedRefs.set(list.reference, { format: p.listFormat ?? 'decimal', text: p.listOrdinalText ?? '%1.', depth, start: n });
     }
+    list.next = n + 1;
+    orderedLists.set(p, list);
   }
 
   // Row 18: names `wordFontFor` passed through, first family seen wins — listed in fontTable.xml.
@@ -540,6 +541,7 @@ export async function flowDocToDocxBase64(doc: FlowDoc): Promise<string> {
               }
             : undefined;
 
+        const list = orderedLists.get(p);
         return new Paragraph({
           heading: p.listType ? undefined : HEADINGS[p.heading],
           alignment: ALIGN[p.alignment],
@@ -547,9 +549,7 @@ export async function flowDocToDocxBase64(doc: FlowDoc): Promise<string> {
           spacing,
           indent,
           bullet: p.listType === 'bullet' ? { level: p.listDepth ?? 0 } : undefined,
-          numbering: p.listType === 'ordered'
-            ? { reference: refKeyOf(p), level: p.listDepth ?? 0, instance: orderedInstances.get(p) }
-            : undefined,
+          numbering: list ? { reference: list.reference, level: p.listDepth ?? 0, instance: list.instance } : undefined,
           // Limits row 22: a paragraph an internal link lands on carries the bookmark around its whole text.
           children: p.bookmark ? [new Bookmark({ id: p.bookmark, children: textRuns })] : textRuns,
         });
@@ -648,14 +648,16 @@ export async function flowDocToDocxBase64(doc: FlowDoc): Promise<string> {
   };
   const numberingConfig = usedRefs.size > 0
     ? {
-        config: [...usedRefs.entries()].map(([reference, { format, text }]) => ({
+        config: [...usedRefs.entries()].map(([reference, { format, text, depth, start }]) => ({
           reference,
-          levels: [{
-            level: 0,
+          levels: Array.from({ length: depth + 1 }, (_, level) => ({
+            level,
             format: LEVEL_FORMAT[format] ?? LevelFormat.DECIMAL,
-            text,
+            // '%n' names the level whose number is shown, so a template written for '%1' moves with its level.
+            text: text.replace('%1', `%${level + 1}`),
+            start,
             alignment: AlignmentType.START,
-          }],
+          })),
         })),
       }
     : undefined;
