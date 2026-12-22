@@ -85,6 +85,6 @@ describe('withPdfjsAssets — no getDocument call in src/ bypasses it', () => {
   });
 
   it('non-vacuity: the scan finds the known open sites', () => {
-    expect(calls.length).toBeGreaterThanOrEqual(12);
+    expect(calls.length).toBeGreaterThanOrEqual(11);
   });
 });

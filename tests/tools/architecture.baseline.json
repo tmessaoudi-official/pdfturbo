@@ -134,8 +134,8 @@
       "value": 3
     },
     "ui->elements": {
-      "all": 22,
-      "value": 7
+      "all": 21,
+      "value": 6
     },
     "ui->export": {
       "all": 5,
@@ -150,8 +150,8 @@
       "value": 2
     },
     "ui->utils": {
-      "all": 56,
-      "value": 52
+      "all": 55,
+      "value": 51
     },
     "utils->elements": {
       "all": 10,
@@ -164,5 +164,5 @@
   },
   "typeCycleFiles": 7,
   "appUnderscoreInUi": 112,
-  "getDocumentSites": 13
+  "getDocumentSites": 12
 }
