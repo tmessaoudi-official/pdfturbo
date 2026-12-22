@@ -378,7 +378,14 @@ describe('encodeSignatureFrames', () => {
     });
 
     it('a straight line across the whole pad keeps its slope', () => {
-      expect(sent(pts([-5, 600], [1100, -3]))).toEqual([pts([158, 511], [1023, 39])]);
+      // on y = 600 - 0.5457 (x + 5), cut 1 px (half the line width) past each edge: x = 156 at y 512, y = 38.5 at x 1024
+      expect(sent(pts([-5, 600], [1100, -3]))).toEqual([pts([156, 511], [1023, 38])]);
+    });
+
+    it('ink that still shows past the edge is kept, on the edge; from half the line width on, nothing shows', () => {
+      expect(sent(pts([100, 511.9], [900, 511.9]), pts([-0.9, 20]), pts([50, 60], [50, -0.5], [90, -0.5])))
+        .toEqual([pts([100, 511], [900, 511]), pts([0, 20]), pts([50, 60], [50, 0], [90, 0])]);
+      expect(() => sent(pts([100, 512], [900, 512]), pts([-1, 20]))).toThrow(/empty/);
     });
 
     it('what lies wholly outside is dropped; a stroke along the edge itself and a dot on it stay', () => {
