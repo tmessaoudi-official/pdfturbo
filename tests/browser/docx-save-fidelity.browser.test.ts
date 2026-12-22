@@ -7,6 +7,7 @@
  *  - axe audits the open dialog, which is built at run time and absent from index.html.
  */
 import { describe, it, expect, afterEach, beforeAll } from 'vitest';
+import { userEvent } from 'vitest/browser';
 import axe from 'axe-core';
 import * as pdfjsLib from 'pdfjs-dist';
 import { TextSelection } from 'prosemirror-state';
@@ -106,6 +107,45 @@ describe('what the editor cannot edit is shown', () => {
     expect(line('Doe').top).toBeGreaterThan(line('John').top + 5); // the break breaks the line
     expect(line('John').left - line('Name:').left).toBeGreaterThan(40);
     expect(boxes.get('ins')?.textContent).toBe('INSERTED');
+  });
+});
+
+describe('text next to a kept object', () => {
+  const RED = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:color w:val="FF0000"/><w:sz w:val="72"/>';
+  const LINE = `<w:r><w:rPr>${RED}</w:rPr><w:t xml:space="preserve">Name:</w:t><w:tab/>`;
+
+  it('typed on the keyboard after a tab, it has the formatting of the line, on screen and in the file', async () => {
+    const h = mount(makeDocx(P(`${LINE}</w:r>`) + P(R('Last'))));
+    h.view.focus();
+    h.view.dispatch(h.view.state.tr.setSelection(TextSelection.create(h.view.state.doc, find(h, 'Name:') + 6)));
+    await userEvent.keyboard('John');
+    expect(bodyBlocks(h.save())[0]).toBe(P(`${LINE}<w:t xml:space="preserve">John</w:t></w:r>`));
+    const { node } = h.view.domAtPos(find(h, 'John') + 1);
+    const style = getComputedStyle(node instanceof Element ? node : node.parentElement as Element);
+    expect([style.fontSize, style.color]).toEqual(['48px', 'rgb(255, 0, 0)']);
+  });
+
+  it('a field is drawn in the colour of its line, in the editor and in the PDF', async () => {
+    const h = mount(makeDocx(P(R('Page ', RED) + FIELD)));
+    const box = h.view.dom.querySelector('[data-docx-atom="field"]') as HTMLElement;
+    expect(getComputedStyle(box).color).toBe('rgb(255, 0, 0)');
+    expect(box.getBoundingClientRect().height).toBeGreaterThan(40);
+    // The field alone, so every red pixel of the page is its own.
+    const line = h.getModel().paragraphs[0].runs.filter(r => r.atom);
+    const { bytes } = await docModelToPdfBytes({ blocks: [{ runs: line }], paragraphs: [{ runs: line }] });
+    const doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+    try {
+      const page = await doc.getPage(1);
+      const viewport = page.getViewport({ scale: 4 });
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width; canvas.height = viewport.height;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
+      await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      let red = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 60 && data[i + 2] < 60) red += 1;
+      expect(red).toBeGreaterThan(50);
+    } finally { await doc.loadingTask.destroy(); }
   });
 });
 

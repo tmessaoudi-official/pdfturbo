@@ -13,7 +13,7 @@
  * same string. A model built by hand has no `src`; it is matched to the document by position.
  */
 import {
-  W_NS, SourceIndex, InlineWriter, childEl, hyperlinkRelId, isRangeEnd, ownAtoms, readInline, sameRuns, type DocRun,
+  W_NS, SourceIndex, InlineWriter, childEl, hyperlinkRelId, looseEnds, ownAtoms, readInline, sameRuns, type DocRun,
 } from './docInline';
 
 export type { DocRun } from './docInline';
@@ -315,6 +315,8 @@ export function applyParagraphTexts(documentXml: string, texts: string[]): strin
 
 /** Tags managed by the model run — dropped from a template so they are never applied by accident. */
 const MANAGED_RPR = new Set(['w:b', 'w:i', 'w:u', 'w:rFonts', 'w:sz', 'w:szCs', 'w:color']);
+/** Run properties that say in which script a text is written. */
+const SCRIPT_RPR = new Set(['w:rtl', 'w:cs', 'w:lang']);
 
 /** Paragraph-property (CT_PPr) child order per ECMA-376. */
 const PPR_ORDER = [
@@ -381,17 +383,34 @@ function sameBlocks(a: DocBlock[], b: DocBlock[]): boolean {
   });
 }
 
+/** The identities of every paragraph under `blocks`, tables included. */
+function paraSrcs(blocks: DocBlock[], out = new Set<string>()): Set<string> {
+  for (const b of blocks) {
+    if (isDocTable(b)) for (const r of b.rows) for (const c of r.cells) paraSrcs(c.blocks, out);
+    else if (b.src) out.add(b.src);
+  }
+  return out;
+}
+
 /**
  * Give a hand-built model (no `src` anywhere in the container) the identities of the document's blocks,
  * by position: tables with tables, link anchors with link anchors, and paragraphs with the paragraphs of
  * the same stretch between tables. A model read from the document already has them and passes unchanged,
- * except that a table without identity (cut and pasted) takes the place of the first one left over. In a
- * model that comes from the editor (`handBuilt` false) a paragraph without identity is simply new.
+ * except that a table without identity (cut and pasted) is the one left over that its paragraphs come from,
+ * else the first one left over. In a model that comes from the editor (`handBuilt` false) a paragraph
+ * without identity is simply new.
  */
 function matchByPosition(blocks: DocBlock[], source: DocBlock[], handBuilt: boolean): DocBlock[] {
   const byHand = handBuilt && blocks.every(b => !b.src);
   const claimed = new Set(blocks.map(b => b.src));
   const tables = source.filter(isDocTable).filter(t => !claimed.has(t.src));
+  const moved = new Map<DocBlock, DocTable>();
+  for (const b of blocks) {
+    if (!isDocTable(b) || b.src) continue;
+    const srcs = paraSrcs([b]);
+    const i = tables.findIndex(t => Array.from(paraSrcs([t])).some(id => srcs.has(id)));
+    if (i >= 0) moved.set(b, tables.splice(i, 1)[0]);
+  }
   const anchors = source.filter(isDocImageBlock).filter(a => a.anchorId === undefined);
   const counted = blocks.filter(isDocTable).length === source.filter(isDocTable).length;
   const stretches: DocParagraph[][] = [[]];
@@ -403,7 +422,7 @@ function matchByPosition(blocks: DocBlock[], source: DocBlock[], handBuilt: bool
   return blocks.map(b => {
     if (isDocTable(b)) {
       if (counted) stretch += 1;
-      const from = b.src ? source.find(t => t.src === b.src) : tables.shift();
+      const from = b.src ? source.find(t => t.src === b.src) : moved.get(b) ?? tables.shift();
       return from && isDocTable(from) ? matchTable(b, from, handBuilt) : b;
     }
     if (!byHand) return b;
@@ -411,7 +430,12 @@ function matchByPosition(blocks: DocBlock[], source: DocBlock[], handBuilt: bool
     return { ...b, src: stretches[stretch]?.shift()?.src };
   });
 }
+/**
+ * A cell without identity is the source cell in its place — after the cell on its left — when that one is
+ * gone from the table: the editor makes a new cell when something is pasted over a selected one.
+ */
 function matchTable(table: DocTable, from: DocTable, handBuilt: boolean): DocTable {
+  const claimed = new Set(table.rows.flatMap(r => r.cells.map(c => c.src)));
   const rowsByHand = table.rows.every(r => !r.src);
   return {
     ...table,
@@ -419,16 +443,29 @@ function matchTable(table: DocTable, from: DocTable, handBuilt: boolean): DocTab
     rows: table.rows.map((row, i) => {
       const fromRow = rowsByHand ? from.rows[i] : from.rows.find(r => row.src && r.src === row.src);
       if (!fromRow) return row;
-      const cellsByHand = row.cells.every(c => !c.src);
+      let at = -1;
       return {
         src: fromRow.src,
-        cells: row.cells.map((cell, k) => {
-          const fromCell = cellsByHand ? fromRow.cells[k] : fromRow.cells.find(c => cell.src && c.src === cell.src);
-          return fromCell ? { ...cell, src: fromCell.src, pad: fromCell.pad, blocks: matchByPosition(cell.blocks, fromCell.blocks, handBuilt) } : cell;
+        cells: row.cells.map(cell => {
+          const k = cell.src ? fromRow.cells.findIndex(c => c.src === cell.src) : at + 1;
+          const fromCell = fromRow.cells.at(k);
+          if (k < 0 || !fromCell) return cell;
+          if (!cell.src && (fromCell.src ? claimed.has(fromCell.src) : !rowsByHand && !cell.pad)) return cell;
+          at = k;
+          return { ...cell, src: fromCell.src, pad: fromCell.pad, blocks: matchCell(cell.blocks, fromCell.blocks, handBuilt) };
         }),
       };
     }),
   };
+}
+/** The content of a cell. When nothing of the old content is left (the cell was cleared, or pasted over) its
+ * first new paragraph takes the place of the first old one, whose alignment and spacing are the cell's. */
+function matchCell(blocks: DocBlock[], source: DocBlock[], handBuilt: boolean): DocBlock[] {
+  const out = matchByPosition(blocks, source, handBuilt);
+  const old = source.filter(isPara).map(b => b.src);
+  const i = out.findIndex(b => isPara(b) && !b.src);
+  if (handBuilt || i < 0 || out.some(b => b.src && old.includes(b.src))) return out;
+  return out.map((b, k) => (k === i ? { ...b, src: old[0] } : b));
 }
 
 /** Reorder `container`'s children so `wanted` appear in that order, moving only what is out of place.
@@ -521,6 +558,8 @@ class SavePass {
   private readonly left = new Map<string, number>();
   private readonly alive = new Set<Element>();
   private readonly used = new Set<Element>();
+  /** Cells a paragraph was moved out of. */
+  private readonly robbed = new Set<Element>();
   /** Properties of a source shared by several paragraphs, as they were before the first was written. */
   private readonly pristinePPr = new Map<string, Element | undefined>();
 
@@ -531,6 +570,8 @@ class SavePass {
     body: Element,
     model: DocBlock[],
     baseline: DocBlock[],
+    /** The model was not read from this document by the editor. */
+    private readonly handBuilt: boolean,
   ) {
     const baseRuns = new Map<string, DocRun>();
     this.readBaseline(baseline, baseRuns);
@@ -554,8 +595,9 @@ class SavePass {
       }
     };
     visit(model, body);
-    for (const [b, el] of paras) ownAtoms(ix, b.runs, b.src && this.primary.get(b.src) === b ? el : undefined, owners);
-    this.inline = new InlineWriter(dom, ix, baseRuns, () => ids?.links, this.alive, owners);
+    const textKept = new Set<Element>();
+    for (const [b, el] of paras) ownAtoms(ix, b.runs, b.src && this.primary.get(b.src) === b ? el : undefined, owners, textKept);
+    this.inline = new InlineWriter(dom, ix, baseRuns, () => ids?.links, this.alive, owners, textKept);
     for (const [src, n] of this.left) {
       if (n > 1) this.pristinePPr.set(src, copyPPr(this.ix.elOf(src, 'w:p')));
       const b = this.primary.get(src);
@@ -574,7 +616,11 @@ class SavePass {
         }
       } else if (isPara(b)) {
         if (b.src) this.baseParas.set(b.src, b);
-        for (const r of b.runs) if (r.src && !runs.has(r.src)) runs.set(r.src, r);
+        for (const r of b.runs) {
+          if (r.src && !runs.has(r.src)) runs.set(r.src, r);
+          // The run next to an atom, as far as its own text does not say it (it may hold none).
+          if (r.fmtSrc && !runs.has(r.fmtSrc)) runs.set(r.fmtSrc, b.runs.find(x => x.src === r.fmtSrc) ?? r);
+        }
       }
     }
   }
@@ -599,6 +645,8 @@ class SavePass {
       if (!target) return;
       this.used.add(target);
       wanted.push(target);
+      const was = target.parentElement;
+      if (was && was !== el && was.tagName === 'w:tc') this.robbed.add(was);
       if (prev && isPara(b) && b.src && prev.b.src === b.src) this.passSectPr(prev.el, target);
       prev = { b, el: target };
     });
@@ -609,11 +657,17 @@ class SavePass {
       if (this.alive.has(old)) old.remove(); // it moved to another container, which places it
       else this.retire(old);
     }
-    // A cell must end with a paragraph.
-    if (el.tagName === 'w:tc') {
-      const now = containerBlockEls(el);
-      if (now[now.length - 1]?.tagName !== 'w:p') el.appendChild(this.dom.createElementNS(W_NS, 'w:p'));
-    }
+    if (el.tagName === 'w:tc') this.closeCell(el);
+  }
+  /** A cell must end with a paragraph. */
+  private closeCell(tc: Element): void {
+    const now = containerBlockEls(tc);
+    if (now[now.length - 1]?.tagName !== 'w:p') tc.appendChild(this.dom.createElementNS(W_NS, 'w:p'));
+  }
+  /** Write the whole body. A table the user deleted stays, without the paragraphs moved out of it. */
+  body(el: Element, blocks: DocBlock[]): void {
+    this.container(el, blocks);
+    this.robbed.forEach(tc => this.closeCell(tc));
   }
 
   private anchorOrTable(b: DocTable | DocImageBlock): Element | undefined {
@@ -657,12 +711,13 @@ class SavePass {
     this.left.set(src, n);
     return n;
   }
-  /** Runs built by hand carry no identity: they take the first run's unmodelled formatting. */
+  /** Runs without identity in the place of all the text take the first run's unmodelled formatting. From
+   * the editor that is its script only: nobody saw there that the old text was hidden or struck. */
   private template(p: Element, b: DocParagraph): Element | undefined {
     if (b.runs.some(r => r.src)) return undefined;
     const first = Array.from(p.getElementsByTagName('w:r')).find(r => r.parentNode === p || r.parentNode?.parentNode === p);
     const rPr = childEl(first, 'w:rPr')?.cloneNode(true) as Element | undefined;
-    for (const c of Array.from(rPr?.children ?? [])) if (MANAGED_RPR.has(c.tagName)) c.remove();
+    for (const c of Array.from(rPr?.children ?? [])) if (this.handBuilt ? MANAGED_RPR.has(c.tagName) : !SCRIPT_RPR.has(c.tagName)) c.remove();
     return rPr;
   }
 
@@ -725,12 +780,7 @@ class SavePass {
       return;
     }
     if (sectPr && before) this.passSectPr(p, before);
-    const ends = Array.from(p.children).filter(c => isRangeEnd(c.tagName));
-    for (const c of ends) {
-      const other = c.tagName.endsWith('Start') ? c.tagName.replace(/Start$/, 'End') : c.tagName.replace(/End$/, 'Start');
-      const paired = ends.some(o => o.tagName === other && o.getAttribute('w:id') === c.getAttribute('w:id'));
-      if (!paired && !this.inline.written.has(c)) p.parentNode?.insertBefore(c.cloneNode(true), p);
-    }
+    for (const c of looseEnds(p)) if (!this.inline.written.has(c)) p.parentNode?.insertBefore(c.cloneNode(true), p);
     p.remove();
   }
 
@@ -829,6 +879,12 @@ class SavePass {
         put(tc, span, deep > 1 ? 'restart' : cellVMerge(tc) === 'restart' && spans(this.baseCells.get(cell.src ?? '') ?? cell) === spans(cell) ? 'restart' : null);
         this.cell(tc, cell);
         if (deep > 1) for (let k = at; k < at + span && k < width; k++) { down[k] = deep - 1; downSpan[k] = span; }
+      }
+      if (out.length === 0) { // only skipped columns are left, and a row must have a cell
+        skipBefore = 0;
+        const tc = newCell(undefined);
+        tc.appendChild(dom.createElementNS(W_NS, 'w:p'));
+        put(tc, Math.max(1, width), null);
       }
       for (const old of childEls(tr, 'w:tc')) old.remove();
       for (const tc of out) tr.appendChild(tc); // after w:trPr
@@ -1065,13 +1121,13 @@ export function applyBlocks(
   const ix = new SourceIndex(dom, documentXml);
   const parsed = parseContainerBlocks(body, { ix }, true);
   const model = matchByPosition(blocks, parsed, !opts?.baseline);
-  const save = new SavePass(dom, ix, ids, body, model, opts?.baseline ?? parsed);
+  const save = new SavePass(dom, ix, ids, body, model, opts?.baseline ?? parsed, !opts?.baseline);
   if (opts?.editImages) {
     const anchorEl = buildAnchorElMap(body);
     reconcileImageAnchors(anchorEl, model, p => save.retire(p));
     save.placed = placeImageAnchors(opts.mintImage, anchorEl, body, model);
   }
-  save.container(body, model);
+  save.body(body, model);
   const saved = serialize();
   // Nothing changed → the original string, not a re-serialization of it.
   return saved === untouched ? documentXml : saved.replace(XML_PROLOG, () => XML_PROLOG.exec(documentXml)?.[0] ?? '');

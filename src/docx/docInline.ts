@@ -37,6 +37,8 @@ export interface DocRun {
   src?: string;
   /** Kind of an opaque inline object (`tab`, `br`, `footnoteReference`, `field`, …); `text` is then how it reads. */
   atom?: string;
+  /** On an atom: the source run whose formatting (carried by this run's own fields) text typed next to it takes. */
+  fmtSrc?: string;
 }
 
 /** Direct child of `el` with the given tag (not a deep descendant). */
@@ -48,7 +50,8 @@ export function childEl(el: Element | undefined, tag: string): Element | undefin
 
 // ── Source identity ─────────────────────────────────────────────────────────────────────────────
 
-interface RunInfo { run: Element; link?: Element; para: Element }
+/** `order`: where the run's text starts — what stands before it IN the run (one end of a field) goes first. */
+interface RunInfo { run: Element; link?: Element; para: Element; order: number }
 interface AtomInfo { els: Element[]; run?: Element; link?: Element; para: Element }
 /** An invisible item. `run` set → `els` is one child of that run; else inline-level elements. */
 export interface Marker { order: number; els: Element[]; run?: Element; link?: Element; field: boolean }
@@ -62,7 +65,10 @@ export interface Marker { order: number; els: Element[]; run?: Element; link?: E
 export class SourceIndex {
   readonly runs = new Map<string, RunInfo>();
   readonly atoms = new Map<string, AtomInfo>();
+  /** Per source paragraph, in document order. */
   readonly markers = new Map<Element, Marker[]>();
+  /** Where the first thing one can see in a paragraph starts. */
+  readonly starts = new Map<Element, number>();
   private readonly key: string;
   private readonly els: Element[];
   private readonly orders = new Map<Element, number>();
@@ -126,13 +132,18 @@ const RUN_MARKERS = new Set([
 /** Run children that are part of a complex field: losing one of them breaks a field spanning paragraphs. */
 const FIELD_PARTS = new Set(['w:fldChar', 'w:instrText', 'w:delInstrText']);
 /** One end of a range (`w:bookmarkStart`, `w:commentRangeEnd`, `w:permStart`, `w:moveFromRangeEnd`, …). */
-export const isRangeEnd = (tag: string): boolean => /^w:\w+(Start|End)$/.test(tag);
+const isRangeEnd = (tag: string): boolean => /^w:\w+(Start|End)$/.test(tag);
 /** Inline-level elements that show nothing: range ends, proofing marks, tracked deletions. */
 const isInlineMarker = (tag: string): boolean =>
   isRangeEnd(tag) || tag === 'w:proofErr' || tag === 'w:del' || tag === 'w:moveFrom';
 
-/** Atoms that may be copied. Any other kind (a note mark, a field, an object) is one thing with ids. */
-const COPYABLE = new Set(['tab', 'ptab', 'br', 'cr', 'pageBreak', 'columnBreak', 'noBreakHyphen', 'softHyphen', 'sym']);
+/** Something that holds an id (a note mark, a tracked change, a content control, a picture) is ONE thing: it
+ * cannot stand in the document twice. A tab, a field, an equation or a smart tag can. */
+const holdsId = (els: Element[]): boolean =>
+  els.some(el => [el, ...Array.from(el.getElementsByTagName('*'))].some(e =>
+    e.localName === 'id' || Array.from(e.attributes).some(a => a.localName === 'id')));
+/** Marks that are raised by their own run: text next to them is formatted like the other text. */
+const NOTE_MARKS = new Set(['footnoteReference', 'endnoteReference']);
 
 /** How the text of an opaque element reads (`w:t` and equation `m:t`). */
 function readingText(els: Element[]): string {
@@ -161,9 +172,11 @@ function runChildAtom(el: Element): { atom: string; text: string } {
 
 /**
  * Index of the sibling that closes the complex field opened in `kids[i]`, or -1 when that run opens
- * none, or opens one that does not close among these siblings (a field spanning paragraphs).
+ * none, or opens one that does not close among these siblings (a field spanning paragraphs). The
+ * separator of such a field stands in a run of its own and opens nothing.
  */
 function fieldEnd(kids: Element[], i: number): number {
+  if (kids[i].getElementsByTagName('w:fldChar')[0]?.getAttribute('w:fldCharType') !== 'begin') return -1;
   let depth = 0;
   for (let j = i; j < kids.length; j++) {
     const marks = kids[j].getElementsByTagName('w:fldChar');
@@ -173,7 +186,7 @@ function fieldEnd(kids: Element[], i: number): number {
       else if (type === 'end') depth -= 1;
       if (depth < 0) return -1;
     }
-    if (depth === 0) return marks.length > 0 ? j : -1;
+    if (depth === 0) return j;
   }
   return -1;
 }
@@ -186,15 +199,20 @@ export function readInline(ix: SourceIndex, p: Element, linkMap?: Map<string, st
   const out: DocRun[] = [];
   const markers: Marker[] = [];
   ix.markers.set(p, markers);
+  /** Per atom: the run its neighbours are formatted like, when it is known at once, and its link. */
+  const beside = new Map<DocRun, { run?: Element; link?: Element }>();
   const atom = (els: Element[], what: { atom: string; text: string }, where: { run?: Element; link?: Element }, linkUrl?: string): void => {
     const src = ix.idOf(els[0]);
     ix.atoms.set(src, { els, para: p, ...where });
-    out.push({ ...what, src, linkUrl });
+    const run: DocRun = { ...what, src, linkUrl };
+    beside.set(run, { run: NOTE_MARKS.has(what.atom) ? undefined : where.run, link: where.link });
+    out.push(run);
   };
   const readRun = (r: Element, link?: Element, linkUrl?: string): void => {
     const src = ix.idOf(r);
     const fmt = runFormat(r);
-    ix.runs.set(src, { run: r, link, para: p });
+    const firstText = childEl(r, 'w:t');
+    ix.runs.set(src, { run: r, link, para: p, order: ix.order(firstText ?? r) });
     let text = '';
     const flush = (): void => { if (text) out.push({ text, ...fmt, linkUrl, src }); text = ''; };
     for (const c of Array.from(r.children)) {
@@ -225,7 +243,31 @@ export function readInline(ix: SourceIndex, p: Element, linkMap?: Map<string, st
     }
   };
   walk(p);
+  const first = out[0]?.src;
+  if (first) ix.starts.set(p, ix.runs.get(first)?.order ?? ix.order(ix.atoms.get(first)?.els[0] ?? p));
+  out.forEach((r, i) => {
+    const by = beside.get(r);
+    if (!by) return;
+    let run = by.run;
+    if (!run) { // like the text before it, else the text after it, else what it shows itself
+      const text = (x: DocRun): Element | undefined => {
+        const info = x.atom ? undefined : ix.runs.get(x.src ?? '');
+        return info && info.link === by.link ? info.run : undefined;
+      };
+      run = out.slice(0, i).reverse().map(text).find(Boolean) ?? out.slice(i + 1).map(text).find(Boolean) ?? shownRun(ix.atoms.get(r.src ?? '')?.els ?? []);
+      if (run && !ix.runs.has(ix.idOf(run))) ix.runs.set(ix.idOf(run), { run, link: by.link, para: p, order: ix.order(ix.atoms.get(r.src ?? '')?.els[0] ?? run) });
+    }
+    if (run) Object.assign(r, runFormat(run), { fmtSrc: ix.idOf(run) });
+  });
   return out;
+}
+/** The run that holds the first text an opaque object shows. */
+function shownRun(els: Element[]): Element | undefined {
+  for (const el of els) {
+    const t = el.getElementsByTagName('w:t')[0];
+    if (t?.parentElement?.tagName === 'w:r') return t.parentElement;
+  }
+  return undefined;
 }
 
 // ── Comparing ───────────────────────────────────────────────────────────────────────────────────
@@ -325,12 +367,36 @@ export class InlineWriter {
     private readonly alive: Set<Element>,
     /** The one model occurrence that may write an atom which cannot be copied. */
     private readonly atomOwner: Map<string, DocRun>,
-  ) {}
+    /** Source paragraphs some text of which is still in the edited model, wherever it is. */
+    private readonly textKept: Set<Element>,
+  ) {
+    this.order = Array.from(ix.markers.keys());
+  }
+  /** Every source paragraph, in document order. */
+  private readonly order: Element[];
+
+  /** The erased paragraphs right before `p`: a deletion that ends inside `p` began in or before them. One
+   * whose text went elsewhere is not erased. */
+  private erasedBefore(p: Element, joined: Set<Element>): Element[] {
+    const out: Element[] = [];
+    for (let k = this.order.indexOf(p) - 1; k >= 0; k--) {
+      const q = this.order[k];
+      if (this.alive.has(q) || q.parentNode !== p.parentNode || (this.textKept.has(q) && !joined.has(q))) break;
+      out.unshift(q);
+    }
+    return out;
+  }
 
   pending(p: Element): Marker[] {
     let q = this.queues.get(p);
     if (!q) { q = [...(this.ix.markers.get(p) ?? [])]; this.queues.set(p, q); }
     return q;
+  }
+  /** Take over what an erased paragraph must leave behind, in order: the parts of a field and the ends of
+   * a range that go on in another paragraph. The rest of its markers go with it. */
+  private takeLeft(p: Element): Marker[] {
+    const loose = new Set(looseEnds(p));
+    return this.pending(p).splice(0).filter(mk => mk.field || mk.els.some(el => loose.has(el)));
   }
   /** The paragraph stays as it is, so every marker it holds is already in place. */
   keepAsIs(p: Element): void { this.pending(p).length = 0; }
@@ -379,14 +445,14 @@ export class InlineWriter {
 
     const flush = (from: Element, before: number): void => {
       const q = this.pending(from);
-      while (q.length > 0 && q[0].order < before) {
-        const mk = q.shift() as Marker;
-        for (const el of mk.els) this.written.add(el);
-        const inLink = mk.link !== undefined && hrefKey(mk.link) === linkKey;
-        const link = inLink && mk.link ? shallow(mk.link) : (): Element => p;
-        if (mk.run) { const r = mk.run; putInRun(clone(mk.els[0]), srcKey(r), () => shell(r), inLink ? linkKey : '', link); }
-        else putInline(mk.els.map(clone), inLink ? linkKey : '', link);
-      }
+      while (q.length > 0 && q[0].order < before) putMarker(q.shift() as Marker);
+    };
+    const putMarker = (mk: Marker): void => {
+      for (const el of mk.els) this.written.add(el);
+      const inLink = mk.link !== undefined && hrefKey(mk.link) === linkKey;
+      const link = inLink && mk.link ? shallow(mk.link) : (): Element => p;
+      if (mk.run) { const r = mk.run; putInRun(clone(mk.els[0]), srcKey(r), () => shell(r), inLink ? linkKey : '', link); }
+      else putInline(mk.els.map(clone), inLink ? linkKey : '', link);
     };
 
     /** Where a run belongs: its own source link while the user left the link alone, else a new link. */
@@ -402,7 +468,8 @@ export class InlineWriter {
       }];
     };
 
-    const putText = (run: DocRun): void => {
+    /** Put `child` (text, a tab, a break) into a run formatted as `run` says. */
+    const put = (run: DocRun, child: Element): void => {
       const from = run.src ? ix.runs.get(run.src) : undefined;
       const [key, makeLink] = linkOf(run, from?.link);
       const unlinked = from?.link !== undefined && key === '';
@@ -421,21 +488,27 @@ export class InlineWriter {
         if (rPr.children.length === 0) rPr.remove();
         return r;
       };
+      putInRun(child, from ? (untouched ? srcKey(from.run) : `${srcKey(from.run)}|${fmt}`) : `new|${fmt}`, makeRun, key, makeLink);
+    };
+
+    const putText = (run: DocRun): void => {
       const t = dom.createElementNS(W_NS, 'w:t');
       t.setAttribute('xml:space', 'preserve');
       t.textContent = run.text;
-      putInRun(t, from ? (untouched ? srcKey(from.run) : `${srcKey(from.run)}|${fmt}`) : `new|${fmt}`, makeRun, key, makeLink);
+      put(run, t);
     };
 
     const putAtom = (run: DocRun): void => {
       const info = run.src ? ix.atoms.get(run.src) : undefined;
-      if (!info) { // no source here: made in the editor, or pasted from another document
-        const tag = run.atom === 'br' || run.atom === 'cr' ? 'w:br' : run.atom === 'tab' ? 'w:tab' : null;
-        if (tag) putInRun(dom.createElementNS(W_NS, tag), 'new', () => dom.createElementNS(W_NS, 'w:r'), '', (): Element => p);
-        else if (run.text) putText({ text: run.text, linkUrl: run.linkUrl });
+      if (!info || (this.atomOwner.get(run.src ?? '') !== run && holdsId(info.els))) {
+        // Made in the editor, pasted from another document, or a copy of what cannot be there twice: the
+        // copy says what the editor shows, as plain text.
+        for (const piece of run.text.split(/([\t\n])/)) {
+          if (piece === '\t' || piece === '\n') put({ ...run, src: run.fmtSrc }, dom.createElementNS(W_NS, piece === '\t' ? 'w:tab' : 'w:br'));
+          else if (piece) putText({ ...run, text: piece, src: run.fmtSrc });
+        }
         return;
       }
-      if (!COPYABLE.has(run.atom ?? '') && this.atomOwner.get(run.src ?? '') !== run) return;
       const [key, makeLink] = linkOf(run, info.link);
       if (info.run) { const r = info.run; putInRun(clone(info.els[0]), srcKey(r), () => shell(r), key, makeLink); }
       else putInline(info.els.map(clone), key, makeLink);
@@ -447,17 +520,22 @@ export class InlineWriter {
       const a = run.src ? ix.atoms.get(run.src) : undefined;
       if (a) return { para: a.para, order: ix.order(a.els[0]) };
       const r = run.src ? ix.runs.get(run.src) : undefined;
-      return r && { para: r.para, order: ix.order(r.run) };
+      return r && { para: r.para, order: r.order };
     };
     const homes = runs.map(home);
     const lastOwn = homes.reduce((at, h, i) => (h?.para === own ? i : at), -1);
     const joined = new Set<Element>();
+    // New text in place of the first words stays behind what stood before them (the start of a field).
+    if (own && runs.length > 0) flush(own, ix.starts.get(own) ?? Infinity);
     runs.forEach((run, i) => {
       const h = homes[i];
       if (h && h.para === own) flush(h.para, h.order);
       else if (h && !this.alive.has(h.para)) {
         if (own && last && i > lastOwn) flush(own, Infinity);
-        joined.add(h.para);
+        if (!joined.has(h.para)) {
+          for (const q of this.erasedBefore(h.para, joined)) if (joined.has(q)) flush(q, Infinity); else this.takeLeft(q).forEach(putMarker);
+          joined.add(h.para);
+        }
         flush(h.para, h.order);
       }
       if (run.atom) putAtom(run); else if (run.text) putText(run);
@@ -467,9 +545,21 @@ export class InlineWriter {
   }
 }
 
-/** Which occurrence of each atom may write it: the one still in its source paragraph, else the first. */
-export function ownAtoms(ix: SourceIndex, runs: DocRun[], para: Element | undefined, owners: Map<string, DocRun>): void {
+/** The ends of ranges in `p` whose other end is elsewhere (a comment or bookmark over several paragraphs). */
+export function looseEnds(p: Element): Element[] {
+  const ends = Array.from(p.children).filter(c => isRangeEnd(c.tagName));
+  return ends.filter(c => {
+    const other = c.tagName.endsWith('Start') ? c.tagName.replace(/Start$/, 'End') : c.tagName.replace(/End$/, 'Start');
+    return !ends.some(o => o.tagName === other && o.getAttribute('w:id') === c.getAttribute('w:id'));
+  });
+}
+
+/** Which occurrence of each atom may write it: the one still in its source paragraph, else the first.
+ * Also notes in `kept` which source paragraphs the runs came from. */
+export function ownAtoms(ix: SourceIndex, runs: DocRun[], para: Element | undefined, owners: Map<string, DocRun>, kept: Set<Element>): void {
   for (const r of runs) {
+    const from = (ix.atoms.get(r.src ?? '') ?? ix.runs.get(r.src ?? ''))?.para;
+    if (from) kept.add(from);
     if (!r.atom || !r.src) continue;
     if (!owners.has(r.src) || (para && ix.atoms.get(r.src)?.para === para)) owners.set(r.src, r);
   }

@@ -5,8 +5,8 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { TextSelection, type Command } from 'prosemirror-state';
-import { splitBlock, joinBackward } from 'prosemirror-commands';
-import { addRowAfter, addColumnAfter, deleteRow, mergeCells, CellSelection } from 'prosemirror-tables';
+import { splitBlock, joinBackward, deleteSelection } from 'prosemirror-commands';
+import { addRowAfter, addColumnAfter, deleteRow, deleteColumn, mergeCells, deleteCellSelection, CellSelection } from 'prosemirror-tables';
 import type { Node as PMNode } from 'prosemirror-model';
 import { mountDocxEditor, type DocxEditorHandle } from '../../src/docx/docxProseMirror';
 import { docxSchema } from '../../src/docx/docxSchema';
@@ -39,6 +39,15 @@ function run(h: DocxEditorHandle, cmd: Command): void { if (!cmd(h.view.state, h
 function removeBlock(h: DocxEditorHandle, text: string): void {
   const $p = h.view.state.doc.resolve(after(h, text));
   h.view.dispatch(h.view.state.tr.delete($p.before(1), $p.after(1)));
+}
+/** Select a text range, as a drag does. */
+function select(h: DocxEditorHandle, from: number, to: number): void {
+  h.view.dispatch(h.view.state.tr.setSelection(TextSelection.create(h.view.state.doc, from, to)));
+}
+/** Paste clipboard HTML over the selection, through the editor's own paste handling. */
+function paste(h: DocxEditorHandle, html: string): void {
+  const ev = Object.assign(new Event('paste'), { clipboardData: { files: [], items: [], getData: () => '' } });
+  h.view.pasteHTML(html, ev as unknown as ClipboardEvent);
 }
 const count = (s: string, what: string): number => s.split(what).length - 1;
 
@@ -361,5 +370,175 @@ describe('saving twice', () => {
     expect(parts(h.save())['word/media/image1.png']).toBeUndefined();
     h.view.dispatch(h.view.state.tr.insert(at, img));
     expect(parts(h.save())).toEqual(parts(bytes));
+  });
+});
+
+describe('a field that spans paragraphs (a table of contents, a bibliography)', () => {
+  const CHAR = (kind: string): string => `<w:r><w:fldChar w:fldCharType="${kind}"/></w:r>`;
+  const INSTR = '<w:r><w:instrText xml:space="preserve"> ADDIN ZOTERO_BIBL </w:instrText></w:r>';
+  const BEGIN = CHAR('begin') + INSTR + CHAR('separate');
+  const BIB = P(R('References')) + P(BEGIN + R('Ref one')) + P(R('Ref two')) + P(R('Ref three') + CHAR('end')) + P(R('Tail'));
+
+  it('shows its text only: none of its parts is an object the user could delete', () => {
+    const h = edit(makeDocx(BIB));
+    expect(h.view.dom.querySelectorAll('[data-docx-atom]')).toHaveLength(0);
+  });
+  it('keeps its separator when its first entry is deleted', () => {
+    const h = edit(makeDocx(BIB));
+    removeBlock(h, 'Ref one');
+    expect(bodyBlocks(h.save())).toEqual([P(R('References')), P(BEGIN), P(R('Ref two')), P(R('Ref three') + CHAR('end')), P(R('Tail')), SECT]);
+  });
+  it.each<[string, (h: DocxEditorHandle) => void]>([
+    ['typing', h => h.view.dispatch(h.view.state.tr.insertText('New ref'))],
+    ['a paste', h => paste(h, 'New ref')],
+  ])('keeps the new text inside it when its first entry is replaced by %s', (_how, put) => {
+    const h = edit(makeDocx(BIB));
+    select(h, before(h, 'Ref one'), after(h, 'Ref one'));
+    run(h, deleteSelection);
+    put(h);
+    expect(bodyBlocks(h.save())[1]).toBe(P(BEGIN + R('New ref')));
+  });
+  it('keeps a separator that shares its run with the first words in front of them', () => {
+    const inOne = '<w:r><w:fldChar w:fldCharType="separate"/><w:t xml:space="preserve">Ref one';
+    const h = edit(makeDocx(P(CHAR('begin') + INSTR + `${inOne}</w:t></w:r>`) + P(R('Ref two') + CHAR('end')) + P(R('Tail'))));
+    type(h, after(h, 'Ref one'), '+');
+    expect(bodyBlocks(h.save())[0]).toBe(P(CHAR('begin') + INSTR + `${inOne}+</w:t></w:r>`));
+  });
+  it('keeps its parts in order when a deletion starts before it and ends inside it', () => {
+    const h = edit(makeDocx(BIB));
+    select(h, after(h, 'Refer'), before(h, 'three'));
+    run(h, deleteSelection);
+    expect(bodyBlocks(h.save())).toEqual([P(R('Refer') + BEGIN + R('three') + CHAR('end')), P(R('Tail')), SECT]);
+  });
+  it('a comment over several paragraphs keeps its start before its end in the same deletion', () => {
+    const h = edit(makeDocx(P(R('Intro text')) + P('<w:commentRangeStart w:id="3"/>' + R('one')) + P(R('two words') + '<w:commentRangeEnd w:id="3"/>') + P(R('Last'))));
+    select(h, after(h, 'Intro'), before(h, 'words'));
+    run(h, deleteSelection);
+    expect(bodyBlocks(h.save())).toEqual([
+      P(R('Intro') + '<w:commentRangeStart w:id="3"/>' + R('words') + '<w:commentRangeEnd w:id="3"/>'), P(R('Last')), SECT]);
+  });
+});
+
+describe('copying a paragraph that holds what the editor cannot edit', () => {
+  const copyFirst = (h: DocxEditorHandle): void => {
+    const { state } = h.view;
+    h.view.dispatch(state.tr.insert(state.doc.content.size, state.doc.child(0)));
+  };
+  const SMART = '<w:smartTag w:element="PersonName"><w:r><w:t>John Smith</w:t></w:r></w:smartTag>';
+  const DATE = '<w:fldSimple w:instr=" DATE "><w:r><w:t>today</w:t></w:r></w:fldSimple>';
+  const SDT = '<w:sdt><w:sdtPr><w:id w:val="77"/></w:sdtPr><w:sdtContent><w:r><w:rPr><w:b/></w:rPr><w:t>one</w:t></w:r></w:sdtContent></w:sdt>';
+
+  it('writes a smart tag, a field and an equation again, whole', () => {
+    const whole = P(R('Dear ') + SMART + R(', due ') + DATE + R(' p. ') + FIELD + R(' ') + MATH + R('.'));
+    const h = edit(makeDocx(whole + P(R('Last'))));
+    copyFirst(h);
+    expect(bodyBlocks(h.save())).toEqual([whole, P(R('Last')), whole, SECT]);
+  });
+  it('writes the words of what has an identity (a tracked insertion, a content control) as plain text', () => {
+    const own = P(R('Keep ') + INS + R(' or ', '<w:i/>') + SDT + R(' tail'));
+    const h = edit(makeDocx(own + P(R('Last'))));
+    copyFirst(h);
+    const out = bodyBlocks(h.save());
+    expect(out[0]).toBe(own);
+    expect(out[2].replace(/<[^>]*>/g, '')).toBe('Keep INSERTED or one tail');
+    expect(out[2]).not.toMatch(/w:ins|w:sdt/);
+  });
+});
+
+describe('typing next to a kept object', () => {
+  const ARIAL = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="SimSun"/><w:color w:val="4472C4" w:themeColor="accent1"/><w:sz w:val="22"/>';
+  /** The paragraph as saved after typing "John" right behind its object of that kind. */
+  const typed = (inner: string, kind: string): string => {
+    const h = edit(makeDocx(P(inner) + P(R('Last'))));
+    let at = -1;
+    h.view.state.doc.descendants((n, pos) => { if (n.type.name === 'docx_atom' && n.attrs.kind === kind) at = pos + 1; });
+    caret(h, at);
+    h.view.dispatch(h.view.state.tr.insertText('John'));
+    return bodyBlocks(h.save())[0];
+  };
+  it('after a tab: the text joins the run of the tab', () => {
+    const line = `<w:r><w:rPr>${ARIAL}</w:rPr><w:t xml:space="preserve">Name:</w:t><w:tab/></w:r>`;
+    expect(typed(line, 'tab')).toBe(P(line.replace('<w:tab/>', '<w:tab/><w:t xml:space="preserve">John</w:t>')));
+  });
+  it('after a tab that has a run of its own', () => {
+    const line = `${R('Name:', ARIAL)}<w:r><w:rPr>${ARIAL}</w:rPr><w:tab/>`;
+    expect(typed(`${line}</w:r>`, 'tab')).toBe(P(`${line}<w:t xml:space="preserve">John</w:t></w:r>`));
+  });
+  it('after a field or a tracked insertion: formatted like the text before', () => {
+    expect(typed(R('Page ', ARIAL) + FIELD, 'field')).toBe(P(R('Page ', ARIAL) + FIELD + R('John', ARIAL)));
+    expect(typed(R('Page ', ARIAL) + INS, 'ins')).toBe(P(R('Page ', ARIAL) + INS + R('John', ARIAL)));
+  });
+  it('after a footnote mark: like the text, not raised like the mark', () => {
+    expect(typed(R('Claim', ARIAL) + FOOTNOTE, 'footnoteReference')).toBe(P(R('Claim', ARIAL) + FOOTNOTE + R('John', ARIAL)));
+  });
+  it('after a field with no text around it: like the text the field shows', () => {
+    const field = FIELD.replace('<w:r><w:t>7', `<w:r><w:rPr>${ARIAL}</w:rPr><w:t>7`);
+    expect(typed(field, 'field')).toBe(P(field + R('John', ARIAL)));
+  });
+});
+
+describe('cells emptied, filled again or moved', () => {
+  const RIGHT = '<w:jc w:val="right"/>';
+  const selectCell = (h: DocxEditorHandle, text: string): number => {
+    let at = -1;
+    h.view.state.doc.descendants((n, pos) => { if (n.type.spec.tableRole === 'cell' && n.textContent === text) at = pos; });
+    h.view.dispatch(h.view.state.tr.setSelection(CellSelection.create(h.view.state.doc, at, at)));
+    return at;
+  };
+  const shade = (fill: string): string => `<w:tcW w:w="2000" w:type="dxa"/><w:shd w:val="clear" w:fill="${fill}"/>`;
+  const GRID = TBL(2, TR(TC(P(R('H1')), shade('111111')) + TC(P(R('H2')), shade('111111')))
+    + TR(TC(P(R('a'), RIGHT), shade('EEEEEE')) + TC(P(R('b')), shade('EEEEEE'))));
+
+  it('a value typed into a cleared cell keeps the alignment of the cell', () => {
+    const h = edit(makeDocx(GRID + P(R('end'))));
+    const at = selectCell(h, 'a');
+    run(h, deleteCellSelection);
+    type(h, at + 2, 'new');
+    expect(bodyBlocks(h.save())[0]).toBe(GRID.replace('>a<', '>new<'));
+  });
+  it('text pasted into a selected cell keeps the shading and the alignment of that cell', () => {
+    const h = edit(makeDocx(GRID + P(R('end'))));
+    selectCell(h, 'a');
+    paste(h, '<p>new</p>');
+    expect(bodyBlocks(h.save())[0]).toBe(GRID.replace('>a<', '>new<'));
+  });
+  it('new text over hidden or struck text is neither hidden nor struck', () => {
+    const h = edit(makeDocx(P(R('secret', '<w:strike/><w:vanish/><w:rtl/>')) + TBL(1, TR(TC(P(R('gone', '<w:vanish/>'))))) + P(R('end'))));
+    select(h, before(h, 'secret'), after(h, 'secret'));
+    paste(h, 'shown');
+    const at = selectCell(h, 'gone');
+    run(h, deleteCellSelection);
+    type(h, at + 2, 'new');
+    expect(bodyBlocks(h.save()).slice(0, 2)).toEqual([P(R('shown', '<w:rtl/>')), TBL(1, TR(TC(P(R('new')))))]);
+  });
+  it('a row of which only the skipped columns are left gets a real cell', () => {
+    const h = edit(makeDocx(TBL(2, TR(TC(P(R('A'))) + TC(P(R('B')))) + TR(TC(P(R('C'))), '<w:gridBefore w:val="1"/>')) + P(R('end'))));
+    caret(h, after(h, 'B'));
+    run(h, deleteColumn);
+    expect(bodyBlocks(h.save())[0]).toBe(TBL(1, TR(TC(P(R('A')))) + TR(TC(P('')), 'X')).replace('<w:trPr>X</w:trPr>', '<w:trPr/>'));
+  });
+  it('a table cut and pasted after another was deleted keeps its own form, and the other one stays valid', () => {
+    const table = (text: string, fill: string): string => TBL(1, TR(TC(P(R(text)), shade(fill))));
+    const h = edit(makeDocx(table('AAA', '111111') + P(R('mid')) + table('BBB', '222222') + P(R('end'))));
+    const { state } = h.view;
+    const at = state.doc.child(0).nodeSize + state.doc.child(1).nodeSize;
+    const clip = h.view.serializeForClipboard(state.doc.slice(at, at + state.doc.child(2).nodeSize)).dom.innerHTML;
+    h.view.dispatch(state.tr.delete(at, at + state.doc.child(2).nodeSize));
+    h.view.dispatch(h.view.state.tr.delete(0, h.view.state.doc.child(0).nodeSize));
+    caret(h, after(h, 'end'));
+    paste(h, clip);
+    // A deleted table stays in the file, as it was (the editor says so).
+    expect(bodyBlocks(h.save())).toEqual([table('AAA', '111111'), P(R('mid')), P(R('end')), table('BBB', '222222'), SECT]);
+  });
+  it('a deleted table whose lines were moved out keeps a paragraph in every cell', () => {
+    const h = edit(makeDocx(P(R('intro')) + TBL(1, TR(TC(P(R('one')))) + TR(TC(P(R('two')) + P(R('three'))))) + P(R('end'))));
+    const { state } = h.view;
+    const lines: PMNode[] = [];
+    state.doc.child(1).descendants(n => { if (n.type.name === 'paragraph') lines[lines.length] = n; });
+    const at = state.doc.child(0).nodeSize;
+    h.view.dispatch(state.tr.replaceWith(at, at + state.doc.child(1).nodeSize, lines));
+    const out = bodyBlocks(h.save());
+    expect(out.filter(b => b.startsWith('<w:p'))).toEqual([P(R('intro')), P(R('one')), P(R('two')), P(R('three')), P(R('end'))]);
+    expect(out.filter(b => b.startsWith('<w:tbl'))).toEqual([TBL(1, TR(TC(P(''))).repeat(2))]);
   });
 });

@@ -49,8 +49,10 @@ function inlineOf(run: DocRun): PMNode {
   if (run.fontSize) marks.push(m.fontSize.create({ size: run.fontSize }));
   if (run.color) marks.push(m.color.create({ value: run.color }));
   if (run.linkUrl) marks.push(m.link.create({ href: run.linkUrl }));
+  // An atom carries the formatting of its surroundings: text typed next to it takes its marks.
+  const source = run.atom ? run.fmtSrc : run.src;
+  if (source) marks.push(m.srcRun.create({ id: source }));
   if (run.atom) return n.docx_atom.create({ kind: run.atom, text: run.text, src: run.src ?? null }, null, marks);
-  if (run.src) marks.push(m.srcRun.create({ id: run.src }));
   return docxSchema.text(run.text, marks);
 }
 function inlineFor(para: DocParagraph): PMNode[] {
@@ -161,7 +163,8 @@ export function docModelToDoc(model: DocModel): PMNode {
 function runsOf(node: PMNode): DocRun[] {
   const runs: DocRun[] = [];
   node.forEach(inline => {
-    if (inline.isText && inline.text) {
+    const atom = inline.type.name === 'docx_atom';
+    if (atom || (inline.isText && inline.text)) {
       const has = (name: string): boolean => inline.marks.some(mk => mk.type.name === name);
       const attr = (name: string, key: string): unknown => inline.marks.find(mk => mk.type.name === name)?.attrs[key];
       const family = attr('fontFamily', 'family');
@@ -169,7 +172,7 @@ function runsOf(node: PMNode): DocRun[] {
       const color = attr('color', 'value');
       const href = attr('link', 'href');
       runs.push({
-        text: inline.text,
+        text: atom ? inline.attrs.text as string : inline.text ?? '',
         bold: has('strong') || undefined,
         italic: has('em') || undefined,
         underline: has('underline') || undefined,
@@ -177,15 +180,8 @@ function runsOf(node: PMNode): DocRun[] {
         fontSize: typeof size === 'number' ? size : undefined,
         color: typeof color === 'string' ? color : undefined,
         linkUrl: typeof href === 'string' ? href : undefined,
-        src: attr('srcRun', 'id') as string | undefined,
-      });
-    } else if (inline.type.name === 'docx_atom') {
-      const href = inline.marks.find(mk => mk.type.name === 'link')?.attrs.href as unknown;
-      runs.push({
-        text: inline.attrs.text as string,
-        atom: inline.attrs.kind as string,
-        src: srcOf(inline),
-        linkUrl: typeof href === 'string' ? href : undefined,
+        ...(atom ? { atom: inline.attrs.kind as string, src: srcOf(inline), fmtSrc: attr('srcRun', 'id') as string | undefined }
+          : { src: attr('srcRun', 'id') as string | undefined }),
       });
     } else if (inline.type.name === 'hard_break') {
       runs.push({ text: '\n', atom: 'br' }); // a pasted <br>
