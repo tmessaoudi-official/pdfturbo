@@ -13,7 +13,10 @@ const state = {
   duringLoad: null as null | (() => void), elements: [] as unknown[], pages: [] as unknown[], rasterCalls: 0,
   /** What the rasteriser was handed: the page's rotation, each element's geometry, the Bates page number and total. */
   rasterSaw: [] as unknown[],
+  /** The watermark and page stamp each page was drawn with, whichever way it was drawn. */
+  marksSaw: [] as unknown[],
 };
+const marks = (watermark: unknown, bates: unknown): unknown => JSON.parse(JSON.stringify({ watermark, bates: bates ?? null }));
 
 vi.mock('../../src/utils/pdfLoadGuard', async orig => {
   const m = await orig<Record<string, unknown>>();
@@ -33,8 +36,13 @@ vi.mock('../../src/export/exportPipeline', async orig => {
     rasterizePageWithRedactions: (_s: unknown, p: { rotation?: number; crop?: unknown }, e: Array<{ x: number; y: number; rotation?: number }>, target: PDFDocument, ...rest: unknown[]) => {
       state.rasterCalls++;
       state.rasterSaw.push({ rotation: p.rotation, crop: (p as { crop?: unknown }).crop, elements: e.map(el => [el.x, el.y, el.rotation]), pageNumber: rest[5], docTotal: rest[6] });
+      state.marksSaw.push(marks(rest[1], rest[4]));
       target.addPage([300, 400]); // the burn itself is pinned elsewhere; here only WHETHER the page is rasterised
       return Promise.resolve();
+    },
+    buildPageOverlays: (ctx: { watermark: unknown; bates?: unknown }) => {
+      state.marksSaw.push(marks(ctx.watermark, ctx.bates));
+      return (m.buildPageOverlays as (c: unknown) => Promise<void>)(ctx);
     },
   };
 });
@@ -184,5 +192,93 @@ describe('an export uses the document as it was when the export started (M2 pane
   it('a page added to the document mid-export (an undo of a delete) is not exported', async () => {
     const restore = () => { state.pages.push({ id: 'p2', sourcePdfId: 's1', sourcePageNum: 1, rotation: 0 }); };
     expect(await exportWith('pdf', restore)).toEqual(SAFE);
+  });
+});
+
+/**
+ * The watermark and the page numbers were read page by page as the export reached each one, and Markdown and XFDF asked for
+ * the file name once the text was ready: closing the document, or opening another, during a save left the last pages
+ * without the watermark, or gave the file the other document's name.
+ */
+describe('the watermark, the page numbers and the file name are those of the moment the export starts', () => {
+  const WM = { enabled: true, text: 'DRAFT', color: '#000000', fontSize: 40, opacity: 0.5, angle: 0, density: 1 };
+  const BATES = { enabled: true, mode: 'bates', prefix: 'ACME-', startNumber: 1, digits: 4, position: 'bottom-right', fontSize: 10, color: '#000000' };
+
+  /** A document of a plain page, a redacted page and a blank page, with the live context the app hands the export. */
+  async function open() {
+    state.duringLoad = null;
+    state.marksSaw = [];
+    const downloads: string[] = [];
+    const handle = { done() {}, failed() {}, update() {}, setFraction() {} };
+    const elements: unknown[] = [
+      { ...redaction, pageId: 'p2', toJSON() { return { type: 'redaction' }; } },
+      { id: 't1', type: 'text', pageId: 'p3', x: 10, y: 10, width: 100, height: 20, rotation: 0, text: 'typed', fontSize: 12, color: '#000000',
+        toJSON() { return { type: 'signature' }; } }, // not an XFDF type: the highlight below is enough
+      { id: 'h1', type: 'highlight', pageId: 'p3', x: 10, y: 50, width: 100, height: 20, rotation: 0,
+        toJSON() { return { id: 1, type: 'highlight', x: 10, y: 50, width: 100, height: 20, pageId: 'p3', color: '#FFFF00', opacity: 0.4 }; } },
+    ];
+    const live = {
+      documentModel: {
+        currentPageIndex: 0, pageCount: 3,
+        pages: [
+          { id: 'p1', sourcePdfId: 's1', sourcePageNum: 1, rotation: 0 },
+          { id: 'p2', sourcePdfId: 's1', sourcePageNum: 1, rotation: 0 },
+          { id: 'p3', sourcePdfId: 'blank', sourcePageNum: 0, rotation: 0, blankWidth: 300, blankHeight: 400 },
+        ],
+        sourcePdfs: new Map<string, unknown>([['s1', { bytes: await sourceBytes('PUBLIC') }]]),
+        watermark: { ...WM }, bates: { ...BATES },
+      },
+      elements, formValues: {} as Record<string, Record<string, string>>, currentFilename: 'mine.pdf' as string | null, exportPassword: null,
+      inkLayer: { getStrokes: () => [] },
+      reportError: { info() {}, warn() {}, error() {}, silent() {} },
+      progress: { begin: () => handle },
+      cleanEmptyTextElements() {}, renderCurrentPage: () => Promise.resolve(), rebuildElementLayer() {},
+    };
+    const svc = new ExportService(live as unknown as IExportContext);
+    (svc as unknown as { _downloadBlob: (b: Blob, name: string) => void })._downloadBlob = (_b, name) => { downloads.push(name); };
+    return { svc, live, downloads };
+  }
+  type Live = Awaited<ReturnType<typeof open>>['live'];
+
+  const leave: [string, (live: Live) => void][] = [
+    ['another document is opened', live => {
+      live.documentModel = { ...live.documentModel, pageCount: 0, pages: [], sourcePdfs: new Map(),
+        watermark: { ...WM, enabled: false, text: 'OTHER' }, bates: { ...BATES, enabled: false, prefix: 'OTHER-' } };
+      live.currentFilename = 'other.pdf';
+    }],
+    ['the settings are applied again', live => {
+      live.documentModel.watermark = { ...WM, text: 'LATER' };
+      live.documentModel.bates = { ...BATES, prefix: 'LATER-' };
+    }],
+    ['the settings object is edited in place', live => {
+      live.documentModel.watermark.text = 'LATER';
+      live.documentModel.bates.prefix = 'LATER-';
+    }],
+  ];
+
+  it.each(leave)('every page of a download keeps them when %s mid-export', async (_what, change) => {
+    const { svc, live, downloads } = await open();
+    state.duringLoad = () => { change(live); };
+    await svc.downloadPDF();
+    expect(state.marksSaw).toEqual([1, 2, 3].map(() => ({ watermark: WM, bates: BATES })));
+    expect(downloads).toEqual(['mine-edited.pdf']);
+  });
+
+  it.each(leave)('so does a page exported as an image when %s mid-export', async (_what, change) => {
+    const { svc, live } = await open();
+    state.duringLoad = () => { change(live); };
+    await svc.downloadPageAsImage(0); // jsdom draws nothing; what the page was given is what counts
+    expect(state.marksSaw).toEqual([{ watermark: WM, bates: BATES }]);
+  });
+
+  it.each([
+    ['Markdown', 'exportAsMarkdown', 'mine.md'], ['XFDF', 'exportXfdf', 'mine.xfdf'],
+  ] as const)('%s is named after the document it was made from', async (_what, run, name) => {
+    const { svc, live, downloads } = await open();
+    live.documentModel.pages.splice(0, 2); // the blank page only: no pdf.js here
+    const running = svc[run]();
+    live.currentFilename = 'other.pdf';
+    await running;
+    expect(downloads).toEqual([name]);
   });
 });

@@ -56,8 +56,11 @@ interface ExportSnapshot {
   elements: PDFElement[];
   sources: Map<string, SourcePdf>;
 }
+/** What is stamped on every page: the watermark and the page numbers. */
+type PageMarks = Pick<DocumentModel, 'watermark' | 'bates'>;
 interface DrawnSnapshot extends ExportSnapshot {
   pages: DrawnPage[];
+  marks: PageMarks;
 }
 
 export interface IExportContext {
@@ -317,12 +320,10 @@ export class ExportService {
    * object, so a true-edit delete undone mid-export put the deleted text back into a file whose element copy no longer
    * held the redaction removed after the edit. A shallow copy holds, because the command REPLACES both fields.
    * The form values are copied at the same moment by the exports that write them (`_formValuesNow`), and an export that
-   * draws pages takes the ink with them (`_drawnSnapshotNow`). The Lock PDF password is forgotten with the document it
+   * draws pages takes the ink, the watermark and the page-number settings with them (`_drawnSnapshotNow`). The Lock PDF password is forgotten with the document it
    * was set for, so every export reads it in the same step as its snapshot and hands it to `_saveForExport`; read at the
-   * end, a document left mid-export was written with no password.
-   * Not in it, read live: the watermark and Bates settings and the
-   * file name — none decides what a redaction removes (M2 round 5; a close mid-export leaves the plain pages without
-   * the watermark and Bates stamp, disclosed in KNOWN_ISSUES.md).
+   * end, a document left mid-export was written with no password. The file name (`_exportBaseName`) is read before any
+   * await too: at the end it is the name of whatever document is open by then.
    */
   private _snapshotNow(): ExportSnapshot {
     const { pages, sourcePdfs } = this._ctx.documentModel;
@@ -342,10 +343,19 @@ export class ExportService {
     return Object.fromEntries(Object.entries(this._ctx.formValues).map(([id, values]) => [id, { ...values }]));
   }
 
-  /** `_snapshotNow` for an export that draws the pages: each one carries its ink, which leaving the document clears. */
+  /**
+   * `_snapshotNow` for an export that draws the pages: each one carries its ink, which leaving the document clears, and the
+   * watermark and page numbers are those of now. Read page by page, they were missing from the pages still to come when the
+   * document was closed mid-export, and those of the next document when another was opened.
+   */
   private _drawnSnapshotNow(): DrawnSnapshot {
     const snap = this._snapshotNow();
-    return { ...snap, pages: snap.pages.map(p => ({ ...p, ink: this._ctx.inkLayer.getStrokes(p.id).map(s => ({ ...s })) })) };
+    const { watermark, bates } = this._ctx.documentModel;
+    return {
+      ...snap,
+      pages: snap.pages.map(p => ({ ...p, ink: this._ctx.inkLayer.getStrokes(p.id).map(s => ({ ...s })) })),
+      marks: { watermark: { ...watermark }, bates: { ...bates } },
+    };
   }
 
   async downloadPDF(): Promise<void> {
@@ -645,8 +655,10 @@ export class ExportService {
    * document with nothing to export warns rather than emitting an empty file.
    */
   async exportXfdf(): Promise<void> {
-    const { reportError, formValues } = this._ctx;
+    const { reportError } = this._ctx;
     const { pages, elements, sources } = this._snapshotNow();
+    const formValues = this._formValuesNow();
+    const name = this._exportBaseName(); // now: another document can be opened before the file is ready
     if (!pages.length) return;
     try {
       const annots: XfdfAnnot[] = [];
@@ -665,7 +677,7 @@ export class ExportService {
       const fields = fieldsForExport(await collectFormWidgets(pages, sources, elements), formValues);
       if (!annots.length && !fields.length) { reportError.warn('toast.xfdfNoAnnots'); return; }
       const xml = buildXfdf(annots, fields);
-      this._downloadBlob(new Blob([xml], { type: 'application/vnd.adobe.xfdf' }), this._exportBaseName() + '.xfdf');
+      this._downloadBlob(new Blob([xml], { type: 'application/vnd.adobe.xfdf' }), name + '.xfdf');
       // The count covers annotations and field values alike (the existing key — no new string to translate).
       reportError.info('toast.xfdfExported', { count: annots.length + fields.length });
     } catch (err) {
@@ -907,10 +919,10 @@ export class ExportService {
     pagesSubset?: import('../core/documentModel').DocumentPage[],
     opts?: { flattenAllForms?: boolean; cleanMetadata?: boolean; keepSharedResources?: boolean },
   ): Promise<import('@cantoo/pdf-lib').PDFDocument> {
-    const { documentModel, reportError } = this._ctx;
+    const { reportError } = this._ctx;
     const snap = this._drawnSnapshotNow();
     const formValues = this._formValuesNow();
-    const { elements } = snap;
+    const { elements, marks } = snap;
     // A subset (an extract range, the sign-rect box) names its pages; each is exported as the snapshot has it.
     const docPages = pagesSubset
       ? pagesSubset.flatMap(p => snap.pages.find(s => s.id === p.id) ?? [])
@@ -1057,16 +1069,16 @@ export class ExportService {
             elements: blankElements,
             pdfLib: { rgb, degrees, StandardFonts },
             userRot: 0, sourceRot: 0,
-            watermark: documentModel.watermark,
+            watermark: marks.watermark,
             inkLayer: inkOf(docPage),
             reportError,
-            bates: documentModel.bates, pageNumber, pageCount: docTotal,
+            bates: marks.bates, pageNumber, pageCount: docTotal,
           });
         } else if (hasRedaction) {
           const srcDoc = srcDocs.get(docPage.sourcePdfId);
           if (srcDoc) {
             const before = pdfDoc.getPageCount();
-            await rasterizePageWithRedactions(srcDoc, docPage, pageElements, pdfDoc, { rgb, StandardFonts, degrees }, documentModel.watermark, inkOf(docPage), reportError, documentModel.bates, pageNumber, docTotal, flattened.get(docPage.sourcePdfId)?.[docPage.sourcePageNum - 1]);
+            await rasterizePageWithRedactions(srcDoc, docPage, pageElements, pdfDoc, { rgb, StandardFonts, degrees }, marks.watermark, inkOf(docPage), reportError, marks.bates, pageNumber, docTotal, flattened.get(docPage.sourcePdfId)?.[docPage.sourcePageNum - 1]);
             const key = `${docPage.sourcePdfId}:${docPage.sourcePageNum - 1}`;
             if (pdfDoc.getPageCount() > before && !imagePageOf.has(key)) imagePageOf.set(key, pdfDoc.getPage(before).ref);
           }
@@ -1075,7 +1087,7 @@ export class ExportService {
           const page = copiedPages.get(key);
           if (page) {
             pdfDoc.addPage(page);
-            await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, { rgb, degrees, StandardFonts }, pageNumber, docTotal);
+            await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, { rgb, degrees, StandardFonts }, marks, pageNumber, docTotal);
           }
         }
         onPage?.(++pagesDone, totalPages);
@@ -1173,7 +1185,7 @@ export class ExportService {
    */
   async downloadPageAsImage(pageIdx?: number, opts?: ImageExportOptions): Promise<void> {
     const { documentModel, reportError, progress } = this._ctx;
-    const { pages, elements, sources } = this._drawnSnapshotNow();
+    const { pages, elements, sources, marks } = this._drawnSnapshotNow();
     const formValues = this._formValuesNow();
     const idx = pageIdx ?? documentModel.currentPageIndex;
     const docPage = pages[idx];
@@ -1217,7 +1229,7 @@ export class ExportService {
       }
 
       const pageElements = elements.filter(el => el.pageId === docPage.id);
-      const layers = await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, { rgb, degrees, StandardFonts }, idx + 1, pages.length, flattened);
+      const layers = await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, { rgb, degrees, StandardFonts }, marks, idx + 1, pages.length, flattened);
       this._warnUndrawn(pdfDoc);
 
       const pdfBytes   = await pdfDoc.save({ useObjectStreams: false });
@@ -1272,7 +1284,7 @@ export class ExportService {
    */
   async renderThumbnailWithOverlays(pageIdx: number, thumbScale = 0.15): Promise<string | null> {
     const { reportError } = this._ctx;
-    const { pages, elements, sources } = this._drawnSnapshotNow();
+    const { pages, elements, sources, marks } = this._drawnSnapshotNow();
     const docPage = pages[pageIdx];
     if (!docPage) return null;
 
@@ -1295,7 +1307,7 @@ export class ExportService {
 
       if (docPage.sourcePdfId === 'blank') {
         const blankPage = addBlankPage(pdfDoc, docPage, rgb);
-        layers = await this._applyOverlaysToPage(pdfDoc, blankPage, docPage, pageElements, libs, pageNumber, pages.length);
+        layers = await this._applyOverlaysToPage(pdfDoc, blankPage, docPage, pageElements, libs, marks, pageNumber, pages.length);
       } else {
         const srcEntry = sources.get(docPage.sourcePdfId);
         if (!srcEntry) throw new Error(`source document ${docPage.sourcePdfId} is not loaded`);
@@ -1303,7 +1315,7 @@ export class ExportService {
         const { pages: [page], ocProperties } = await copySourcePages(pdfDoc, srcDoc, [docPage.sourcePageNum - 1]);
         pdfDoc.addPage(page);
         if (ocProperties) await carryLayers(pdfDoc, ocProperties);
-        layers = await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, libs, pageNumber, pages.length);
+        layers = await this._applyOverlaysToPage(pdfDoc, page, docPage, pageElements, libs, marks, pageNumber, pages.length);
       }
 
       const pdfBytes = await pdfDoc.save({ useObjectStreams: false });
@@ -1357,6 +1369,7 @@ export class ExportService {
 
   async exportAsMarkdown(): Promise<void> {
     const { reportError, progress } = this._ctx;
+    const name = this._exportBaseName(); // now: another document can be opened before the text is ready
     const _prog = progress.begin('progress.generatingMarkdown');
     try {
       const flowDoc = await this._extractFlowDoc();
@@ -1366,7 +1379,7 @@ export class ExportService {
         _prog.done();
         return;
       }
-      this._downloadBlob(new Blob([md], { type: 'text/markdown' }), this._exportBaseName() + '.md');
+      this._downloadBlob(new Blob([md], { type: 'text/markdown' }), name + '.md');
       reportError.info('toast.mdExported');
       _prog.done();
     } catch (err) {
@@ -1516,6 +1529,7 @@ export class ExportService {
     docPage: DrawnPage,
     pageElements: BuildPageCtx['elements'],
     pdfLib: BuildPageCtx['pdfLib'],
+    marks: PageMarks,
     pageNumber?: number,
     pageCount?: number,
     flattened?: BuildPageCtx['flattened'],
@@ -1526,10 +1540,10 @@ export class ExportService {
       pdfLib,
       userRot: docPage.rotation ?? 0,
       sourceRot: page.getRotation().angle as number,
-      watermark: this._ctx.documentModel.watermark,
+      watermark: marks.watermark,
       inkLayer: inkOf(docPage),
       reportError: this._ctx.reportError,
-      bates: this._ctx.documentModel.bates, pageNumber, pageCount, flattened,
+      bates: marks.bates, pageNumber, pageCount, flattened,
     };
     if (pageElements.some(el => el.type === 'redaction')) return layerRedactedPage(ctx);
     await buildPageOverlays(ctx);

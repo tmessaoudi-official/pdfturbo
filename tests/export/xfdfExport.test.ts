@@ -22,6 +22,7 @@ function buildProbe(elements: unknown[]) {
       sourcePdfs: new Map(),
     },
     elements,
+    formValues: {},
     currentFilename: 'marked.pdf',
     reportError: {
       info: (k: string, p?: Record<string, unknown>) => infos.push({ k, p }),
@@ -93,6 +94,15 @@ describe('exportXfdf — form fields (row 26)', () => {
   it('exports the user value of a field, with no annotation needed', async () => {
     const p = fieldProbe([], { s1: { ssn: '123-45' } });
     await p.svc.exportXfdf();
+    expect(parseXfdfDocument(await p.downloads[0].text()).fields).toEqual([{ name: 'ssn', values: ['123-45'] }]);
+  });
+
+  it('a value changed while the file is being made does not reach it', async () => {
+    const values = { s1: { ssn: '123-45' } };
+    const p = fieldProbe([], values);
+    const running = p.svc.exportXfdf();
+    values.s1.ssn = 'UNDONE'; // an undo writes the live values in place
+    await running;
     expect(parseXfdfDocument(await p.downloads[0].text()).fields).toEqual([{ name: 'ssn', values: ['123-45'] }]);
   });
 
