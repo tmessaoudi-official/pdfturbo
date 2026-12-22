@@ -9,6 +9,7 @@ import { PDFDict, PDFName } from '@cantoo/pdf-lib';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import pdfjsWorkerShimUrl from '../../src/utils/pdf-worker-shim?worker&url';
 import { TextSearchHandler } from '../../src/handlers/textSearchHandler';
+import { ExportService, type IExportContext } from '../../src/export/exportService';
 import { openTextEdit } from '../handlers/_textEditHarness';
 import { makeContentPdf, shownText, pageStream, type ContentPdfOptions } from '../utils/_contentPdfFixture';
 
@@ -66,15 +67,88 @@ function laidOut(e: { x: number; y: number; width: number; height: number; rotat
   return { left: r.left - o.left, top: r.top - o.top, right: r.right - o.left, bottom: r.bottom - o.top };
 }
 
+/** A one-page file as it is displayed. */
+async function displayed(bytes: Uint8Array, rotation = 0) {
+  const task = pdfjs.getDocument({ data: bytes.slice() });
+  try {
+    const pdfPage = await (await task.promise).getPage(1);
+    const viewport = pdfPage.getViewport({ scale: 1, rotation: (pdfPage.rotate + rotation) % 360 });
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    await pdfPage.render({ canvas, viewport }).promise;
+    return canvas;
+  } finally {
+    await task.destroy();
+  }
+}
+
+/** How far the middle of the ink lies from the middle of its box: which end of "MMM....." is the heavy one. */
+function lean(canvas: HTMLCanvasElement): [number, number] {
+  const box = inkBox(canvas);
+  const { data } = (canvas.getContext('2d') as CanvasRenderingContext2D).getImageData(0, 0, canvas.width, canvas.height);
+  let [n, sx, sy] = [0, 0, 0];
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i] + data[i + 1] + data[i + 2] > 500) continue;
+    n++; sx += (i / 4) % canvas.width; sy += Math.floor(i / 4 / canvas.width);
+  }
+  return [sx / n - (box.left + box.right) / 2, sy / n - (box.top + box.bottom) / 2];
+}
+
+async function exported(bytes: Uint8Array, elements: unknown[], rotation: number): Promise<Uint8Array> {
+  const task = pdfjs.getDocument({ data: bytes.slice() });
+  const handle = { done() { /* no bar */ }, failed() { /* no bar */ }, update() { /* no bar */ }, setFraction() { /* no bar */ } };
+  try {
+    const src = { id: 's1', bytes, doc: await task.promise };
+    return await new ExportService({
+      documentModel: {
+        pageCount: 1, currentPageIndex: 0, pages: [{ id: 'p1', sourcePdfId: 's1', sourcePageNum: 1, rotation }],
+        sourcePdfs: new Map([['s1', src]]), watermark: { enabled: false }, bates: { enabled: false },
+      },
+      elements, formValues: {}, currentFilename: 'x.pdf', exportPassword: null,
+      inkLayer: { getStrokes: () => [] },
+      reportError: { info() { /* quiet */ }, warn() { /* quiet */ }, silent() { /* quiet */ }, error(k: string, e?: unknown) { throw new Error(`export error ${k}: ${String(e)}`); } },
+      progress: { begin: () => handle },
+      cleanEmptyTextElements() { /* none */ }, renderCurrentPage: () => Promise.resolve(), rebuildElementLayer() { /* none */ },
+    } as unknown as IExportContext).assemblePdfBytes();
+  } finally {
+    await task.destroy();
+  }
+}
+
+const FRAMES: [string, ContentPdfOptions, number][] = [
+  ['an ordinary page', {}, 0],
+  ['a cropped page', { cropBox: [100, 200, 512, 792] }, 0],
+  ['a page turned 90', { rotate: 90 }, 0],
+  ['a page turned 180', { rotate: 180 }, 0],
+  ['a page turned 270', { rotate: 270 }, 0],
+  ['a cropped page the user turned', { cropBox: [100, 200, 512, 792] }, 90],
+];
+
+describe('the exported file shows the fallback text where the old text was (trueedit-7)', () => {
+  it.each(FRAMES)('on %s', async (_n, o, rotation) => {
+    localStorage.setItem('pdfturbo.feature.trueEdit', 'off');
+    const bytes = await makeContentPdf('BT /F1 24 Tf 150 650 Td (MMM.......) Tj ET', o);
+    const before = await displayed(bytes, rotation);
+    const ink = inkBox(before);
+    const p = await open('BT /F1 24 Tf 150 650 Td (MMM.......) Tj ET', o, rotation);
+    await p.click((ink.left + ink.right) / 2, (ink.top + ink.bottom) / 2);
+    const [cover, text] = await p.overlay();
+    // The cover by itself leaves nothing of the old word, so the ink below is the new one's.
+    expect(inkBox(await displayed(await exported(bytes, [cover], rotation))).left).toBe(Infinity);
+    const after = await displayed(await exported(bytes, [cover, text], rotation));
+    expect([after.width, after.height]).toEqual([before.width, before.height]);
+    // The same word, the same way up, within 5 pt of where it was.
+    const now = inkBox(after);
+    for (const side of ['left', 'top', 'right', 'bottom'] as const) expect(Math.abs(now[side] - ink[side])).toBeLessThan(5);
+    const [was, is] = [lean(before), lean(after)];
+    expect(Math.hypot(...was)).toBeGreaterThan(15);
+    expect(Math.hypot(is[0] - was[0], is[1] - was[1])).toBeLessThan(5);
+  });
+});
+
 describe('the fallback box covers the ink it replaces (trueedit-7)', () => {
-  it.each<[string, ContentPdfOptions, number]>([
-    ['an ordinary page', {}, 0],
-    ['a cropped page', { cropBox: [100, 200, 512, 792] }, 0],
-    ['a page turned 90', { rotate: 90 }, 0],
-    ['a page turned 180', { rotate: 180 }, 0],
-    ['a page turned 270', { rotate: 270 }, 0],
-    ['a cropped page the user turned', { cropBox: [100, 200, 512, 792] }, 90],
-  ])('on %s', async (_n, o, rotation) => {
+  it.each(FRAMES)('on %s', async (_n, o, rotation) => {
     localStorage.setItem('pdfturbo.feature.trueEdit', 'off');
     const p = await open('BT /F1 24 Tf 150 650 Td (Heading) Tj ET', o, rotation);
     const ink = inkBox(p.ui.canvas);
