@@ -32,6 +32,13 @@ describe('mode hint locale coverage', () => {
     expect(stale).toEqual([]);
   });
 
+  it.each(LOCALES)('%s has the phone layout\'s own hint for exactly the same modes, and none names a key', (locale) => {
+    const raw = JSON.parse(readFileSync(resolve(__dirname, `../../locales/${locale}.json`), 'utf8'));
+    const phone = raw.phone.hint as Record<string, string>;
+    expect(Object.keys(phone).sort()).toEqual([...HINTED].sort());
+    expect(Object.values(phone).filter(v => !v.trim() || /\bEsc\b|Échap/.test(v))).toEqual([]);
+  });
+
   it('non-vacuity: the hinted set is every mode but one', () => {
     expect(HINTED.length).toBe(TOOL_MODES.length - 1);
     expect(HINTED.length).toBeGreaterThanOrEqual(16);

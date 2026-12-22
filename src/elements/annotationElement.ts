@@ -61,6 +61,7 @@ export abstract class PDFElement {
     const handle = document.createElement('div');
     handle.className = 'rotation-handle';
     handle.title = t('element.rotateTitle');
+    handle.setAttribute('role', 'img'); // a plain div may not carry a name
     handle.setAttribute('aria-label', t('element.rotateTitle')); // #QA P3 #3
     handle.textContent = '↻';
     return handle;
@@ -70,6 +71,7 @@ export abstract class PDFElement {
     const handle = document.createElement('div');
     handle.className = 'resize-handle';
     handle.title = t('element.resizeTitle');
+    handle.setAttribute('role', 'img');
     handle.setAttribute('aria-label', t('element.resizeTitle')); // #QA P3 #3
     return handle;
   }

@@ -18,6 +18,7 @@
  *   node scripts/qa-sweep.mjs [--url <url>] [--fixture <pdf>] [--allow-destructive] [--require-sw]
  *                             [--only <substr>] [--depth N] [--max-clicks N]
  *                             [--no-a11y] [--no-scenarios] [--scenario <name>] [--out <dir>]
+ *                             [--no-phone | --phone-only]
  *
  * Exit codes: 0 = no failures; 1 = at least one FAIL; 2 = harness could not run (no browser, no
  * server, app never booted). A non-zero exit is the point — this is usable as a gate.
@@ -25,6 +26,7 @@
 import { mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { browserLaunchOptions } from './cloud-env.mjs';
+import { phonePass } from './qa-phone-pass.mjs';
 
 // ── Browser resolution — must work in BOTH environments ──────────────────────────
 // Returns Playwright launch options, because the two places this runs get a browser differently:
@@ -78,6 +80,8 @@ const ALLOW_DESTRUCTIVE = has('--allow-destructive');
 const REQUIRE_SW = has('--require-sw');
 const A11Y = !has('--no-a11y');
 const SCENARIOS = !has('--no-scenarios');
+const PHONE = !has('--no-phone');
+const PHONE_ONLY = has('--phone-only'); // the phone screens alone, ~20 s: while working on them
 const SCENARIO_ONLY = flag('--scenario');
 const MAX_DEPTH = Number(flag('--depth', '3'));
 const MAX_CLICKS = Number(flag('--max-clicks', '250'));
@@ -194,6 +198,14 @@ async function main() {
   // Runs BEFORE any document is loaded: a second page in this context is safe only while no pdf.js document is live
   // (see "RESET IN-PAGE, NEVER BY NAVIGATION" below), and the pad page loads no pdf.js at all.
   await padPass(ctx, page);
+
+  // ── the editor on phone screens (mobile-editor-layout step 4) ───────────────────
+  if (PHONE) {
+    await phonePass(chromium, launchOpts, {
+      url: URL_, fixture: resolve(FIXTURE), out: OUT, record, a11y: A11Y, requireSw: REQUIRE_SW,
+    });
+    if (PHONE_ONLY) { await finish(browser); return; }
+  }
 
   // ── load a document (most tools are inert without one) ─────────────────────────
   const fixture = resolve(FIXTURE);

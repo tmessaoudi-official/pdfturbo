@@ -27,8 +27,9 @@ A GitHub Actions workflow (`.github/workflows/deploy.yml`) handles deployment au
 3. Push to the `master` branch — the workflow runs `audit gate (scripts/audit-gate.mjs) → ocr:assets → type-check → lint → test → test:browser → test:coverage:export → build → qa:sweep` and deploys the `dist/` folder to Pages. Every one of those is deploy-blocking; the three that used to be missing from this list (`ocr:assets`, the export branch-coverage gate and the live whole-app sweep) are exactly the ones that have produced a green-local / red-CI push before.
 4. Your app is live at `https://YOUR_USERNAME.github.io/pdfturbo/`
 
-> **Install on Android:** visit the URL in Chrome → three-dot menu → "Add to Home screen"
-> **Install on iOS:** visit in Safari → Share → "Add to Home Screen"
+> **Install it as an app:** on a phone, open the site and tap **Install the app** on the start screen (or ☰ → Install the app).
+> On a computer, use the install button in the address bar, or File → Install the app in Chrome and Edge. An iPhone has no
+> install button for web pages: the app shows the steps (Safari → Share → Add to Home Screen).
 
 ## Features
 

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { pdfjsAlias } from './scripts/pdfjs-legacy.mjs';
 
 // F-B — surface the app version in the footer; bump package.json (npm version
 // patch/minor) to ship a new number. Read here so the build is the single source.
@@ -11,6 +12,7 @@ const pkg = JSON.parse(
 
 export default defineConfig({
   base: '/pdfturbo/',
+  resolve: { alias: pdfjsAlias },
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
@@ -151,10 +153,16 @@ export default defineConfig({
         theme_color: '#2563eb',
         background_color: '#ffffff',
         display: 'standalone',
+        // Fixed identity: without it the identity IS start_url, and changing that later would install a second app.
+        id: '/pdfturbo/',
         start_url: './',
+        // Real PNG files under public/icons/. They were `icon.svg`, a file at the repository root that no build step
+        // copies: a 404 on the live site, hidden locally by the dev server's index.html fallback, so nothing could be
+        // installed. The maskable one is separate because Android crops it to a circle (tests/infra/pwaInstall.test.ts).
         icons: [
-          { src: 'icon.svg', sizes: '192x192', type: 'image/svg+xml' },
-          { src: 'icon.svg', sizes: '512x512', type: 'image/svg+xml', purpose: 'any maskable' },
+          { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
     }),

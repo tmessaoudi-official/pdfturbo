@@ -267,7 +267,7 @@ Chromium-1194 that fails every `page.render()`) is HISTORICAL: `.claude/rules/to
 `.claude/cloud-setup.sh` and `scripts/cloud-env.mjs` — § "A cloud session".
 
 **`optimizeDeps.include` is load-bearing** (`vitest.browser.config.ts`): every npm package reached
-by `await import('<pkg>')` in `src/` must be listed — **plus `pdfjs-dist/build/pdf.worker.min.mjs`,
+by `await import('<pkg>')` in `src/` must be listed — **plus `pdfjs-dist/legacy/build/pdf.worker.min.mjs`,
 which is the one that actually bites.** pdf.js loads its worker at runtime, so vite discovers it LATE,
 optimizes it mid-suite, and logs `optimized dependencies changed. reloading`; that reload re-hashes
 every pre-bundled dep URL and kills whichever dynamic import is in flight — surfacing as

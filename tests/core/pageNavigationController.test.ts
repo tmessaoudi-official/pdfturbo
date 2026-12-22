@@ -5,6 +5,7 @@ vi.mock('../../src/utils/i18n', () => ({ t: (key: string) => key }));
 
 function makeCtx(): IPageNavigationContext {
   return {
+    refitAfterPageChange: vi.fn((): Promise<void> | undefined => undefined),
     renderCurrentPage: vi.fn().mockResolvedValue(undefined),
     renderThumbnails: vi.fn().mockResolvedValue(undefined),
     updateActiveThumbnail: vi.fn(),
@@ -20,6 +21,15 @@ describe('PageNavigationController.onPageStructureChange', () => {
     const ctx = makeCtx();
     await new PageNavigationController(ctx).onPageStructureChange();
     expect(ctx.renderCurrentPage).toHaveBeenCalledOnce();
+  });
+
+  it('fits the changed page before it is drawn (phone layout)', async () => {
+    const ctx = makeCtx();
+    const order: string[] = [];
+    vi.mocked(ctx.refitAfterPageChange).mockImplementation(async () => { await Promise.resolve(); order.push('fit'); });
+    vi.mocked(ctx.renderCurrentPage).mockImplementation(() => { order.push('draw'); return Promise.resolve(); });
+    await new PageNavigationController(ctx).onPageStructureChange();
+    expect(order).toEqual(['fit', 'draw']);
   });
 
   it('calls renderThumbnails', async () => {

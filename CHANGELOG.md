@@ -5,6 +5,16 @@ All notable changes to PDFturbo are documented here. This project follows
 
 ## [Unreleased]
 
+### Added
+- **A phone layout.** On a phone the page now gets over 80 % of the screen (it got 7 % with the browser's bars showing) and always fits
+  it, upright, on its side and after a rotation. One bar at the top holds the menu, the file name, undo, redo and Save;
+  one bar at the bottom holds the tools, with their names; everything else opens in a sheet. Page actions (rotate,
+  move, save, delete) are a labelled list under each page's picture, no longer tiny buttons on top of it. Every control
+  is at least 44 px. The desktop layout is unchanged. Large touch tablets keep the desktop layout with finger-sized
+  buttons.
+- **Installable.** The app now has real icons, so Chrome and Edge offer to install it, and an *Install the app* entry; an
+  iPhone gets the steps, since Safari has no install button.
+
 ### Changed
 - The signature dialog's colour box has the editor's colour swatches beside it: the preset colours (white left
   out: it does not show on paper), your recent colours, and a custom colour. A swatch sets the colour of your next
@@ -14,6 +24,11 @@ All notable changes to PDFturbo are documented here. This project follows
   and the line width included). Esc leaves full screen without closing the dialog; Save leaves it first.
 
 ### Fixed
+- **The page stayed completely blank on browsers that are not from the last few months.** pdf.js was shipped in its
+  build for the newest browsers only; the one for older browsers is used now.
+- A new text box in the English or French interface starts at the left, and a date or phone number typed in one is no
+  longer shown right to left.
+- In the Arabic interface the resize handle is on the corner that moves.
 - Tab inside a dialog no longer counts controls hidden inside a hidden block, so focus wraps where it should.
 
 ## [1.1.0] — 2026-11-16

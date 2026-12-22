@@ -1,3 +1,4 @@
+import { isPhoneUi } from '../utils/compactViewport';
 import type { PDFDocument } from '@cantoo/pdf-lib';
 import { loadPdfDocument } from '../utils/pdfLoadGuard';
 import { RedactionElement } from '../elements/redactionElement';
@@ -228,7 +229,7 @@ export class TextEditHandler {
     // while every further click spawned another. New text is created with the
     // dedicated draw-to-place "Add Text" tool. Re-show the hint for feedback.
     if (!best) {
-      app.reportError.info('toast.modeHint.editText');
+      app.reportError.info(isPhoneUi() ? 'phone.hint.editText' : 'toast.modeHint.editText');
       return;
     }
 

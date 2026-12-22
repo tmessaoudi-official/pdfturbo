@@ -11,3 +11,4 @@
 @import './editor.css';      /* canvas cursors, element/selection layer, image element */
 @import './pdf-layers.css';  /* find bar, pdf text layer, annotation links, thumbnail panel */
 @import './modals.css';      /* watermark modal, code/barcode modal, footer, cookie banner */
+@import './phone.css';       /* the phone layout; every rule sits under html.phone-ui — keep last */

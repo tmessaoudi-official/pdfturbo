@@ -15,6 +15,7 @@ import type { IProgressManager } from '../contracts/progressManager';
 import { transformCanvasPoint, redactionRectToContent, clampContentRect, marginsToRect, scaleCropToPageBox } from '../utils/geometry';
 import type { ToolMode } from '../types/tools';
 import { pointViewport } from '../utils/pointViewport';
+import { openingScale } from '../utils/compactViewport';
 import { withPdfjsAssets } from '../utils/pdfjsParams';
 
 /**
@@ -394,8 +395,7 @@ export class PageService {
           ctx.hideEmptyState();
           ctx.isFitMode = true;
           const fitScale = await ctx.renderer.computeFitScale(ctx.containerWidth);
-          const isMobile = window.innerWidth <= 640;
-          await this.applyZoom(isMobile ? Math.max(fitScale, 0.65) : fitScale);
+          await this.applyZoom(openingScale(fitScale));
           ctx.enableUI();
           ctx.enableFileMenuDocItems();
           ctx.showThumbnailContainer();
@@ -436,8 +436,7 @@ export class PageService {
     if (ctx.hasFindBarOpen()) ctx.clearFindCount();
     if (ctx.isFitMode) {
       const fitScale = await ctx.renderer.computeFitScale(ctx.containerWidth);
-      const isMobile = window.innerWidth <= 640;
-      ctx.zoomScale = isMobile ? Math.max(fitScale, 0.65) : fitScale;
+      ctx.zoomScale = openingScale(fitScale);
       ctx.renderer.setScale(ctx.zoomScale);
       ctx.setZoomDisplay(Math.round(ctx.zoomScale * 100) + '%');
     }

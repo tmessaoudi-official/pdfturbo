@@ -11,6 +11,7 @@ export type { AppDOMRefs } from '../contracts/appDomRefs';
 export class UIController {
   refs: AppDOMRefs;
   private _toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly _onChange: (() => void)[] = [];
 
   constructor() {
     this.refs = {
@@ -267,6 +268,11 @@ fillBucketBtn:    document.getElementById('fillBucketBtn')    as HTMLButtonEleme
     };
   }
 
+  /** Calls `fn` after any toolbar state below changes: how the phone shell mirrors the desktop controls. */
+  onChange(fn: () => void): void { this._onChange.push(fn); }
+
+  private _changed(): void { for (const fn of this._onChange) fn(); }
+
   enableUI(): void {
     const r = this.refs;
     r.textModeBtn.disabled    = false;
@@ -319,6 +325,7 @@ fillBucketBtn:    document.getElementById('fillBucketBtn')    as HTMLButtonEleme
     if (eyedropper) eyedropper.disabled = false;
     r.colorEyedropperBtn.disabled = false;
     r.addCodeBtn.disabled = false;
+    this._changed();
   }
 
   updateModeButtons(mode: ToolMode): void {
@@ -402,6 +409,7 @@ fillBucketBtn:    document.getElementById('fillBucketBtn')    as HTMLButtonEleme
     r.redactColorInput.style.display = 'none';
     const redactEyedropper = document.getElementById('redactEyedropperBtn') as HTMLButtonElement | null;
     if (redactEyedropper) redactEyedropper.style.display = 'none';
+    this._changed();
   }
 
   updateFormattingToolbar(el: PDFElement | null, mode: ToolMode): void {
@@ -501,16 +509,19 @@ fillBucketBtn:    document.getElementById('fillBucketBtn')    as HTMLButtonEleme
       r.colorInput.value = (el as RedactionElement).color;
       r.redactColorInput.value = (el as RedactionElement).color;
     }
+    this._changed();
   }
 
   updateUndoRedoBtns(canUndo: boolean, canRedo: boolean): void {
     this.refs.undoBtn.disabled = !canUndo;
     this.refs.redoBtn.disabled = !canRedo;
+    this._changed();
   }
 
   updateCopyPasteBtns(canCopy: boolean, canPaste: boolean): void {
     this.refs.copyBtn.disabled  = !canCopy;
     this.refs.pasteBtn.disabled = !canPaste;
+    this._changed();
   }
 
   updatePageInfo(current: number, total: number): void {
@@ -521,6 +532,7 @@ fillBucketBtn:    document.getElementById('fillBucketBtn')    as HTMLButtonEleme
     this.refs.prevPageBtn.disabled = current <= 1;
     this.refs.nextPageBtn.disabled = current >= total;
     this.refs.lastPage.disabled    = current >= total;
+    this._changed();
   }
 
   showToast(msg: string, duration = 3000): void {

@@ -27,6 +27,7 @@ describe('feature flags (#28)', () => {
     expect(isEnabled('compress')).toBe(true);
     expect(isEnabled('signers')).toBe(true);
     expect(isEnabled('textDecor')).toBe(true);
+    expect(isEnabled('phoneUi')).toBe(true);
   });
 
   it('an env var of false/0/off disables the feature (the deploy kill-switch)', () => {
@@ -48,6 +49,8 @@ describe('feature flags (#28)', () => {
     expect(isEnabled('signers')).toBe(false);
     vi.stubEnv('VITE_FEATURE_TEXT_DECOR', 'false');
     expect(isEnabled('textDecor')).toBe(false);
+    vi.stubEnv('VITE_FEATURE_PHONE_UI', 'false');
+    expect(isEnabled('phoneUi')).toBe(false);
   });
 
   it('a non-disabling env value leaves the feature ON', () => {

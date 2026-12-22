@@ -166,7 +166,7 @@ input[type="file"] {
 .resize-handle {
   position: absolute;
   bottom: -5px;
-  inset-inline-end: -5px;
+  right: -5px; /* not inline-end: a box always grows to the right (InteractionHandler.resize), in Arabic too */
   width: 15px;
   height: 15px;
   background: #2563eb;

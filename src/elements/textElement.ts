@@ -1,5 +1,6 @@
 import { PDFElement, type ElementJSON } from './annotationElement';
 import { baseDirection } from '../utils/bidi';
+import { t } from '../utils/i18n';
 import { listMarker, type ListType } from '../utils/listMarkers';
 
 export type TextAlign = 'left' | 'center' | 'right' | 'justify';
@@ -7,7 +8,11 @@ export type TextDirection = 'auto' | 'rtl' | 'ltr';
 
 /** Resolve a text element's effective direction: 'auto' → first-strong of its content. */
 export function resolveDirection(direction: TextDirection, text: string): 'rtl' | 'ltr' {
-  return direction === 'auto' ? baseDirection(text) : direction;
+  if (direction !== 'auto') return direction;
+  // No letter yet (a new box, a date, a phone number): nothing in the text decides, so the interface's language does.
+  // `baseDirection` answers rtl for those, which put the caret of every new box on the right and drew "+33 6" as "6 33+".
+  if (!/\p{L}/u.test(text)) return document.documentElement.dir === 'rtl' ? 'rtl' : 'ltr';
+  return baseDirection(text);
 }
 
 export interface TextOptions {
@@ -90,6 +95,7 @@ export class TextElement extends PDFElement {
       : document.createElement('input');
     if (!this.multiline) (input as HTMLInputElement).type = 'text';
     input.value = this.text;
+    input.setAttribute('aria-label', t('element.aria.type.text'));
     this._applyInputFormatting(input, scale);
 
     // List marker gutter (Feature 2): a non-editable column of markers at the box's START edge

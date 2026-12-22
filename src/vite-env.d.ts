@@ -21,6 +21,8 @@ interface ImportMetaEnv {
   // Sign on phone / Import image / camera. pad.html is still built and served (scope: features.ts header). No deploy
   // path sets this: add it to the build env in .github/workflows/deploy.yml to use it.
   readonly VITE_FEATURE_PHONE_PAD?: string;
+  // The phone layout (src/ui/phone/). Off: a phone gets the wrapped desktop toolbars again.
+  readonly VITE_FEATURE_PHONE_UI?: string;
 }
 
 interface ImportMeta {

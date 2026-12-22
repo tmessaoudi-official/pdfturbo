@@ -9,6 +9,9 @@ import { padUrlFor } from './ui/signatureSources';
 import { applyPhonePadFlag } from './ui/phonePadGate';
 import { registerSW } from 'virtual:pwa-register';
 import { wireSwUpdate } from './pwaUpdate';
+import { createInstaller } from './ui/pwaInstall';
+import { matchesPhone, setPhoneUi } from './utils/compactViewport';
+import { PhoneShell } from './ui/phone/phoneShell';
 import { isEnabled } from './config/features';
 import { renderAppVersion } from './utils/appVersion';
 import { COLOR_PRESETS, getRecentColors, pushRecentColor } from './utils/recentColors';
@@ -21,6 +24,10 @@ import type { DocxEditorController } from './docx/docxEditorController';
 const logBuffer = new LogBuffer();
 let appRef: PDFTurboApp | undefined;
 installGlobalErrorBoundary({ getReporter: () => appRef?.reportError, log: logBuffer });
+
+// Before anything waits: Chrome may offer the install event, and paint, before the app has started.
+const installer = createInstaller();
+if (isEnabled('phoneUi') && matchesPhone()) setPhoneUi(true);
 
 /**
  * Render color preset + recently-used swatches into the `#colorSwatchRow` span.
@@ -170,6 +177,18 @@ document.addEventListener('DOMContentLoaded', async () => {
       docxController.open();
     });
   }
+
+  // Install from the File menu, only while the browser offers its dialog. The phone menu has its own entry.
+  const installItem = document.getElementById('fileMenuInstall');
+  if (installItem) {
+    const show = (): void => { installItem.hidden = installer.state() !== 'ready'; };
+    installItem.addEventListener('click', () => { app.ui.fileMenuWrap.classList.remove('open'); void installer.prompt(); });
+    installer.onChange(show);
+    show();
+  }
+
+  // The phone layout — after the switches above, because it shows only the controls they left.
+  if (isEnabled('phoneUi')) new PhoneShell(app, installer).start();
 
   // Language switcher — re-render dynamic DOM on change
   onLanguageChanged(() => {

@@ -191,6 +191,7 @@
   font-size: 18px; line-height: 1; font-weight: 700;
   display: none; align-items: center; justify-content: center; padding: 0;
 }
+.thumb-more-label { display: none; }
 /* The action menu (body-anchored; position set inline). Rows are ≥44px touch targets. */
 .thumb-action-menu {
   display: flex; flex-direction: column;
@@ -228,5 +229,16 @@
      hover controls and surface a single ⋮ that opens a full-size action menu. */
   .thumb-rotate, .thumb-dl, .thumb-delete { display: none; }
   .thumb-more { display: flex; }
+}
+/* A touch screen of any width (a tablet keeps the desktop layout). The overlaid page buttons are 14 px, and invisible
+   until a hover a finger does not have: a tap on the page picture could rotate or save the page instead of opening it. */
+@media (pointer: coarse) {
+  .thumb-rotate, .thumb-dl, .thumb-delete { display: none; }
+  .thumb-more { display: flex; width: 40px; height: 40px; }
+  .thumb-item { width: 104px; height: 132px; }
+  .lang-globe-btn, .toolbar .lang-btn { min-height: 44px; }
+  .toolbar .color-swatch { width: 28px; height: 28px; }
+  .toolbar :is(.btn, .lang-btn, select, input:not([type="checkbox"], [type="range"], [type="color"], [type="file"])) { min-height: 44px; }
+  .toolbar .btn { min-width: 44px; }
 }
 

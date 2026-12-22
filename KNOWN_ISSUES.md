@@ -111,9 +111,8 @@ under storage pressure; no claim is made here about any other browser's rule.
   — invisible on the white pad, visible where it covers the page's text; a transparent PNG carrying an opaque white box
   keeps the box. The other way round: a light ink covering more than 95% of a transparent image (under 5% clear) is
   keyed on white, and the light ink fades or is refused as "no ink found".
-- **The editor itself is hard to use on a phone** (step-7 walkthrough W15, 2026-11-11): only about a quarter of the
-  content is visible at a phone's width; Chrome's "desktop site" mode works around it. The pad page is not affected.
-  Its own milestone after 1.1.0: `docs/plans/mobile-editor-layout.plan.md`.
+- ~~**The editor itself is hard to use on a phone**~~ (step-7 walkthrough W15, 2026-11-11) **FIXED 2026-12-22** by the
+  phone layout, `docs/plans/mobile-editor-layout.plan.md`. Checked on emulated phone screens, not yet on a real phone.
 - **The last camera frame may stay in the QR reader's memory.** The page releases its own copy when the scan ends; the
   zxing wasm heap may still hold the frame it last read, in memory only — never written or sent — until the tab closes.
 - **Not certified by execution:** the deployed HTTPS build was walked on the developer's phone on 2026-11-12 — the

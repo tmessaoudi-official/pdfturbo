@@ -98,6 +98,19 @@ detector's codes, and no locale value is `''` (`returnEmptyString` now defaults 
 the default escape no longer turns `/` into `&#x2F;`, so a file name in a toast reads as typed, while `& < > " '` stay
 escaped (`tests/utils/i18nInterpolation.test.ts`, red first on 26.7.2: `'Saved to reports&#x2F;2026&#x2F;q3.pdf'`).
 
+### pdf.js ships its legacy build — the default one draws nothing on a browser a few months old (2026-12-22)
+
+`pdfjs-dist` has two builds. The default calls `Map.prototype.getOrInsertComputed` (22 sites on the page, 18 in the
+worker), `Math.sumPrecise`, `Uint8Array.fromBase64`, `URL.parse`, `Promise.try`; only `sumPrecise` was polyfilled. Without them
+the page area stays BLANK. This had been seen on 2026-07-28 (§ "Running `npm run test:browser` in the Claude cloud
+container") and written off as « failures that look like product bugs and are not » — they were: every user on an older
+browser had them. `scripts/pdfjs-legacy.mjs` aliases `pdfjs-dist` to `legacy/build/pdf.mjs` in `vite.config.ts` and
+`vitest.browser.config.ts`, and `src/utils/pdf-worker-shim.ts` imports the legacy worker; a third config needs the same
+alias. Proof, both ways, on the built app with those features deleted from the page AND the worker: before, 0 dark
+pixels; after, the page is drawn. Permanent: the `phone: older browser` line of the QA sweep. Floor that remains:
+`Promise.withResolvers` (Safari 17.4, Chrome 119), which the legacy build does not add. **When a test browser fails on
+a missing feature, ask who else has that browser before calling it the environment.**
+
 ### `jsdom` is held at 30.0.x — vitest 5.0.2's Blob shim cannot read 30.1's Blob (2026-09-29)
 
 **RESOLVED 2026-11-10 — `jsdom` ^31.0.0, the `undici` override dropped.** vitest 5.1.0 reads a Blob's bytes through
@@ -667,7 +680,8 @@ npx playwright install chromium     # Chrome 151 / chromium-1234 (~115 MB, not p
 
 With that, the full suite passes in-container (68 files / 179 tests). **Do not claim a green browser
 run without doing this** — and note the preinstalled binary silently produces 7 uniform
-`getOrInsertComputed` failures that look like product bugs and are not.
+`getOrInsertComputed` failures that look like product bugs and are not. **[Wrong — corrected 2026-12-22: they were a
+product bug on every older browser; § "pdf.js ships its legacy build".]**
 
 ### `core.fileMode=false` — git ignores the exec bit; a new script needs `git update-index --chmod=+x` (2026-11-16)
 

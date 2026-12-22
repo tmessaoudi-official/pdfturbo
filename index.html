@@ -19,7 +19,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <!-- manifest injected by vite-plugin-pwa at build time -->
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="apple-touch-icon" href="./icon.svg">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <title>PDFturbo</title>
   <!-- App styles live in src/styles/ (imported via src/main.ts) -->
 </head>
@@ -56,6 +56,7 @@
           <button id="fileMenuLockPdf" class="file-menu-item" data-i18n="toolbar.lockPdf">🔒 Lock PDF…</button>
           <hr class="file-menu-sep">
           <button id="fileMenuEditDocx" class="file-menu-item" data-i18n="toolbar.editDocx">📝 Edit Word doc…</button>
+          <button id="fileMenuInstall" class="file-menu-item" hidden data-i18n="toolbar.install">⬇ Install the app…</button>
         </div>
       </div>
       <input type="file" id="fileInput" accept="application/pdf,image/jpeg,image/png,image/gif,image/webp,image/bmp" multiple style="display:none">

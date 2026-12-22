@@ -30,16 +30,16 @@
       "value": 18
     },
     "core->utils": {
-      "all": 35,
-      "value": 28
+      "all": 38,
+      "value": 31
     },
     "docx->utils": {
       "all": 9,
       "value": 9
     },
     "elements->utils": {
-      "all": 6,
-      "value": 5
+      "all": 7,
+      "value": 6
     },
     "export->config": {
       "all": 1,
@@ -86,8 +86,8 @@
       "value": 2
     },
     "handlers->utils": {
-      "all": 12,
-      "value": 12
+      "all": 13,
+      "value": 13
     },
     "infra->core": {
       "all": 2,
@@ -102,8 +102,8 @@
       "value": 0
     },
     "infra->utils": {
-      "all": 3,
-      "value": 2
+      "all": 4,
+      "value": 3
     },
     "ocr->export": {
       "all": 1,
@@ -126,7 +126,7 @@
       "value": 1
     },
     "ui->core": {
-      "all": 19,
+      "all": 20,
       "value": 3
     },
     "ui->elements": {
@@ -146,8 +146,8 @@
       "value": 2
     },
     "ui->utils": {
-      "all": 47,
-      "value": 43
+      "all": 53,
+      "value": 49
     },
     "utils->elements": {
       "all": 10,

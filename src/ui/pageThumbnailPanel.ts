@@ -2,6 +2,8 @@ import type { PDFRenderer } from '../infra/pdfRenderer';
 import type { DocumentModel } from '../core/documentModel';
 import type { ImageExportOptions } from '../export/exportService';
 import { t } from '../utils/i18n';
+import { isPhoneUi } from '../utils/compactViewport';
+import { openActionSheet } from './phone/sheet';
 
 /** A 1×1 transparent GIF: the empty tile shown until a thumbnail is rasterized. */
 const BLANK_GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
@@ -36,6 +38,8 @@ export class PageThumbnailPanel {
   // innerHTML=''), restore keyboard focus to the thumbnail now occupying the deleted slot
   // instead of dropping it to <body>. Set by the × button, consumed at the end of render().
   private _focusSlotAfterRender: number | null = null;
+  // The phone sheet's turn: after a rotate or a move, focus returns to the Actions button of the page acted on.
+  private _focusActionsAfterRender: string | null = null;
   // G20 / F2b — the single currently-open popup (image-format preset menu OR the
   // mobile action menu), so opening one closes the other and an outside click or
   // Escape dismisses whichever is open.
@@ -221,6 +225,30 @@ export class PageThumbnailPanel {
     this._registerMenuDismiss();
   }
 
+  /** The phone layout's version of the menu above: a bottom sheet, with reordering, which touch cannot do by dragging. */
+  private _openPageSheet(anchor: HTMLElement, index: number, pageId: string): void {
+    const ids = this.model.pages.map(p => p.id);
+    const stay = (run: () => void) => () => { this._focusActionsAfterRender = pageId; run(); };
+    const move = (to: number) => stay(() => {
+      ids.splice(to, 0, ...ids.splice(index, 1));
+      this.onReorder(ids);
+    });
+    const page = { page: index + 1 };
+    openActionSheet(t('phone.pageTitle', page), [
+      { icon: 'rotateLeft', label: t('phone.rotateLeft'), run: stay(() => this.onRotate(pageId, 90)) },
+      { icon: 'rotateRight', label: t('phone.rotateRight'), run: stay(() => this.onRotate(pageId, -90)) },
+      { icon: 'up', label: t('phone.moveEarlier'), disabled: index === 0, run: move(index - 1) },
+      { icon: 'down', label: t('phone.moveLater'), disabled: index === ids.length - 1, run: move(index + 1) },
+      { icon: 'file', label: t('phone.savePage'), run: () => this.onDownload(index) },
+      ...IMAGE_EXPORT_PRESETS.map(p => ({
+        icon: 'image' as const,
+        label: t('phone.savePageAs', { format: t(p.labelKey) }),
+        run: () => this.onDownloadImage(index, p.opts),
+      })),
+      { icon: 'trash', label: t('phone.deletePage'), danger: true, run: () => { this._focusSlotAfterRender = index; this.onDelete(pageId); } },
+    ], anchor);
+  }
+
   /** Register outside-click / Escape dismissal next tick (so the opening click
    * doesn't immediately close the menu). Shared by both popups. */
   private _registerMenuDismiss(): void {
@@ -370,10 +398,21 @@ export class PageThumbnailPanel {
       const moreBtn = document.createElement('button');
       moreBtn.className = 'thumb-more';
       moreBtn.type = 'button';
-      moreBtn.textContent = '⋮';
+      const dots = document.createElement('span');
+      dots.textContent = '⋮';
+      dots.setAttribute('aria-hidden', 'true');
+      const word = document.createElement('span');
+      word.className = 'thumb-more-label'; // phone layout only (phone.css)
+      word.textContent = t('phone.pageActions');
+      moreBtn.append(dots, word);
       moreBtn.title = t('thumbnail.moreActions');
+      moreBtn.setAttribute('aria-label', t('phone.pageActionsAria', { page: i + 1 })); // starts with the visible word
       moreBtn.setAttribute('aria-haspopup', 'menu');
-      moreBtn.addEventListener('click', (e) => { e.stopPropagation(); this._openActionMenu(moreBtn, i, page.id); });
+      moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (isPhoneUi()) this._openPageSheet(moreBtn, i, page.id);
+        else this._openActionMenu(moreBtn, i, page.id);
+      });
 
       // The page-navigation control: a real button wrapping the thumbnail image. `.thumb-label`
       // stays a direct child of the tile so its `position: absolute` keeps anchoring to the tile.
@@ -403,6 +442,8 @@ export class PageThumbnailPanel {
 
       // Drag-and-drop reorder
       item.addEventListener('dragstart', (e) => {
+        // A long press starts a drag on Android: scrolling the page list must never reorder the document.
+        if (isPhoneUi()) { e.preventDefault(); return; }
         this._dragSrcIndex = i;
         item.classList.add('thumb-dragging');
         e.dataTransfer?.setData('text/plain', String(i));
@@ -464,6 +505,12 @@ export class PageThumbnailPanel {
         navs[slot]?.focus();
       }
       this._focusSlotAfterRender = null;
+    }
+    if (this._focusActionsAfterRender !== null) {
+      const id = this._focusActionsAfterRender;
+      this._focusActionsAfterRender = null;
+      const tile = [...this.strip.querySelectorAll<HTMLElement>('.thumb-item')].find(el => el.dataset.pageId === id);
+      tile?.querySelector<HTMLElement>('.thumb-more')?.focus();
     }
   }
 

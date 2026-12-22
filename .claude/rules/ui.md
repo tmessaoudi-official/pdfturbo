@@ -7,6 +7,7 @@ paths:
   - "src/styles/**"
   - "index.html"
   - "scripts/qa-sweep.mjs"
+  - "scripts/qa-phone-pass.mjs"
   - "public/privacy.html"
   - "tests/infra/privacyStorageKeys.test.ts"
   - "tests/infra/qaSweepSignatureScenario.test.ts"
@@ -450,6 +451,9 @@ hides it.
 
 ### Mobile thumbnail controls = a single ⋮ action menu (F2b, 2026-06-26)
 
+> **[Superseded on phones 2026-12-22]** by the Pages sheet — § "The phone layout is a shell over the desktop buttons".
+> The ⋮ popup below is still what a narrow window without the shell and a large touch tablet get.
+
 The per-thumbnail controls
 (↺↻ rotate / 📄🖼 export / × delete) reveal on `:hover` on **desktop only**. On `≤640px` a 50×74px tile
 can't host five 44px touch targets, so the media query in `pdf-layers.css` **hides** `.thumb-rotate`/
@@ -607,3 +611,33 @@ data and workbox's expiration list (IndexedDB) and precache (Cache Storage). Rea
 (`pdfturbo.feature.*` is a developer override nothing writes). Sabotage on the real files, each restored byte-exact
 (`var/claude/pp-row8/sab-s2-*.log`): a new object store, the wrapper's key renamed, one `<code>` dropped from the
 Arabic block only, the session flag written to localStorage — each red with its own message.
+
+### The phone layout is a shell over the desktop buttons (mobile-editor-layout step 4, 2026-12-22)
+
+`src/ui/phone/phoneShell.ts` builds a top bar, a dock, a format strip and bottom sheets whose controls `click()` the
+EXISTING desktop buttons, so ids, handlers, flags and undo are shared and the desktop markup is untouched. Measured on
+the build before it: 51 px of a 700 px screen left for the page, 31 controls under 44 px, and in landscape the desktop
+toolbars with 14 px page buttons.
+
+- **One predicate**, `src/utils/compactViewport.ts` (≤ 640 px, or `pointer: coarse` up to 960 px), and code that sizes the page
+  asks `isPhoneUi()` (the class on `<html>`), never the media query. No height test: the on-screen keyboard changes the
+  height, and a layout that flips destroys the field being typed in.
+- **A new toolbar control must get a place on the phone** (`DOCK`, `TOOLS`, `MENU`) or a reason in `NOT_ON_PHONE`:
+  `tests/ui/phone/phoneShell.test.ts` enumerates the real `index.html` and fails otherwise.
+- **`borrow()` MOVES desktop nodes** (format group, crop fields, page strip, recent files) and gives them back on leave;
+  the test compares the whole body before and after. Never clone one: ids and listeners would be doubled.
+- **A sheet opens, and a row clicks, inside the tap** — a file picker or a save dialog needs the user's gesture. A
+  `queueMicrotask` around it broke focus and is gone.
+- **Picking a tool lets go of the selection first**, or the next colour recolours the old element.
+- **Page changes refit on the phone only** (`refitAfterPageChange`): it returns `undefined` on the desktop so
+  `onPageStructureChange` gains no tick there.
+- **A touch tablet too wide for the shell** keeps the desktop layout; `@media (pointer: coarse)` in `pdf-layers.css` hides
+  the 14 px hover buttons there — at opacity 0 they still took the tap, so touching a page picture could rotate it.
+- **The gate:** `scripts/qa-phone-pass.mjs`, run by `qa:sweep` (`--phone-only` for it alone, ~20 s): four phone screens by
+  touch, each state measured (page share, fit, targets, overflow, console, axe WCAG 2.1), Chrome's installability answer,
+  and the page drawn on an older browser (`toolchain.md` § "pdf.js ships its legacy build"). On the build before this
+  change the installability and older-browser checks fail, and no phone run gets past the start screen.
+- Desktop proof: 10 states at 1280 px (en, ar) pixel-compared before/after; 8 identical, the 2 with a new text box
+  differ by the two fixes in the CHANGELOG only.
+- **Bounds:** emulated phones (Chromium), never a real one; no Safari run; the canvas is still drawn at CSS pixels, so
+  text is soft on a dense screen until step 5.

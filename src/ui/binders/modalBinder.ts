@@ -23,6 +23,11 @@ function recentMenuCtx(app: PDFTurboApp): RecentMenuCtx {
   };
 }
 
+/** Re-read the recent files into the File menu's list. The phone menu borrows that list while it is open. */
+export function refreshRecentFiles(app: PDFTurboApp): Promise<void> {
+  return renderRecentFiles(recentMenuCtx(app));
+}
+
 export function bindModalEvents(app: PDFTurboApp): void {
   // ── Signature modal ────────────────────────────────────────────
   document.getElementById('clearSignature')?.addEventListener('click', () => app.signaturePad.clear());
@@ -123,7 +128,7 @@ export function bindModalEvents(app: PDFTurboApp): void {
       // #54b — refresh the recents as the menu opens rather than at startup: it is the moment the
       // list is about to be READ, it costs one IndexedDB read on a user gesture, and it needs no
       // invalidation hook when a document is opened from anywhere else.
-      void renderRecentFiles(recentMenuCtx(app));
+      void refreshRecentFiles(app);
     }
   });
   const flyoutManager = new FlyoutManager();

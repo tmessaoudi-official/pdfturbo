@@ -13,6 +13,7 @@ import type { IProgressManager } from '../contracts/progressManager';
 import { ElementFactory } from '../utils/elementFactory';
 import { loadState, clearState } from '../infra/storage';
 import { trapFocus } from '../utils/focusTrap';
+import { openingScale } from '../utils/compactViewport';
 import { prewarmViewerVerdict } from '../utils/viewerVerdict';
 import { embedPngTolerant, rasterToPngBytes } from '../utils/pngEmbed';
 import { withPdfjsAssets } from '../utils/pdfjsParams';
@@ -152,8 +153,7 @@ export class DocumentLoader {
       // Compute initial scale
       this._ctx.isFitMode = true;
       const fitScale = await this._ctx.renderer.computeFitScale(this._ctx.ui.container.clientWidth);
-      const isMobile = window.innerWidth <= 640;
-      const scale = isMobile ? Math.max(fitScale, 0.65) : fitScale;
+      const scale = openingScale(fitScale);
       this._ctx.setZoom(scale);
 
       // BUG-38: guard against empty pages after restore
@@ -380,8 +380,7 @@ export class DocumentLoader {
       (document.getElementById('emptyState') as HTMLElement).style.display = 'none';
       this._ctx.isFitMode = true;
       const fitScale = await this._ctx.renderer.computeFitScale(this._ctx.ui.container.clientWidth);
-      const isMobile = window.innerWidth <= 640;
-      await this._ctx.applyZoom(isMobile ? Math.max(fitScale, 0.65) : fitScale);
+      await this._ctx.applyZoom(openingScale(fitScale));
       this._ctx.enableUI();
       this._ctx.enableFileMenuDocItems();
       this._ctx.ui.pageThumbnailContainer.style.display = '';

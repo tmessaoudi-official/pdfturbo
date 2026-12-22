@@ -17,7 +17,7 @@
  * replaces each literal `import.meta.env.VITE_FEATURE_*` at build.
  */
 
-export type FeatureKey = 'trueEdit' | 'searchableOcr' | 'eSign' | 'flatten' | 'xfdf' | 'bates' | 'crop' | 'compress' | 'signers' | 'textDecor' | 'docxEdit' | 'phonePad';
+export type FeatureKey = 'trueEdit' | 'searchableOcr' | 'eSign' | 'flatten' | 'xfdf' | 'bates' | 'crop' | 'compress' | 'signers' | 'textDecor' | 'docxEdit' | 'phonePad' | 'phoneUi';
 
 const OFF = new Set(['false', '0', 'off', 'no']);
 const ON = new Set(['true', '1', 'on', 'yes']);
@@ -36,6 +36,7 @@ function envFlag(feature: FeatureKey): string | undefined {
     case 'textDecor': return import.meta.env.VITE_FEATURE_TEXT_DECOR;
     case 'docxEdit': return import.meta.env.VITE_FEATURE_DOCX_EDIT;
     case 'phonePad': return import.meta.env.VITE_FEATURE_PHONE_PAD;
+    case 'phoneUi': return import.meta.env.VITE_FEATURE_PHONE_UI;
   }
 }
 

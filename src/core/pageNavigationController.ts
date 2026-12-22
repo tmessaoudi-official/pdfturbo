@@ -1,6 +1,8 @@
 import type { PDFElement } from '../elements/annotationElement';
 
 export interface IPageNavigationContext {
+  /** Phone layout: fit the page shown now, whose shape a rotation or a delete may have changed. Undefined: nothing to do. */
+  refitAfterPageChange(): Promise<void> | undefined;
   renderCurrentPage(): Promise<void>;
   renderThumbnails(): Promise<void>;
   updateActiveThumbnail(): void;
@@ -27,6 +29,8 @@ export class PageNavigationController {
     try {
       do {
         this._rerunRequested = false;
+        const refit = this._ctx.refitAfterPageChange();
+        if (refit) await refit; // no extra tick on the desktop, where this never refits
         await this._ctx.renderCurrentPage();
         await this._ctx.renderThumbnails();
         this._ctx.updateActiveThumbnail();

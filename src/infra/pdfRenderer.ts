@@ -5,6 +5,7 @@ import type { DocumentModel } from '../core/documentModel';
 // worker chunk and return its URL — needed to polyfill Math.sumPrecise in the worker scope.
 import pdfjsWorkerShimUrl from '../utils/pdf-worker-shim?worker&url';
 import { pointViewport } from '../utils/pointViewport';
+import { fitGutter } from '../utils/compactViewport';
 import { withPdfjsAssets } from '../utils/pdfjsParams';
 
 // Worker shim polyfills Math.sumPrecise before pdfjs worker code, ensuring correct font
@@ -64,14 +65,14 @@ export class PDFRenderer {
     if (model?.currentPage) {
       const docPage = model.currentPage;
       if (docPage.sourcePdfId === 'blank' && docPage.blankWidth) {
-        return Promise.resolve(Math.max(0.25, (containerWidth - 40) / docPage.blankWidth));
+        return Promise.resolve(Math.max(0.25, (containerWidth - fitGutter()) / docPage.blankWidth));
       }
       const src = model.sourcePdfs.get(docPage.sourcePdfId);
       if (src) {
         return src.doc.getPage(docPage.sourcePageNum).then((page: PDFPageProxy) => {
           const effectiveRotation = (page.rotate + (docPage.rotation ?? 0)) % 360;
           const vp = pointViewport(page, { scale: 1, rotation: effectiveRotation });
-          return Math.max(0.25, (containerWidth - 40) / vp.width);
+          return Math.max(0.25, (containerWidth - fitGutter()) / vp.width);
         });
       }
     }
@@ -80,7 +81,7 @@ export class PDFRenderer {
     if (!doc) return Promise.resolve(1.0);
     return doc.getPage(1).then((page: PDFPageProxy) => {
       const vp = pointViewport(page, { scale: 1 });
-      return Math.max(0.25, (containerWidth - 40) / vp.width);
+      return Math.max(0.25, (containerWidth - fitGutter()) / vp.width);
     });
   }
 

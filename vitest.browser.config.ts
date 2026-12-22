@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import { playwright } from '@vitest/browser-playwright';
 import { browserLaunchOptions } from './scripts/cloud-env.mjs';
+import { pdfjsAlias } from './scripts/pdfjs-legacy.mjs';
 
 // Real-browser regression harness (Stage 0 of the 2026-06-14 QA-fix plan).
 //
@@ -17,6 +18,7 @@ import { browserLaunchOptions } from './scripts/cloud-env.mjs';
 //
 // Run with: npm run test:browser
 export default defineConfig({
+  resolve: { alias: pdfjsAlias },
   // Pre-bundle deps that the app imports dynamically (docx is a lazy ~395 KB
   // chunk; fflate is used by tests to unzip the DOCX). Without this, Vite
   // discovers them mid-run and re-optimizes, which aborts the in-flight dynamic
@@ -55,7 +57,7 @@ export default defineConfig({
   // tests/browser/pad-page and src/utils/qrCanvas; listed so a late discovery cannot reload mid-suite.
   optimizeDeps: {
     include: ['docx', 'fflate', 'node-forge', 'tesseract.js', '@pdf-lib/fontkit', '@cantoo/pdf-lib',
-      'pdfjs-dist/build/pdf.worker.min.mjs', 'zxing-wasm/reader', 'qrcode-generator'],
+      'pdfjs-dist/legacy/build/pdf.mjs', 'pdfjs-dist/legacy/build/pdf.worker.min.mjs', 'zxing-wasm/reader', 'qrcode-generator'],
   },
   test: {
     include: ['tests/browser/**/*.browser.test.ts'],

@@ -80,6 +80,7 @@ import { CanvasClickRouter } from './canvasClickRouter';
 import type { ToolMode } from '../types/tools';
 import { inheritViewerVerdict } from '../utils/viewerVerdict';
 import { pointViewport } from '../utils/pointViewport';
+import { isPhoneUi, openingScale } from '../utils/compactViewport';
 import { withPdfjsAssets } from '../utils/pdfjsParams';
 
 export type { ToolMode } from '../types/tools';
@@ -450,6 +451,7 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
   }
 
   private _showPrivacyToastOnce(): void {
+    if (isPhoneUi()) return; // the phone's start screen says it in words that stay
     const KEY = 'pdfturbo_privacy_toast_shown';
     if (sessionStorage.getItem(KEY)) return;
     sessionStorage.setItem(KEY, '1');
@@ -506,6 +508,17 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
   _replaceCurrentMatch(): void { this._findBarController.replaceCurrent(); }
   _replaceAllMatches(): void { this._findBarController.replaceAll(); }
 
+  private async _applyFitScale(): Promise<void> {
+    const fitScale = await this.renderer.computeFitScale(this.containerWidth);
+    this.zoomScale = openingScale(fitScale);
+    this.renderer.setScale(this.zoomScale);
+    this.setZoomDisplay(Math.round(this.zoomScale * 100) + '%');
+  }
+
+  refitAfterPageChange(): Promise<void> | undefined {
+    return isPhoneUi() && this._isFitMode && this.documentModel.pageCount ? this._applyFitScale() : undefined;
+  }
+
   // G13 — switch the displayed page to a cross-page search match WITHOUT touching
   // the active search results/index (unlike goToPageIndex, which clears + re-runs
   // the search). Mirrors only the render half of page navigation.
@@ -514,13 +527,7 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
     if (idx < 0 || idx === this.documentModel.currentPageIndex) return;
     this.documentModel.currentPageIndex = idx;
     this.selectElement(null);
-    if (this._isFitMode) {
-      const fitScale = await this.renderer.computeFitScale(this.containerWidth);
-      const isMobile = window.innerWidth <= 640;
-      this.zoomScale = isMobile ? Math.max(fitScale, 0.65) : fitScale;
-      this.renderer.setScale(this.zoomScale);
-      this.setZoomDisplay(Math.round(this.zoomScale * 100) + '%');
-    }
+    if (this._isFitMode) await this._applyFitScale();
     await this.renderCurrentPage();
     this.updateActiveThumbnail();
     this.updatePageInfo();

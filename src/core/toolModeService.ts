@@ -1,5 +1,6 @@
 import type { ToolMode } from '../types/tools';
 import type { IErrorReporter } from '../contracts/errorReporter';
+import { isPhoneUi } from '../utils/compactViewport';
 
 export interface IToolModeContext {
   mode: ToolMode;
@@ -84,7 +85,8 @@ export class ToolModeService {
     }
     if (!PLACEMENT_MODES.includes(mode)) ctx.hidePlacementGhost();
     const hintKey = mode === 'select' ? undefined : MODE_HINT_KEYS[mode];
-    if (hintKey) ctx.reportError.info(hintKey);
+    // The phone keeps its own, touch-worded hint on screen for as long as the tool is on (PhoneShell's chip).
+    if (hintKey && !isPhoneUi()) ctx.reportError.info(hintKey);
     else ctx.clearToast();
   }
 
