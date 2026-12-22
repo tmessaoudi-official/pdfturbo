@@ -115,6 +115,16 @@ export class UndoRedoController {
     }
   }
 
+  /** The document is being left: an edit still inside its idle must not become the first undo step of the next one. */
+  dropPendingEdits(): void {
+    clearTimeout(this._textChangeTimer ?? undefined);
+    clearTimeout(this._formChangeTimer ?? undefined);
+    this._textChangeTimer = this._formChangeTimer = null;
+    this._pendingTextElementId = this._pendingTextBefore = null;
+    this._pendingFormKey = this._pendingFormSrcId = this._pendingFormField = null;
+    this._pendingFormBefore = this._pendingFormAfter = null;
+  }
+
   undo(): void {
     this._flushPendingTextEdit();
     this._flushPendingFormEdit();

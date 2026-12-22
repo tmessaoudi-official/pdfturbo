@@ -361,3 +361,29 @@ describe('UndoRedoController: a render that fails after the change is reported',
     await vi.waitFor(() => expect(ctx.reportError.error).toHaveBeenCalledWith(key, lost));
   });
 });
+
+// ── dropPendingEdits ───────────────────────────────────────────────────────
+
+describe('UndoRedoController.dropPendingEdits', () => {
+  it('a form value and a text still inside the idle are never recorded, nor saved', () => {
+    vi.useFakeTimers();
+    const te = new TextElement(0, 0, 'p1');
+    const ctx = makeCtx();
+    ctx.elements.push(te);
+    const ctrl = new UndoRedoController(ctx);
+    ctrl.handleFormInput('src', 'ssn', '123');
+    ctrl.handleTextInput(te, { value: 'typed' } as HTMLInputElement);
+    ctrl.dropPendingEdits();
+    vi.advanceTimersByTime(1000);
+    ctrl.undo();
+    expect(ctx.historyManager.canRedo()).toBe(false);
+    expect(ctx.autosave).not.toHaveBeenCalled();
+    // The same field edited afterwards starts from its new "before".
+    ctx.formValues.src.ssn = '9';
+    ctrl.handleFormInput('src', 'ssn', '98');
+    vi.advanceTimersByTime(500);
+    ctrl.undo();
+    expect(ctx.formValues.src.ssn).toBe('9');
+    vi.useRealTimers();
+  });
+});

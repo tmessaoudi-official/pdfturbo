@@ -79,6 +79,41 @@ describe('closing a document', () => {
   }
 });
 
+describe('closing a document within half a second of an edit', () => {
+  // Typing becomes an undo step after a 500 ms idle, and that idle ran on: the value of the closed document became the
+  // first step of the next one, and undo then redo wrote it back.
+  it('leaves no undo step, so undo and redo cannot bring the typed value into the next document', async () => {
+    await app._loadDocumentFiles([pdfFile(await formPdf(), 'form.pdf')]);
+    typeInto(field() as HTMLInputElement, SSN);
+    app._closeDocument();
+    await new Promise(r => { setTimeout(r, 700); });
+    expect(app.historyManager.canUndo()).toBe(false);
+    app._insertBlankPage();
+    app.undo(); app.undo(); app.redo(); app.redo();
+    const next = await savedWhen('the new session to be saved', s => s.pages.length === 1);
+    expect(JSON.stringify(next.formValues ?? {})).not.toContain(SSN);
+  });
+});
+
+describe('closing a document that has a Lock PDF password', () => {
+  for (const [name, close] of [['Close', () => app._closeDocument()], ['Reset session', () => app._clearSave()]] as const) {
+    it(`${name} forgets the password and says so`, async () => {
+      await app._loadDocumentFiles([pdfFile(await plainPdf(), 'a.pdf')]);
+      byId<HTMLInputElement>('lockUserPassword').value = PASSWORD;
+      byId('lockPdfApplyBtn').click();
+      close();
+      expect(app.exportPassword).toBeNull();
+      expect(byId('toast').textContent).toContain('Password lock removed');
+    });
+  }
+
+  it('control: without a lock, the message is about the document', async () => {
+    await app._loadDocumentFiles([pdfFile(await plainPdf(), 'a.pdf')]);
+    app._closeDocument();
+    expect(byId('toast').textContent).toContain('Document closed');
+  });
+});
+
 describe('opening a document over another', () => {
   it('does not carry the first one\'s ink into the new session', async () => {
     await app._loadDocumentFiles([pdfFile(await plainPdf(), 'a.pdf')]);

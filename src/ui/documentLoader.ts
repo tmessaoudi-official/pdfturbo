@@ -35,7 +35,8 @@ export interface IDocumentLoaderContext {
   setIsLoading(v: boolean): void;
   // Document model lifecycle
   readonly documentModel: DocumentModel;
-  resetDocumentModel(): void;
+  /** Drops the model; true when a Lock PDF password went with it. */
+  resetDocumentModel(): boolean;
   // Mutable state
   readonly elements: PDFElement[];
   setFormValues(v: Record<string, Record<string, string>>): void;
@@ -111,10 +112,11 @@ export class DocumentLoader {
   /**
    * Forget everything that belongs to the document on screen. The ONE list for a close, an open over another document and a
    * failed restore: each used to carry its own, and what one missed — typed form values, ink — stayed in the page and was
-   * written into the next saved session.
+   * written into the next saved session. Returns whether a Lock PDF password went with it: the next file is saved without
+   * one, so every caller that dropped one says so (`toast.pdfLockRemoved`), as a warning.
    */
-  private _discardDocument(): void {
-    this._ctx.resetDocumentModel();
+  private _discardDocument(): boolean {
+    const lockDropped = this._ctx.resetDocumentModel();
     this._ctx.elements.splice(0);
     this._ctx.setFormValues({});
     this._ctx.setWarnedUnsupportedFields(false);
@@ -124,6 +126,7 @@ export class DocumentLoader {
     this._ctx.inkLayer.clearAll();
     this._ctx.historyManager.clear();
     this._ctx.setSelectedElement(null);
+    return lockDropped;
   }
 
   /**
@@ -232,7 +235,7 @@ export class DocumentLoader {
       restoreProg.failed();
       // BUG-19: reset to clean state on partial restore failure
       this._ctx.reportError.silent(err, '_restoreSession');
-      this._discardDocument();
+      if (this._discardDocument()) this._ctx.reportError.warn('toast.pdfLockRemoved');
       this._ctx.clearThumbnailPanel();
       this._ctx.reportError.error('toast.sessionRestoreFailed', err);
     } finally {
@@ -240,10 +243,7 @@ export class DocumentLoader {
     }
   }
 
-  clearSave(): void {
-    this.closeDocument();
-    this._ctx.reportError.info('toast.sessionCleared');
-  }
+  clearSave(): void { this._close('toast.sessionCleared'); }
 
   private _promptPassword(isRetry = false): Promise<string | null> {
     return new Promise<string | null>((resolve) => {
@@ -265,9 +265,11 @@ export class DocumentLoader {
     modal.style.display = 'flex';
   }
 
-  closeDocument(): void {
+  closeDocument(): void { this._close('toast.documentClosed'); }
+
+  private _close(doneKey: string): void {
     clearState().catch(() => {});
-    this._discardDocument();
+    const lockDropped = this._discardDocument();
     this._ctx.setClipboard(null);
     this._ctx.updateCopyPasteBtns();
     this._ctx.clearThumbnailPanel();
@@ -285,7 +287,9 @@ export class DocumentLoader {
     (document.getElementById('emptyState') as HTMLElement).style.display = 'flex';
     this._ctx.disableFileMenuDocItems();
     this._ctx.rebuildElementLayer(); // clear annotation DOM nodes after model is reset
-    this._ctx.reportError.info('toast.documentClosed');
+    this._ctx.reportError.info(doneKey);
+    // Last, so that it is the one read: the empty screen shows the close, nothing else shows that the lock is gone.
+    if (lockDropped) this._ctx.reportError.warn('toast.pdfLockRemoved');
   }
 
   async imagesToPdf(imageFiles: File[]): Promise<{ bytes: Uint8Array; name: string }> {
@@ -385,7 +389,7 @@ export class DocumentLoader {
       }
 
       // Reset state for new document
-      this._discardDocument();
+      if (this._discardDocument()) this._ctx.reportError.warn('toast.pdfLockRemoved');
       this._ctx.setCurrentFilename(file.name);
 
       // Re-init thumbnail panel with new model

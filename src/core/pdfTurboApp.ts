@@ -300,7 +300,8 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
   // ── IDocumentLoaderContext accessors ──────────────────────────────────────
   get isLoading(): boolean { return this._isLoading; }
   setIsLoading(v: boolean): void { this._isLoading = v; }
-  resetDocumentModel(): void {
+  /** @returns whether a Lock PDF password was dropped with the document — the caller tells the user. */
+  resetDocumentModel(): boolean {
     // QUAL-1: release the dropped model's pdf.js documents — one worker transport each, leaked
     // for the rest of the session before. The epoch advance and the renderer's model switch come
     // FIRST: they are what let a render or page read still in flight on a released document
@@ -315,12 +316,12 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
     for (const doc of dropped.heldDocuments()) _destroyDoc(doc);
     // A Lock PDF password belongs to the document it was set for: kept, it encrypted the next one with a password nobody
     // was told about. One set before any document was open is for the first one opened, so it stays.
-    if (dropped.pageCount && this._exportPassword) {
-      this._exportPassword = null;
-      this._errorReporter.info('toast.pdfLockRemoved');
-    }
+    const lockDropped = dropped.pageCount > 0 && this._exportPassword !== null;
+    if (lockDropped) this._exportPassword = null;
+    this._undoRedoController.dropPendingEdits();
     this._formattingService.cancelPainter();
     this.ui.formatPainterBtn.classList.remove('btn-active-fmt');
+    return lockDropped;
   }
   setFormValues(v: Record<string, Record<string, string>>): void { this._formValues = v; }
   setWarnedUnsupportedFields(v: boolean): void { this._warnedUnsupportedFields = v; }

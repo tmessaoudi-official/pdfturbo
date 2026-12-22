@@ -248,6 +248,7 @@ describe('resetDocumentModel releases the documents it drops (QUAL-1)', () => {
       documentModel: old,
       renderer: { setModel: vi.fn((m: DocumentModel) => { log.push(m === old ? 'setModel old' : 'setModel new'); }) },
       _formattingService: { cancelPainter: vi.fn() },
+      _undoRedoController: { dropPendingEdits: vi.fn() },
       uiController: { refs: { formatPainterBtn: document.createElement('button') } },
       _formFieldGen: 0,
     });
