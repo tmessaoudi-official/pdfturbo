@@ -3,7 +3,7 @@
 A client-side PDF editor that runs **100% in the browser** — no backend, nothing uploaded.
 TypeScript + Vite + PWA. Localised in English, French, and Arabic (with full RTL).
 
-_Last updated: 2026-11-16 · Version 1.1.0_
+_Last updated: 2026-12-22 · Version 1.1.0_
 
 ---
 
@@ -13,6 +13,8 @@ _Last updated: 2026-11-16 · Version 1.1.0_
   is re-granted by you on the first open of a session; a **Clear recent files** control forgets them); the
   ordinary file input elsewhere
 - Page thumbnails strip: navigate, reorder (drag), rotate, delete; per-page export
+- **Phone layout** — the page gets most of the screen; one bar for menu, undo and save, one for the tools, page actions in a
+  labelled list, controls of at least 44 px, upright or sideways; the Word editor too
 - Zoom in/out, fit-to-width (auto re-fit on resize), pinch-to-zoom (mobile), Ctrl+Wheel (desktop)
 - Text search with highlighted matches (RTL/Arabic-aware), and "add highlight" on a match
 - Session persistence (IndexedDB) with restore-or-start-fresh on reload

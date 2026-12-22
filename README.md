@@ -34,6 +34,7 @@ A GitHub Actions workflow (`.github/workflows/deploy.yml`) handles deployment au
 ## Features
 
 - Upload any PDF, fill form fields, annotate, sign, and export
+- **Phone layout** — the page gets most of the screen, tools in one bar, finger-sized controls; installable
 - **Text tool** — place editable text boxes with font/size/bold/italic/color controls
 - **Edit PDF text** — click any word in the PDF to overlay and edit it in place
 - **Shapes** — arrow, rectangle, ellipse, freehand draw. A filled shape drawn over text **does not hide

@@ -225,7 +225,9 @@ resolves a `w:vMerge restart`+`continue` run→rowspan on the restart cell, **dr
 cells** (`colCursor` sums gridSpans so a `continue` matches the restart open at the same start column). The PM bridge
 (`docxProseMirror.ts` `cellToNode`/`cellOf`) passes colspan/rowspan through the `table_cell` attrs. Toolbar adds
 **Merge cells**/**Split cell** (`mergeCells`/`splitCell`; data-act = command name; `disabled` mirrors the command's
-own applicability — probed via `cmd(view.state)` with no dispatch). `writeTable` now has THREE paths: simple table →
+own applicability — probed via `cmd(view.state)` with no dispatch). `writeTable` [2026-12-22: this section is history from here to the next bold title: the three paths and
+`reconcileMergedContent`, `rebuildMergedTable`, `gridSignature`, `makeMergeCell` and `sumColspans` are gone; see § "A save writes
+only what the user changed"] now has THREE paths: simple table →
 the 3b path (byte-identical for non-structural); **merged table, layout UNCHANGED** → `reconcileMergedContent`
 (content-only, merge structure verbatim — cells line up 1:1 because parse drops continuations identically); **merged
 table, layout CHANGED** (a merge/split, detected by `gridSignature` divergence) → `rebuildMergedTable`. The rebuild
@@ -522,3 +524,6 @@ Live eyes-on: `qa-shots/b-drag/{dragging,drop-indicator}.png`.
   A link paragraph is drawn as its words, unstyled, and does not break the list count.
 - Open: a paragraph holding a picture AND words (or two pictures) shows and exports only its first picture.
 - Guards: tests/docx/docxTablePaste.test.ts, tests/docx/docxSaveSeen.test.ts, tests/browser/docx-to-pdf.browser.test.ts.
+- Two cells split from one carry the same `src`: the first takes the source element, the second is NEW and its content must be
+  written even when it equals the baseline (`restructure`, `own`). Otherwise an empty one is saved without a `w:p`, which Word
+  calls damaged.

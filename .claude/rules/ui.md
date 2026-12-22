@@ -639,8 +639,8 @@ toolbars with 14 px page buttons.
   change the installability and older-browser checks fail, and no phone run gets past the start screen.
 - Desktop proof: 10 states at 1280 px (en, ar) pixel-compared before/after; 8 identical, the 2 with a new text box
   differ by the two fixes in the CHANGELOG only.
-- **Bounds:** emulated phones (Chromium), never a real one; no Safari run; the canvas is still drawn at CSS pixels, so
-  text is soft on a dense screen until step 5.
+- **Bounds:** emulated phones (Chromium), never a real one; no Safari run. The Word editor was left out until 2026-12-22 (28 px
+  buttons, under half the screen for its text): the phone pass now opens it, so a dialog the menu offers is measured too.
 
 ### The sweep's own three false greens — it now fails closed (whole-app audit, 2026-12-22)
 

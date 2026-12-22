@@ -2,7 +2,7 @@
 name: pdf-qa-sweep
 description: Exhaustive systematic QA on the real PDFturbo app in a real browser — boot, load a PDF, exercise every reachable control, collect console/network errors, run axe-core WCAG checks, screenshot everything. Use before a release, after any change to the editor/export/UI surface, or when a defect is reported that the test suites do not reproduce. Not a substitute for the vitest suites; it answers "does the product work?" rather than "does this unit work?".
 user-invocable: true
-args: "[--allow-destructive] [--require-sw] [--only <substr>] [--depth N] [--max-clicks N] [--no-a11y] [--no-scenarios] [--scenario <name>] [--fixture <pdf>] [--url <url>] [--out <dir>]"
+args: "[--allow-destructive] [--require-sw] [--only <substr>] [--depth N] [--max-clicks N] [--no-a11y] [--no-scenarios] [--scenario <name>] [--no-phone | --phone-only] [--fixture <pdf>] [--url <url>] [--out <dir>]"
 ---
 
 ## --help
@@ -14,6 +14,7 @@ args: "[--allow-destructive] [--require-sw] [--only <substr>] [--depth N] [--max
 >
 > Usage: /pdf-qa-sweep [--allow-destructive] [--require-sw] [--only <substr>] [--depth N]
 >                  [--max-clicks N] [--no-a11y] [--no-scenarios] [--scenario <name>]
+>                  [--no-phone | --phone-only]
 >                  [--fixture <pdf>] [--url <url>] [--out <dir>]
 >
 >   --allow-destructive  include delete/remove/reset/redact/flatten/compress controls
@@ -24,6 +25,7 @@ args: "[--allow-destructive] [--require-sw] [--only <substr>] [--depth N] [--max
 >   --no-a11y            skip the axe-core WCAG 2.1 AA pass
 >   --no-scenarios       skip the workflow scenarios
 >   --scenario <name>    run only the scenarios whose name contains <name>
+>   --no-phone           skip the phone screens; --phone-only runs them alone (~20 s)
 >   --fixture <pdf>      document to load (default tests/fixtures/qa-imagetext.pdf)
 >   --url <url>          default http://localhost:5173/pdfturbo/
 >   --out <dir>          report directory (default var/claude/qa-sweep/<stamp>)
@@ -112,7 +114,8 @@ The driver reports facts. You decide what they mean.
    DOCX/MD/XFDF export buttons are **never clicked**, because `modalBinder.ts` registers the export flyout with
    `closeWhen: 'any-click'`, so the app shuts it the moment the first item is used. Four ways of
    re-opening it per child were built and measured; every one lost coverage overall, and the numbers
-   are in `exercise()` so nobody repeats them blindly. Reaching those controls is open work.
+   are in `exercise()` so nobody repeats them blindly. The CRAWL still cannot reach them; since 2026-12-21 the workflow
+   scenarios click them instead.
 4. **A `PASS` is not evidence of REACHABILITY.** Playwright scrolls programmatically to click, so it
    reports PASS on a control a finger cannot reach — measured 2026-08-04, the crop-margin ✓ button sat
    outside a 375px viewport with `elementFromPoint` at its own centre returning null, and the sweep

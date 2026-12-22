@@ -10,7 +10,8 @@ All notable changes to PDFturbo are documented here. This project follows
   it, upright, on its side and after a rotation. One bar at the top holds the menu, the file name, undo, redo and Save;
   one bar at the bottom holds the tools, with their names; everything else opens in a sheet. Page actions (rotate,
   move, save, delete) are a labelled list under each page's picture, no longer tiny buttons on top of it. Every control
-  is at least 44 px. The desktop layout is unchanged. Large touch tablets keep the desktop layout with finger-sized
+  is at least 44 px, in the Word editor too, which now fills the screen and keeps its text above the keyboard. The
+  desktop layout is unchanged. Large touch tablets keep the desktop layout with finger-sized
   buttons.
 - **Installable.** The app now has real icons, so Chrome and Edge offer to install it, and an *Install the app* entry; an
   iPhone gets the steps, since Safari has no install button.
@@ -30,12 +31,14 @@ All notable changes to PDFturbo are documented here. This project follows
 ### Security
 - **A redaction now covers its content on every page**, including pages whose own content is damaged: there the box could
   be drawn elsewhere or not at all, and the content was saved in clear. That includes form values and annotations
-  flattened into the page. If a redaction cannot be applied, nothing is saved and a message says so.
+  flattened into the page, and a form field whose file names another page as its own: its typed value was printed there. If a redaction cannot be applied, nothing is saved and a message says so.
 - Word and Markdown exports leave out a link that a redaction covers; the words around it used to keep the full address.
 - An annotation made in another program no longer shows over a redaction in the exported page.
 - *Sanitize* removes the position, owner, device and editing data stored inside photos without changing the picture,
   finds scripts, program launches and links to other files wherever they are in the document, and cuts the remote
   address of media clips and external images.
+- A form field the file marks as hidden, or puts on a layer that is off, stays unseen when the form is flattened into the
+  page; typing in any other field used to print it.
 - Text you edit or delete no longer survives in the hidden copy kept for screen readers.
 - A document with a *Lock PDF* password stays locked when it is closed, or another is opened, while it is being saved;
   the password no longer applies to the next document. A locked document is not signed: the signed file used to be
@@ -59,7 +62,8 @@ All notable changes to PDFturbo are documented here. This project follows
   size, font and colour work during the edit, on a phone too; and the replacement box lands on the text on cropped and
   rotated pages. *Find* sees the new text and marks the right place on rotated pages.
 - **The exported PDF is closer to the editor**: watermark tilt and spacing, shape borders and arrow heads, underline and
-  background of rotated text boxes, phone photos the way round you see them, long notes inside their box, and what you add
+  background of rotated text boxes, phone photos the way round you see them, long notes inside their box (what does not fit is cut,
+  and a message says so), and what you add
   to a page with broken content. Links with a parenthesis or an accent open the right page.
 - **Arabic in exports**: numbers and brackets are in the right order, text boxes keep their alignment and look, and notes,
   captions, watermarks, page stamps and form values are drawn instead of question marks. A character that cannot be drawn
@@ -71,7 +75,7 @@ All notable changes to PDFturbo are documented here. This project follows
   emptied box, covers moves made with the arrow keys, and no longer leaves a page that cannot be drawn. An empty text
   box leaves no step and no trace.
 - **Pages**: *Rotate left* and *Rotate right* turn the way they say, blank pages can be rotated and exported alone, thumbnails
-  follow every change, deleting an earlier page keeps you where you were, and a page you just left no longer covers a blank one.
+  follow everything you draw, write or redact, deleting an earlier page keeps you where you were, and a page you just left no longer covers a blank one.
 - Resizing a turned box: the corner you drag stays under the pointer, the opposite one stays where it is, and the box stops
   at the page edge.
 - *Extract pages* names the part of the list it cannot read, such as the "x" in "1, x, 3", and waits for you to correct it.

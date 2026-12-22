@@ -237,7 +237,9 @@ rather than links, since the app is a single page. Baseline (default flags): 142
 and CI drives a throwaway browser on a fixture; without it the gate skipped 44 controls including
 redaction and flatten. That run measured 145 checks / 107 pass / 0 fail on 2026-07-31 and 151 / 114 / 0
 at the 2026-09-13 round-10 gate — read the report's own summary line rather than citing either.
-Before the crawl it runs a **phone pad pass** (phone-signature-pad 5c): on a built app the
+Before the crawl it runs the **phone screens** (`scripts/qa-phone-pass.mjs`, 2026-12-21: four emulated phones by touch,
+44 px targets, page and Word editor areas, axe, installability, an older browser; `--phone-only` runs them alone in ~20 s,
+`--no-phone` leaves them out) and a **phone pad pass** (phone-signature-pad 5c): on a built app the
 service worker controls `pad.html`, `pad.html` is absent from the precache, the pad (not the editor) renders and draws a
 QR, and axe passes on the draw view and on the QR view (panel round 4 K2); on a dev server the worker checks are SKIP — `.claude/rules/toolchain.md` § "PWA is `registerType: 'prompt'`".
 **CI also passes `--require-sw`** (milestone panel round 1, 2026-11-11): with it a missing built worker is a FAIL,
@@ -345,7 +347,7 @@ locales/                    # en.json / fr.json / ar.json — MUST stay key-iden
 - **ui** — the app shell: open/save, storage, modes, pointer and click routing, a11y, thumbnails, watermark, the QA sweep, releasing a closed document, insert-pages redo, Label in Name, the placement ghost over dialogs, the privacy page's storage list (17) → `.claude/rules/ui.md` (loads when you read `src/ui/**`, `src/core/**` …).
 - **ocr** — OCR engine, CSP and assets, the OCR redaction burn read before the render (2) → `.claude/rules/ocr.md` (loads when you read `src/ocr/**`, `src/handlers/ocrHandler.ts`).
 - **toolchain** — dependencies and upgrades, vitest, CI flakiness, i18n, the PWA, the Claude bundle, the historical cloud-container browser recipe, pdfjs-dist ~6.5.438 since 2026-11-14 (was held at ~6.3.289), `core.fileMode=false` and the exec bit (12) → `.claude/rules/toolchain.md` (loads when you read `package.json`, `vite.config.ts` …).
-- **audit-gate** — the deploy-blocking `npm audit` gate, its expiring-exemption list and the seven occurrences (1) → `.claude/rules/audit-gate.md` (loads when you read `scripts/audit-gate*`, `package.json` …).
+- **audit-gate** — the deploy-blocking `npm audit` gate, its expiring-exemption list and its occurrences (1) → `.claude/rules/audit-gate.md` (loads when you read `scripts/audit-gate*`, `package.json` …).
 - **conventions** — repo-wide conventions: base path, jsdom tests, the one PDF write library, private methods, the architecture ratchet, rect frame brands, cloud sessions push a harness branch (7) → `.claude/rules/conventions.md` (loads at session start).
 
 **Intake rule:** a new entry goes into the matching `.claude/rules/<area>.md`, not here; a path-scoped rules file past ~300 lines is split again or pruned (~150 for an unscoped one). Cite by section heading plus a quoted phrase, never a line number. 8 files exceed that cap (measured 2026-11-30: `redaction.md` 1508, `flow-export.md` 905, `export.md` 812, `toolchain.md` 682, `ui.md` 609, `docx-edit.md` 449, `signing.md` 568, `arabic-rtl.md` 374 lines) — six at birth, where single entries ran 200–400 lines and a verbatim move could not cut them, and `arabic-rtl.md` and `signing.md` crossed it since. They are the first candidates for a prune with the developer (`/rules-split`).
@@ -430,7 +432,7 @@ Where each entry went (a `CLAUDE.md § "<heading>"` citation elsewhere resolves 
 - § "RTL brackets and list markers in the Arabic overlay — limits row 25, D17 (2026-09-27)" → `arabic-rtl.md`
 - § "Tashkeel placed by GPOS in the Arabic overlay — limits row 25, C19 (2026-09-27)" → `arabic-rtl.md`
 - § "Approval caption + guided Signers panel (F-D D1/D2)" → `signing.md`
-- § "Git & CI" "Supply chain (#37)" (the audit occurrences — six when moved 2026-10-17, seven since 2026-11-10) → `audit-gate.md`
+- § "Git & CI" "Supply chain (#37)" (the audit occurrences — six when moved 2026-10-17) → `audit-gate.md`
 - § "Commands" "Running `npm run test:browser` in the Claude cloud container" (moved 2026-10-17) → `toolchain.md`
 - § "Per-page crop (#G23)" → `crop.md`
 - § "Crop HIDES, redaction REMOVES — and the obvious check gives a false negative (2026-08-04)" → `crop.md`
@@ -460,7 +462,7 @@ Where each entry went (a `CLAUDE.md § "<heading>"` citation elsewhere resolves 
   plus an expiring-exemption list, empty since 2026-11-10) runs first in CI and is **deploy-blocking**; keep it on. The `overrides`
   block in `package.json` (`brace-expansion`, `fast-uri`, `glob`, `source-map-js`; `undici` left it 2026-11-10) is a LIVING pin:
   re-audit before every push, never with `--offline` (a false green), and never widen
-  `scripts/audit-gate-allowlist.json` for convenience. The seven occurrences and the former exemption's evidence:
+  `scripts/audit-gate-allowlist.json` for convenience. The occurrences and the former exemption's evidence:
   `.claude/rules/audit-gate.md`. OCR traineddata stays SHA-256-pinned (`scripts/prepare-ocr-assets.mjs`);
   no other remote assets are fetched at build.
 - **Pre-push gate**: `.githooks/pre-push` (auto-installed via the `prepare` script →
