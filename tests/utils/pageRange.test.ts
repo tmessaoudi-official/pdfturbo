@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { parsePageRange } from '../../src/utils/pageRange';
+import en from '../../locales/en.json';
+import fr from '../../locales/fr.json';
+import ar from '../../locales/ar.json';
 
 describe('parsePageRange', () => {
   it('parses a mix of ranges and singles (1-based) into sorted 0-based indices', () => {
@@ -23,6 +26,18 @@ describe('parsePageRange', () => {
   it('ignores invalid tokens and tolerates whitespace', () => {
     expect(parsePageRange('1,abc,,4', 10)).toEqual([0, 3]);
     expect(parsePageRange(' 2 - 4 , 6 ', 10)).toEqual([1, 2, 3, 5]);
+  });
+
+  it.each(Object.entries({ en, fr, ar }))('accepts the example the %s dialog shows', (_lang, locale) => {
+    const example = locale.modal.extractPages.placeholder.replace(/^\D+/, ''); // without its "e.g."
+    expect(parsePageRange(example, 20)).toEqual([0, 1, 2, 4, 7, 8, 9]);
+  });
+
+  it('takes Arabic commas, semicolons and digits, alone or mixed with Latin ones', () => {
+    expect(parsePageRange('1-3, 5، 8', 10)).toEqual([0, 1, 2, 4, 7]);
+    expect(parsePageRange('1; 3؛ 5', 10)).toEqual([0, 2, 4]);
+    expect(parsePageRange('١-٣، ١٠', 10)).toEqual([0, 1, 2, 9]);
+    expect(parsePageRange('۴-۶', 10)).toEqual([3, 4, 5]);
   });
 
   it('returns [] for empty or all-invalid input', () => {
