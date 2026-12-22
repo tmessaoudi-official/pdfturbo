@@ -39,7 +39,7 @@ export interface BuildPageCtx {
   userRot: number;
   sourceRot: number;
   watermark: WatermarkSettings;
-  inkLayer: InkLayer;
+  inkLayer: Pick<InkLayer, 'getStrokes'>;
   reportError: IErrorReporter;
   /** #61 Bates / page-number stamp; omitted or disabled = no stamp. */
   bates?: BatesSettings;
@@ -231,7 +231,7 @@ export function mapLinkRectToRaster(
 // ── Ink layer helper ─────────────────────────────────────────────────────────
 
 export function renderInkForExport(
-  inkLayer: InkLayer,
+  inkLayer: Pick<InkLayer, 'getStrokes'>,
   pageId: string,
   W_orig: number,
   H_orig: number,
@@ -673,7 +673,7 @@ export async function rasterizePageWithRedactions(
   targetPdfDoc: import('@cantoo/pdf-lib').PDFDocument,
   libs: PdfLibOps,
   watermark: WatermarkSettings,
-  inkLayer: InkLayer,
+  inkLayer: Pick<InkLayer, 'getStrokes'>,
   reportError: IErrorReporter,
   bates?: BatesSettings,
   pageNumber?: number,

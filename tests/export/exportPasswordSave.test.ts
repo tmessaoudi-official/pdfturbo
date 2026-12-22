@@ -66,7 +66,7 @@ function buildService(src: Uint8Array, password: { user: string; owner: string }
   } as unknown as IExportContext;
   const svc = new ExportService(ctx);
   (svc as unknown as { _downloadBlob: (b: Blob, f: string) => void })._downloadBlob = blob => { downloads.push(blob); };
-  return { svc, downloads, errors };
+  return { svc, downloads, errors, ctx };
 }
 
 // The third field: does this path write pdf-lib's /Info (Producer "…Hopding/pdf-lib")? The three
@@ -131,6 +131,23 @@ describe.each(ENTRY_POINTS)('%s with an export password', (_name, run, stampsInf
       expect(info.Producer).toBeUndefined();
       expect(latin1(await exported(run, null))).not.toContain('Hopding');
     }
+  });
+});
+
+// A close, or another PDF opened, forgets the lock of the document it leaves (each belongs to one document). The export
+// read it at its very end, so a file the user had locked was written with no password at all.
+describe.each(ENTRY_POINTS)('%s of a locked document that is closed meanwhile', (_name, run) => {
+  it('still writes the file locked', async () => {
+    const { svc, downloads, errors, ctx } = buildService(await sourceBytes(), { user: 'u-pass', owner: 'o-pass' });
+    const { begin } = ctx.progress;
+    let left = false;
+    // The microtask runs at the export's first wait after it began: long before any byte is written.
+    ctx.progress.begin = (...a) => { queueMicrotask(() => { left = downloads.length === 0; ctx.exportPassword = null; }); return begin(...a); };
+    await run(svc);
+    expect(left, 'the close must land before the file is written').toBe(true);
+    expect(errors).toEqual([]);
+    expect(downloads).toHaveLength(1);
+    expect(latin1(new Uint8Array(await downloads[0].arrayBuffer()))).toContain('/Encrypt');
   });
 });
 

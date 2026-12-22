@@ -36,7 +36,7 @@ import { measureArabicLine } from './arabicOverlay';
 import { prepareFieldAppearances } from './formAppearance';
 import { undrawnChars } from './undrawn';
 import type { DocumentModel, DocumentPage, SourcePdf } from '../core/documentModel';
-import type { InkLayer } from '../infra/inkLayer';
+import type { InkLayer, InkStroke } from '../infra/inkLayer';
 import type { IErrorReporter } from '../contracts/errorReporter';
 import type { IProgressManager } from '../contracts/progressManager';
 import { pointViewport, pageUserUnit } from '../utils/pointViewport';
@@ -44,11 +44,20 @@ import { withPdfjsAssets } from '../utils/pdfjsParams';
 
 // ── Context interface ────────────────────────────────────────────────────────
 
+/** A page copied for one export, with its ink as it was then: the live ink layer is emptied when the document is left. */
+interface DrawnPage extends DocumentPage {
+  ink: InkStroke[];
+}
+const inkOf = (page: DrawnPage): Pick<InkLayer, 'getStrokes'> => ({ getStrokes: () => page.ink });
+
 /** One export's view of the document — see `ExportService._snapshotNow`. */
 interface ExportSnapshot {
   pages: DocumentPage[];
   elements: PDFElement[];
   sources: Map<string, SourcePdf>;
+}
+interface DrawnSnapshot extends ExportSnapshot {
+  pages: DrawnPage[];
 }
 
 export interface IExportContext {
@@ -307,8 +316,11 @@ export class ExportService {
    * The source PDFs too (M2 round 4, R4-1): `ReplaceSourcePdfBytesCmd` writes `bytes` and `doc` on the live source
    * object, so a true-edit delete undone mid-export put the deleted text back into a file whose element copy no longer
    * held the redaction removed after the edit. A shallow copy holds, because the command REPLACES both fields.
-   * The form values are copied at the same moment by the exports that write them (`_formValuesNow`).
-   * Not copied, read live: the ink layer, the watermark and Bates settings, the export password and the
+   * The form values are copied at the same moment by the exports that write them (`_formValuesNow`), and an export that
+   * draws pages takes the ink with them (`_drawnSnapshotNow`). The Lock PDF password is forgotten with the document it
+   * was set for, so every export reads it in the same step as its snapshot and hands it to `_saveForExport`; read at the
+   * end, a document left mid-export was written with no password.
+   * Not in it, read live: the watermark and Bates settings and the
    * file name — none decides what a redaction removes (M2 round 5; a close mid-export leaves the plain pages without
    * the watermark and Bates stamp, disclosed in KNOWN_ISSUES.md).
    */
@@ -330,6 +342,12 @@ export class ExportService {
     return Object.fromEntries(Object.entries(this._ctx.formValues).map(([id, values]) => [id, { ...values }]));
   }
 
+  /** `_snapshotNow` for an export that draws the pages: each one carries its ink, which leaving the document clears. */
+  private _drawnSnapshotNow(): DrawnSnapshot {
+    const snap = this._snapshotNow();
+    return { ...snap, pages: snap.pages.map(p => ({ ...p, ink: this._ctx.inkLayer.getStrokes(p.id).map(s => ({ ...s })) })) };
+  }
+
   async downloadPDF(): Promise<void> {
     const { documentModel, reportError, progress } = this._ctx;
     if (!documentModel.pageCount) return;
@@ -343,6 +361,7 @@ export class ExportService {
     this._ctx.cleanEmptyTextElements();
     const _prog = progress.begin('progress.generatingPdf');
     try {
+      const lock = this._ctx.exportPassword;
       const pdfDoc = await this._assemblePdfDoc(
         (done, total) => _prog.setFraction(total ? done / total : null),
         undefined,
@@ -350,7 +369,7 @@ export class ExportService {
       );
       // Pages assembled; the final save/encrypt step has no page granularity.
       _prog.setFraction(null);
-      const bytes = await this._saveForExport(pdfDoc);
+      const bytes = await this._saveForExport(pdfDoc, lock);
       await this._saveBytesTo(target, bytes, filename);
       if (target === 'download') reportError.info('toast.pdfDownloaded');
       else reportError.info('toast.pdfSaved', { name: target.name });
@@ -383,6 +402,7 @@ export class ExportService {
     this._ctx.cleanEmptyTextElements();
     const _prog = progress.begin('progress.generatingPdf');
     try {
+      const lock = this._ctx.exportPassword;
       const pdfDoc = await this._assemblePdfDoc(
         (done, total) => _prog.setFraction(total ? done / total : null),
         pages,
@@ -393,7 +413,7 @@ export class ExportService {
       // selected page did, nothing is written — the picked handle is abandoned, as the table exports do on a miss.
       const exported = pdfDoc.getPageCount();
       if (!exported) { reportError.warn('toast.extractNoPages'); _prog.done(); return; }
-      const bytes = await this._saveForExport(pdfDoc);
+      const bytes = await this._saveForExport(pdfDoc, lock);
       await this._saveBytesTo(target, bytes, filename);
       if (target === 'download') reportError.info('toast.extractDone', { count: exported });
       else reportError.info('toast.pdfSaved', { name: target.name });
@@ -425,13 +445,14 @@ export class ExportService {
     this._ctx.cleanEmptyTextElements();
     const _prog = progress.begin('progress.generatingPdf');
     try {
+      const lock = this._ctx.exportPassword;
       const pdfDoc = await this._assemblePdfDoc(
         (done, total) => _prog.setFraction(total ? done / total : null),
         undefined,
         { flattenAllForms: true, cleanMetadata: true },
       );
       _prog.setFraction(null);
-      const bytes = await this._saveForExport(pdfDoc);
+      const bytes = await this._saveForExport(pdfDoc, lock);
       await this._saveBytesTo(target, bytes, filename);
       if (target === 'download') reportError.info('toast.flattenDone');
       else reportError.info('toast.pdfSaved', { name: target.name });
@@ -463,6 +484,7 @@ export class ExportService {
     if (target === 'cancelled') return;
     const _prog = progress.begin('progress.sanitizing');
     try {
+      const lock = this._ctx.exportPassword;
       const assembled = await this.assemblePdfBytes();
       const { sanitizePdf, anyRemoved } = await import('../utils/pdfSanitizer');
       const sanitized = await sanitizePdf(assembled);
@@ -470,8 +492,8 @@ export class ExportService {
       // Lock PDF applies here too (WS7 round 11): without it a locked document's sanitized copy opened
       // with no password. Re-loaded WITHOUT the metadata stamp, or pdf-lib re-injects the /Info the
       // sanitizer just removed; `_saveForExport` then encrypts with object streams like every export.
-      const bytes = this._ctx.exportPassword
-        ? await this._saveForExport(await loadPdfDocument(sanitized.bytes, { updateMetadata: false, viewerCheck: false }))
+      const bytes = lock
+        ? await this._saveForExport(await loadPdfDocument(sanitized.bytes, { updateMetadata: false, viewerCheck: false }), lock)
         : sanitized.bytes;
       await this._saveOrDownload(target, bytes, filename, 'application/pdf');
       if (target !== 'download') {
@@ -513,12 +535,13 @@ export class ExportService {
     if (target === 'cancelled') return;
     const _prog = progress.begin('progress.compressing');
     try {
+      const lock = this._ctx.exportPassword;
       // Flatten to images writes only renders, so it assembles without the prune — the way out of its refusal.
       const assembled = await this.assemblePdfBytes(opts.mode === 'lossy' ? { rasterOnly: true } : undefined);
       const onStep = (d: number, t: number) => _prog.setFraction(t ? d / t : null);
       const out = opts.mode === 'lossy'
-        ? await this._compressLossy(assembled, opts, onStep)
-        : await this._compressLossless(assembled, opts.mode === 'images' ? opts : undefined, onStep);
+        ? await this._compressLossy(assembled, lock, opts, onStep)
+        : await this._compressLossless(assembled, lock, opts.mode === 'images' ? opts : undefined, onStep);
       _prog.setFraction(null);
       await this._saveOrDownload(target, out, filename, 'application/pdf');
       const saved = assembled.length - out.length;
@@ -547,6 +570,7 @@ export class ExportService {
    */
   private async _compressLossless(
     assembled: Uint8Array,
+    lock: IExportContext['exportPassword'],
     shrinkImages?: CompressOptions,
     onImage?: (done: number, total: number) => void,
   ): Promise<Uint8Array> {
@@ -558,7 +582,7 @@ export class ExportService {
       await downsampleImages(doc, clampDpi(shrinkImages.dpi ?? COMPRESS_DPI_DEFAULT),
         clampQuality(shrinkImages.quality ?? COMPRESS_QUALITY_DEFAULT), browserJpegReencode, onImage);
     }
-    await this._applyExportPassword(doc);
+    await this._applyExportPassword(doc, lock);
     return doc.save({ useObjectStreams: true });
   }
 
@@ -571,6 +595,7 @@ export class ExportService {
    */
   private async _compressLossy(
     assembled: Uint8Array,
+    lock: IExportContext['exportPassword'],
     opts: CompressOptions,
     onPage: (done: number, total: number) => void,
   ): Promise<Uint8Array> {
@@ -602,7 +627,7 @@ export class ExportService {
         if (userUnit !== 1) p.node.set(PDFName.of('UserUnit'), PDFNumber.of(userUnit));
         onPage(i, total);
       }
-      await this._applyExportPassword(out);
+      await this._applyExportPassword(out, lock);
       return out.save({ useObjectStreams: true });
     } finally {
       const task = (renderDoc as { loadingTask?: { destroy?: () => Promise<void> } } | undefined)?.loadingTask;
@@ -883,7 +908,7 @@ export class ExportService {
     opts?: { flattenAllForms?: boolean; cleanMetadata?: boolean; keepSharedResources?: boolean },
   ): Promise<import('@cantoo/pdf-lib').PDFDocument> {
     const { documentModel, reportError } = this._ctx;
-    const snap = this._snapshotNow();
+    const snap = this._drawnSnapshotNow();
     const formValues = this._formValuesNow();
     const { elements } = snap;
     // A subset (an extract range, the sign-rect box) names its pages; each is exported as the snapshot has it.
@@ -1033,7 +1058,7 @@ export class ExportService {
             pdfLib: { rgb, degrees, StandardFonts },
             userRot: 0, sourceRot: 0,
             watermark: documentModel.watermark,
-            inkLayer: this._ctx.inkLayer,
+            inkLayer: inkOf(docPage),
             reportError,
             bates: documentModel.bates, pageNumber, pageCount: docTotal,
           });
@@ -1041,7 +1066,7 @@ export class ExportService {
           const srcDoc = srcDocs.get(docPage.sourcePdfId);
           if (srcDoc) {
             const before = pdfDoc.getPageCount();
-            await rasterizePageWithRedactions(srcDoc, docPage, pageElements, pdfDoc, { rgb, StandardFonts, degrees }, documentModel.watermark, this._ctx.inkLayer, reportError, documentModel.bates, pageNumber, docTotal, flattened.get(docPage.sourcePdfId)?.[docPage.sourcePageNum - 1]);
+            await rasterizePageWithRedactions(srcDoc, docPage, pageElements, pdfDoc, { rgb, StandardFonts, degrees }, documentModel.watermark, inkOf(docPage), reportError, documentModel.bates, pageNumber, docTotal, flattened.get(docPage.sourcePdfId)?.[docPage.sourcePageNum - 1]);
             const key = `${docPage.sourcePdfId}:${docPage.sourcePageNum - 1}`;
             if (pdfDoc.getPageCount() > before && !imagePageOf.has(key)) imagePageOf.set(key, pdfDoc.getPage(before).ref);
           }
@@ -1121,10 +1146,12 @@ export class ExportService {
     if (target === 'cancelled') return;
     const _prog = progress.begin('progress.exportingPage');
     try {
+      // Read with the assembly's snapshot: leaving the document forgets its password.
+      const lock = this._ctx.exportPassword;
       const pdfDoc = await this._assemblePdfDoc(undefined, [docPage]);
       // Deleted while the dialog was open: nothing to write, and the user is told.
       if (!pdfDoc.getPageCount()) { reportError.warn('toast.extractNoPages'); _prog.failed(); return; }
-      const bytes = await this._saveForExport(pdfDoc);
+      const bytes = await this._saveForExport(pdfDoc, lock);
       await this._saveOrDownload(target, bytes, filename, 'application/pdf');
       if (target === 'download') reportError.info('toast.pageDownloaded', { page: pageIdx + 1 });
       else reportError.info('toast.pdfSaved', { name: target.name });
@@ -1146,7 +1173,7 @@ export class ExportService {
    */
   async downloadPageAsImage(pageIdx?: number, opts?: ImageExportOptions): Promise<void> {
     const { documentModel, reportError, progress } = this._ctx;
-    const { pages, elements, sources } = this._snapshotNow();
+    const { pages, elements, sources } = this._drawnSnapshotNow();
     const formValues = this._formValuesNow();
     const idx = pageIdx ?? documentModel.currentPageIndex;
     const docPage = pages[idx];
@@ -1244,13 +1271,13 @@ export class ExportService {
    * not leak.
    */
   async renderThumbnailWithOverlays(pageIdx: number, thumbScale = 0.15): Promise<string | null> {
-    const { inkLayer, reportError } = this._ctx;
-    const { pages, elements, sources } = this._snapshotNow();
+    const { reportError } = this._ctx;
+    const { pages, elements, sources } = this._drawnSnapshotNow();
     const docPage = pages[pageIdx];
     if (!docPage) return null;
 
     const pageElements = elements.filter(el => el.pageId === docPage.id);
-    const hasInk = inkLayer.getStrokes(docPage.id).length > 0;
+    const hasInk = docPage.ink.length > 0;
     // Nothing to composite → let the caller use the cheaper source-only raster.
     if (pageElements.length === 0 && !hasInk) return null;
     // A6 — null means "use the plain source raster", which for a REDACTED page shows on screen exactly
@@ -1448,7 +1475,8 @@ export class ExportService {
   }
 
   /**
-   * Serialise a user-facing PDF export, encrypting it when an export password is set.
+   * Serialise a user-facing PDF export, encrypting it when `lock` — the export password as it was when the export took
+   * its snapshot, never the live one — is set.
    *
    * With a password the save uses OBJECT STREAMS, and that is the encryption, not an optimisation.
    * pdf-lib's writer encrypts `PDFStream` objects only; every other string (a link's /URI, a note's
@@ -1462,14 +1490,13 @@ export class ExportService {
    * One seam for the export paths — the four downloads and, since WS7 round 11, sanitize; a copy of this
    * conditional per path is how they would drift. [WS7 round 10]
    */
-  private async _saveForExport(pdfDoc: BuildPageCtx['pdfDoc']): Promise<Uint8Array> {
-    if (!this._ctx.exportPassword) return pdfDoc.save({ useObjectStreams: false });
-    await this._applyExportPassword(pdfDoc);
+  private async _saveForExport(pdfDoc: BuildPageCtx['pdfDoc'], lock: IExportContext['exportPassword']): Promise<Uint8Array> {
+    if (!lock) return pdfDoc.save({ useObjectStreams: false });
+    await this._applyExportPassword(pdfDoc, lock);
     return pdfDoc.save({ useObjectStreams: true });
   }
 
-  private async _applyExportPassword(pdfDoc: BuildPageCtx['pdfDoc']): Promise<void> {
-    const pw = this._ctx.exportPassword;
+  private async _applyExportPassword(pdfDoc: BuildPageCtx['pdfDoc'], pw: IExportContext['exportPassword']): Promise<void> {
     if (!pw) return;
     // CORE-P0-2: AES-256 + full usage permissions (see export/encryption.ts).
     await encryptPdf(pdfDoc, { userPassword: pw.user, ownerPassword: pw.owner });
@@ -1484,7 +1511,7 @@ export class ExportService {
   private async _applyOverlaysToPage(
     pdfDoc: BuildPageCtx['pdfDoc'],
     page: BuildPageCtx['page'],
-    docPage: BuildPageCtx['docPage'],
+    docPage: DrawnPage,
     pageElements: BuildPageCtx['elements'],
     pdfLib: BuildPageCtx['pdfLib'],
     pageNumber?: number,
@@ -1498,7 +1525,7 @@ export class ExportService {
       userRot: docPage.rotation ?? 0,
       sourceRot: page.getRotation().angle as number,
       watermark: this._ctx.documentModel.watermark,
-      inkLayer: this._ctx.inkLayer,
+      inkLayer: inkOf(docPage),
       reportError: this._ctx.reportError,
       bates: this._ctx.documentModel.bates, pageNumber, pageCount, flattened,
     };
