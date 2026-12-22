@@ -87,10 +87,10 @@ describe('gridToCsv', () => {
     expect(gridToCsv({ rows: 1, cols: 2, cells: [['plain', 'text']] })).toBe('plain,text');
   });
   it('neutralises spreadsheet formula injection (QA-2026-06-23 P2)', () => {
-    const csv = gridToCsv({ rows: 1, cols: 4, cells: [['=HYPERLINK(0)', '+1', '-2', '@cmd']] });
+    const csv = gridToCsv({ rows: 1, cols: 4, cells: [['=HYPERLINK(0)', '+1+A1', '-2+A1', '@cmd']] });
     // each dangerous cell is prefixed with ' (and the one with a paren-only stays — only the
     // leading char matters); formulas no longer evaluate when opened in Excel/Sheets.
-    expect(csv).toBe("'=HYPERLINK(0),'+1,'-2,'@cmd");
+    expect(csv).toBe("'=HYPERLINK(0),'+1+A1,'-2+A1,'@cmd");
   });
   it('quotes a neutralised cell that also contains a comma', () => {
     expect(gridToCsv({ rows: 1, cols: 1, cells: [['=A1,B1']] })).toBe('"\'=A1,B1"');
@@ -98,6 +98,15 @@ describe('gridToCsv', () => {
   it('does not touch a cell where the dangerous char is not leading', () => {
     expect(gridToCsv({ rows: 1, cols: 1, cells: [['a=b']] })).toBe('a=b');
   });
+
+  it.each(['-5.00', '+3', '-1.234.567,89', '-1 234.50', '-12%', '-.5', '-1\u202f234,50'])('leaves the plain signed number %s a number', v => {
+    expect(gridToCsv({ rows: 1, cols: 1, cells: [[v]] }).replace(/^"|"$/g, '')).toBe(v);
+  });
+
+  it.each(["-1+cmd|' /C calc'!A0", '-1+1', '+A1', '-A1', '-(1)', '-1-1', '--1', '-5e3', '-', '+', '-1\t=A1', '-1\r=A1', '-1%+1', '-1:2', '-1*2'])(
+    'still guards %j, which only starts like a number', v => {
+      expect(gridToCsv({ rows: 1, cols: 1, cells: [[v]] }).replace(/^"/, '').startsWith("'")).toBe(true);
+    });
 });
 
 describe('buildTableGrid — right-to-left cells (limits row 42)', () => {
