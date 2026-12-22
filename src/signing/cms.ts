@@ -140,11 +140,29 @@ export async function buildDetachedCms(
     // detached: true → the content is NOT included in the output (it lives in the PDF).
     p7.sign({ detached: true });
 
-    const der = f.asn1.toDer(p7.toAsn1());
+    const message = p7.toAsn1() as ForgeAsn1;
+    // forge rebuilds the signer's issuer from its parsed attributes: it encodes a UTF8String a second time (and splits a
+    // multi-valued RDN), so an issuer with an accent named no certificate. Put the certificate's own ASN.1 there.
+    const signedData = kids(kids(kids(message)[1])[0]);
+    const signerInfo = kids(kids(signedData[signedData.length - 1])[0]);
+    const { issuer, serial } = issuerAndSerial(f, material.certificate);
+    signerInfo[1].value = [issuer, serial];
+
+    const der = f.asn1.toDer(message);
     return binaryStringToBytes(der.getBytes());
   } catch (cause) {
     throw new SignError('SIGN_FAILED', 'Failed to produce the PKCS#7/CMS signature.', { cause });
   }
+}
+
+const kids = (node: ForgeAsn1): ForgeAsn1[] => node.value as ForgeAsn1[];
+
+/** The issuer Name and serial number exactly as the certificate carries them — how a validator finds the signer. */
+function issuerAndSerial(f: ForgeCmsLike, cert: unknown): { issuer: ForgeAsn1; serial: ForgeAsn1 } {
+  // tbsCertificate: [0] version (optional), serialNumber, signature, issuer, …
+  const tbs = kids(kids(f.pki.certificateToAsn1(cert))[0]);
+  const base = tbs[0].tagClass === f.asn1.Class.CONTEXT_SPECIFIC ? 1 : 0;
+  return { serial: tbs[base], issuer: tbs[base + 2] };
 }
 
 /** DER-sort a SET OF by each element's full encoding, bytewise (X.690 §11.6). */
@@ -185,12 +203,8 @@ function buildPadesDer(f: ForgeCmsLike, span: string, material: P12Material): st
   const algSha256 = () => seq([oid(f.pki.oids.sha256), asn1.create(U, T.NULL, false, '')]);
   const attribute = (type: string, value: ForgeAsn1) => seq([oid(type), set([value])]);
 
-  const certAsn1 = f.pki.certificateToAsn1(material.certificate);
-  const certDer = asn1.toDer(certAsn1).getBytes();
-  const tbs = (certAsn1.value as ForgeAsn1[])[0].value as ForgeAsn1[];
-  // tbsCertificate: [0] version (optional), serialNumber, signature, issuer, …
-  const base = tbs[0].tagClass === CTX ? 1 : 0;
-  const serial = tbs[base], issuer = tbs[base + 2];
+  const certDer = asn1.toDer(f.pki.certificateToAsn1(material.certificate)).getBytes();
+  const { serial, issuer } = issuerAndSerial(f, material.certificate);
 
   const essCertIdV2 = seq([
     octet(sha256(certDer)),

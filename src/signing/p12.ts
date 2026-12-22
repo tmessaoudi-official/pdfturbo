@@ -25,8 +25,9 @@ export interface P12Material {
 interface ForgeLike {
   util: {
     createBuffer(input: string, encoding?: string): { getBytes(): string };
+    decodeUtf8(bytes: string): string;
   };
-  asn1: { fromDer(bytes: unknown): unknown };
+  asn1: { fromDer(bytes: unknown): unknown; Type: { UTF8: number } };
   pkcs12: {
     pkcs12FromAsn1(asn1: unknown, password?: string): ForgeP12;
     pkcs12FromAsn1(asn1: unknown, strict: boolean, password?: string): ForgeP12;
@@ -42,7 +43,13 @@ interface ForgeP12 {
 
 interface ForgeBag {
   key?: unknown;
-  cert?: { subject?: { getField(sn: string): { value?: string } | null } } | unknown;
+  cert?: unknown;
+}
+
+/** An RSA key half as forge exposes it: the private and the public key both carry the modulus and the exponent. */
+interface ForgeRsaNumbers {
+  n?: { equals(other: unknown): boolean };
+  e?: { equals(other: unknown): boolean };
 }
 
 /** Convert raw bytes to the binary "string" node-forge expects for DER input. */
@@ -59,9 +66,12 @@ function bytesToBinaryString(bytes: Uint8Array): string {
 /**
  * Parse and unlock a PKCS#12 container, returning the signing key + cert chain.
  *
+ * The signer is the certificate that carries the private key's own public key, wherever it stands in the container: a
+ * CA certificate or a second identity may come first, and a signature attributed to one of those verifies nowhere.
+ *
  * @param p12 raw container bytes (never leaves the browser)
  * @param passphrase container passphrase ('' if unprotected)
- * @throws {SignError} INVALID_P12 | WRONG_PASSPHRASE | NO_PRIVATE_KEY | NO_CERTIFICATE
+ * @throws {SignError} INVALID_P12 | WRONG_PASSPHRASE | NO_PRIVATE_KEY | UNSUPPORTED_KEY | NO_CERTIFICATE
  */
 export async function loadP12(p12: Uint8Array, passphrase: string): Promise<P12Material> {
   // DYNAMIC IMPORT — lazy crypto chunk. Do NOT hoist to a top-level static import.
@@ -91,14 +101,14 @@ export async function loadP12(p12: Uint8Array, passphrase: string): Promise<P12M
   }
 
   const oids = f.pki.oids;
-  const keyBags = p12Obj.getBags({ bagType: oids.pkcs8ShroudedKeyBag });
-  const plainKeyBags = p12Obj.getBags({ bagType: oids.keyBag });
-  const keyBag =
-    firstBagWith(keyBags[oids.pkcs8ShroudedKeyBag], (b) => b.key !== undefined && b.key !== null) ??
-    firstBagWith(plainKeyBags[oids.keyBag], (b) => b.key !== undefined && b.key !== null);
-
-  if (!keyBag?.key) {
+  const keyBags = [oids.pkcs8ShroudedKeyBag, oids.keyBag].flatMap((bagType) => p12Obj.getBags({ bagType })[bagType] ?? []);
+  if (keyBags.length === 0) {
     throw new SignError('NO_PRIVATE_KEY', 'No private key found in the PKCS#12 container.');
+  }
+  const keys = keyBags.map((b) => b.key).filter((k) => k !== undefined && k !== null);
+  if (keys.length === 0) {
+    // forge leaves `key` null for a key it cannot decode, i.e. anything but RSA.
+    throw new SignError('UNSUPPORTED_KEY', 'The private key in the PKCS#12 container is not an RSA key.');
   }
 
   const certBags = p12Obj.getBags({ bagType: oids.certBag });
@@ -109,15 +119,26 @@ export async function loadP12(p12: Uint8Array, passphrase: string): Promise<P12M
     throw new SignError('NO_CERTIFICATE', 'No certificate found in the PKCS#12 container.');
   }
 
-  const chain = certs.map((b) => b.cert);
-  const leaf = chain[0];
+  const all = certs.map((b) => b.cert);
+  for (const privateKey of keys) {
+    const leaf = all.find((cert) => isKeyOf(privateKey, cert));
+    if (!leaf) continue;
+    for (const other of keys) if (other !== privateKey) scrubForgeKey(other);
+    return {
+      privateKey,
+      certificate: leaf,
+      chain: [leaf, ...all.filter((c) => c !== leaf)],
+      commonName: extractCommonName(f, leaf),
+    };
+  }
+  throw new SignError('NO_CERTIFICATE', 'No certificate in the PKCS#12 container matches its private key.');
+}
 
-  return {
-    privateKey: keyBag.key,
-    certificate: leaf,
-    chain,
-    commonName: extractCommonName(leaf),
-  };
+/** Whether the certificate's public key is the private key's own (same modulus and exponent). */
+function isKeyOf(privateKey: unknown, cert: unknown): boolean {
+  const key = privateKey as ForgeRsaNumbers;
+  const pub = (cert as { publicKey?: ForgeRsaNumbers }).publicKey;
+  return !!key.n && !!key.e && !!pub?.n && !!pub.e && key.n.equals(pub.n) && key.e.equals(pub.e);
 }
 
 /** RSA private-key components node-forge exposes (jsbn BigIntegers). */
@@ -151,20 +172,13 @@ export function scrubP12Material(material: P12Material): void {
   material.privateKey = null;
 }
 
-function firstBagWith(bags: ForgeBag[] | undefined, pred: (b: ForgeBag) => boolean): ForgeBag | undefined {
-  if (!bags) return undefined;
-  for (const b of bags) {
-    if (pred(b)) return b;
-  }
-  return undefined;
-}
-
 /** Best-effort extraction of the subject CN from a forge certificate. */
-function extractCommonName(cert: unknown): string | undefined {
-  const c = cert as { subject?: { getField(sn: string): { value?: string } | null } };
+function extractCommonName(f: ForgeLike, cert: unknown): string | undefined {
+  const c = cert as { subject?: { getField(sn: string): { value?: string; valueTagClass?: number } | null } };
   try {
     const field = c.subject?.getField('CN');
-    const value = field?.value;
+    // A parsed UTF8String still holds its UTF-8 bytes, one per character.
+    const value = field?.value && field.valueTagClass === f.asn1.Type.UTF8 ? f.util.decodeUtf8(field.value) : field?.value;
     return typeof value === 'string' && value.length > 0 ? value : undefined;
   } catch {
     return undefined;

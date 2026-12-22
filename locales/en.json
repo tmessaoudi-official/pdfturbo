@@ -714,6 +714,7 @@
       "INVALID_P12": "Invalid certificate file (.p12 / .pfx).",
       "WRONG_PASSPHRASE": "Wrong certificate password.",
       "NO_PRIVATE_KEY": "No private key found in the certificate.",
+      "UNSUPPORTED_KEY": "This certificate uses a key type that is not supported (such as elliptic curve). Only RSA certificates can sign here.",
       "NO_CERTIFICATE": "No signing certificate found in the file.",
       "INVALID_PAGE": "The page number is out of range.",
       "INVALID_RECT": "The signature box is off the page or has no size.",

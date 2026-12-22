@@ -15,7 +15,7 @@
  */
 
 import { SignError } from './types';
-import { scrubForgeKey } from './p12';
+import { loadP12, scrubForgeKey, scrubP12Material } from './p12';
 
 /** X.509 subject fields collected from the UI. Only commonName is required. */
 export interface CertIdentity {
@@ -64,7 +64,7 @@ interface ForgeCertGenLike {
       opts?: { algorithm?: string; generateLocalKeyId?: boolean; friendlyName?: string },
     ): unknown;
   };
-  asn1: { toDer(obj: unknown): { getBytes(): string } };
+  asn1: { Type: { UTF8: number }; toDer(obj: unknown): { getBytes(): string } };
 }
 
 interface ForgeKeyPair {
@@ -76,6 +76,8 @@ interface ForgeAttr {
   name?: string;
   shortName?: string;
   value: string;
+  /** ASN.1 string type; forge's default is PrintableString, written one byte per UTF-16 unit. */
+  valueTagClass?: number;
 }
 
 interface ForgeCertificate {
@@ -109,7 +111,7 @@ export function validateCertIdentity(identity: CertIdentity): void {
   if (!identity.commonName || !identity.commonName.trim()) {
     throw new SignError('NO_CERTIFICATE', 'A name (Common Name) is required to generate a certificate.');
   }
-  if (identity.country && identity.country.trim().length !== 2) {
+  if (identity.country && !/^[A-Za-z]{2}$/.test(identity.country.trim())) {
     throw new SignError('NO_CERTIFICATE', 'Country must be a 2-letter ISO code (e.g. FR).');
   }
 }
@@ -136,10 +138,16 @@ export async function generateSelfSignedP12(identity: CertIdentity, passphrase: 
     cert.validity.notBefore = now;
     cert.validity.notAfter = new Date(now.getFullYear() + years, now.getMonth(), now.getDate());
 
-    const attrs: ForgeAttr[] = [{ name: 'commonName', value: identity.commonName.trim() }];
-    if (identity.organization?.trim()) attrs.push({ name: 'organizationName', value: identity.organization.trim() });
+    // UTF8String, or any name outside Latin-1 breaks the DER lengths and the whole container is unreadable.
+    const UTF8 = f.asn1.Type.UTF8;
+    const attrs: ForgeAttr[] = [{ name: 'commonName', value: identity.commonName.trim(), valueTagClass: UTF8 }];
+    if (identity.organization?.trim()) {
+      attrs.push({ name: 'organizationName', value: identity.organization.trim(), valueTagClass: UTF8 });
+    }
     if (identity.country?.trim()) attrs.push({ shortName: 'C', value: identity.country.trim().toUpperCase() });
-    if (identity.email?.trim()) attrs.push({ name: 'emailAddress', value: identity.email.trim() });
+    const email = identity.email?.trim();
+    const asciiEmail = !!email && /^[\x21-\x7e]+$/.test(email);
+    if (email) attrs.push({ name: 'emailAddress', value: email, ...(asciiEmail ? {} : { valueTagClass: UTF8 }) });
     cert.setSubject(attrs);
     cert.setIssuer(attrs); // self-signed: issuer === subject
 
@@ -148,9 +156,8 @@ export async function generateSelfSignedP12(identity: CertIdentity, passphrase: 
       { name: 'keyUsage', digitalSignature: true, nonRepudiation: true },
       { name: 'extKeyUsage', emailProtection: true, clientAuth: true },
     ];
-    if (identity.email?.trim()) {
-      exts.push({ name: 'subjectAltName', altNames: [{ type: 1, value: identity.email.trim() }] });
-    }
+    // An rfc822Name is IA5String (RFC 5280 §4.2.1.6): an address it cannot hold stays in the subject only.
+    if (asciiEmail) exts.push({ name: 'subjectAltName', altNames: [{ type: 1, value: email }] });
     cert.setExtensions(exts);
     cert.sign(keys.privateKey, f.md.sha256.create());
 
@@ -164,9 +171,10 @@ export async function generateSelfSignedP12(identity: CertIdentity, passphrase: 
     // The key is now packaged into the .p12 bytes — clear the generated private
     // key digits from memory before returning (best-effort; mirrors the signer).
     scrubForgeKey(keys.privateKey);
+    // Open it the way the signer will: the caller downloads these files, and must never hand out an unusable one.
+    scrubP12Material(await loadP12(p12, passphrase));
     return { p12, pem, passphrase };
   } catch (err) {
-    if (err instanceof SignError) throw err;
     throw new SignError('SIGN_FAILED', 'Certificate generation failed.', { cause: err });
   }
 }

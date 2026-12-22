@@ -63,7 +63,8 @@ export type SignErrorCode =
   | 'INVALID_P12' // container could not be parsed at all
   | 'WRONG_PASSPHRASE' // container parsed but MAC/passphrase check failed
   | 'NO_PRIVATE_KEY' // no private key found in the container
-  | 'NO_CERTIFICATE' // no signing certificate found in the container
+  | 'UNSUPPORTED_KEY' // the container's private key is not RSA (node-forge signs with RSA only)
+  | 'NO_CERTIFICATE' // no certificate for the private key found in the container
   | 'INVALID_PAGE' // page index out of range
   | 'INVALID_RECT' // appearance rectangle is degenerate / off-page
   | 'PDF_PARSE_FAILED' // the input PDF could not be loaded

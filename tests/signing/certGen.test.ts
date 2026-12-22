@@ -9,6 +9,9 @@ import { describe, expect, it } from 'vitest';
 import { generateSelfSignedP12, validateCertIdentity, type CertIdentity } from '../../src/signing/certGen';
 import { PdfSigner } from '../../src/signing/pdfSigner';
 import { SignError } from '../../src/signing/types';
+import { loadP12 } from '../../src/signing/p12';
+import { verifyAllSignatures } from '../../src/signing/cmsVerify';
+import { signerCertificateIndex } from './identities';
 
 const IDENTITY: CertIdentity = {
   commonName: 'Takieddine M',
@@ -67,9 +70,38 @@ describe('certGen — generateSelfSignedP12', () => {
     expect(s).toContain('/SubFilter /adbe.pkcs7.detached');
   });
 
+  // signing-1: forge wrote these as PrintableString with raw UTF-16 units, so the DER lengths were wrong: the .p12 the
+  // user had just downloaded could not be opened ("Wrong certificate password.") and the .pem did not parse.
+  it.each([
+    ['Arabic', { commonName: 'محمد علي' }],
+    ['Polish', { commonName: 'Paweł Łukasz' }],
+    ['a Latin name in an Arabic organisation', { commonName: 'Jean', organization: 'شركة' }],
+    ['an accented Latin-1 name', { commonName: 'Élodie', organization: 'Société' }],
+    ['an e-mail outside Latin-1', { commonName: 'Jean', email: 'paweł@przykład.test' }],
+    ['a non-Latin password', { commonName: 'Jean' }, 'كلمة السر 1'],
+  ] as Array<[string, CertIdentity, string?]>)('%s: the .p12 opens, the .pem parses, and the signature names its own certificate', async (_n, identity, pw = 'pw') => {
+    const { p12, pem } = await generateSelfSignedP12(identity, pw);
+    expect((await loadP12(p12, pw)).commonName).toBe(identity.commonName);
+
+    const forge = (await import('node-forge')).default;
+    const org = forge.pki.certificateFromPem(pem).subject.getField('O') as { value: string; valueTagClass: number } | null;
+    if (identity.organization) expect(forge.util.decodeUtf8(org?.value ?? '')).toBe(identity.organization);
+
+    for (const profile of ['pkcs7', 'pades'] as const) {
+      const { bytes, signerCommonName } = await new PdfSigner().sign(await makePdf(), {
+        p12, passphrase: pw, page: 0, rect: { x: 72, y: 72, width: 240, height: 70 }, name: 'Signer', profile,
+      });
+      expect(signerCommonName).toBe(identity.commonName);
+      expect(await verifyAllSignatures(bytes)).toEqual([expect.objectContaining({ digestMatches: true, signatureValid: true })]);
+      // A validator looks the signer up by issuer + serial. forge re-encoded a parsed UTF8String issuer a second time.
+      expect(signerCertificateIndex(bytes), profile).toBe(0);
+    }
+  });
+
   it('rejects an empty common name and a malformed country', () => {
     expect(() => validateCertIdentity({ commonName: '   ' })).toThrow(SignError);
     expect(() => validateCertIdentity({ commonName: 'A', country: 'FRA' })).toThrow(SignError);
+    expect(() => validateCertIdentity({ commonName: 'A', country: 'مص' })).toThrow(SignError); // two letters, not an ISO code
     expect(() => validateCertIdentity({ commonName: 'A', country: 'FR' })).not.toThrow();
   });
 });
