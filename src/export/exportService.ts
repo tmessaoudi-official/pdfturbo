@@ -6,7 +6,7 @@
  */
 
 import * as pdfjsLib from 'pdfjs-dist';
-import { buildPageOverlays, layerRedactedPage, pageIsRasterised, rasterizePageWithRedactions, type BuildPageCtx, type LayeredPage } from './exportPipeline';
+import { annotationRectRedacted, buildPageOverlays, layerRedactedPage, pageIsRasterised, rasterizePageWithRedactions, type BuildPageCtx, type LayeredPage } from './exportPipeline';
 import { renderRedactedLayers } from './redactionLayers';
 import { resolveGoToDest, type DestDoc } from './linkDest';
 import { flattenDocumentAnnotations } from './flattenAnnotations';
@@ -1580,6 +1580,21 @@ export class ExportService {
       // is why every existing fixture is byte-identical and the whole flow suite is the guard.
       const cropFrame = [0, 0, vp.width, vp.height];
 
+      // Redaction rects mapped ONCE into the frame pdf.js reports both text items and image
+      // placements in (x in that frame, y measured down from the crop top). The links and the image
+      // channel below are filtered with these; `reconstructPage` is handed the same `cropFrame` and derives
+      // the same thing for the text channels, so all three agree by construction.
+      //
+      // The frame is `cropFrame`, NOT `vp.viewBox`: every channel below is translated to the
+      // crop origin, so mapping the rects into absolute space here would re-introduce the
+      // offset on one side of the comparison and the filter would silently stop matching. The two
+      // are equal on a zero-origin page, and the invariance is exact on any other — an item's
+      // distance below the crop top is `(y1 − y0) − (y − y0) = y1 − y`, which is what this
+      // computed before. `redaction-crop-origin.browser.test.ts` is the guard.
+      const pageSpaceRedactions = redactions.map(
+        r => redactionRectToPageSpace(r, cropFrame, totalRot),
+      );
+
       // Gap 2: Link annotations → hyperlinks. pdf.js gives each Link a `url` and a
       // `rect` [x0,y0,x1,y1] in PDF user space (y-up) — the same space the text
       // item transforms live in, so reconstructPage can bbox-match words to URLs.
@@ -1593,6 +1608,8 @@ export class ExportService {
           x0: Math.min(rx0, rx1) - cropOriginX, y0: Math.min(ry0, ry1) - cropOriginY,
           x1: Math.max(rx0, rx1) - cropOriginX, y1: Math.max(ry0, ry1) - cropOriginY,
         };
+        // One link can cover several words: with one of them redacted, the others would still carry its target.
+        if (annotationRectRedacted([box.x0, box.y0, box.x1, box.y1], pageSpaceRedactions, cropFrame[3])) continue;
         if (typeof a.url === 'string' && a.url) { links.push({ url: a.url, ...box }); continue; }
         if (a.dest === undefined || a.dest === null) continue;
         const target = await resolveGoToDest(src.doc as unknown as DestDoc, a.dest);
@@ -1647,20 +1664,6 @@ export class ExportService {
         fonts[it.fontName] = { name: realName, family: styles[it.fontName]?.fontFamily };
       }
 
-      // Redaction rects mapped ONCE into the frame pdf.js reports both text items and image
-      // placements in (x in that frame, y measured down from the crop top). The image channel
-      // below is filtered with these; `reconstructPage` is handed the same `cropFrame` and derives
-      // the same thing for the text channels, so all three agree by construction.
-      //
-      // The frame is `cropFrame`, NOT `vp.viewBox`: the items have already been translated to the
-      // crop origin above, so mapping the rects into absolute space here would re-introduce the
-      // offset on one side of the comparison and the filter would silently stop matching. The two
-      // are equal on a zero-origin page, and the invariance is exact on any other — an item's
-      // distance below the crop top is `(y1 − y0) − (y − y0) = y1 − y`, which is what this
-      // computed before. `redaction-crop-origin.browser.test.ts` is the guard.
-      const pageSpaceRedactions = redactions.map(
-        r => redactionRectToPageSpace(r, cropFrame, totalRot),
-      );
       let colorMap = new Map<string, string>();
       let pageRules: RuleRect[] = [];
       let pageVRules: RuleRect[] = [];
