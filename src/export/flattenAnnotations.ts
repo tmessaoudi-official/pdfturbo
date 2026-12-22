@@ -14,7 +14,7 @@
  * content stream, so the result is right at every /Rotate and CropBox by construction.
  */
 import type { PDFDocument, PDFPage, PDFDict as PdfDict, PDFOperator as PdfOperator } from '@cantoo/pdf-lib';
-import type { Matrix } from '../shared-kernel/geometry/matrix';
+import { fitAppearance, numbers } from './annotationAppearance';
 import { isViewed } from './formWidgets';
 
 /** Left as annotations on purpose, never counted: drawing their appearance would lose what they ARE. */
@@ -30,23 +30,6 @@ export interface FlattenAnnotationsResult {
   flattened: number;
   /** Annotations that were eligible but carry no usable appearance: left as they were. */
   skipped: number;
-}
-
-/** pdf.js `getTransformMatrix`: map the appearance's BBox, under its /Matrix, onto /Rect (§12.5.5, steps 1–2). */
-export function appearanceTransform(
-  rect: readonly number[], bbox: readonly number[], matrix: readonly number[],
-): Matrix {
-  const [a, b, c, d, e, f] = matrix;
-  const xs: number[] = [], ys: number[] = [];
-  for (const [x, y] of [[bbox[0], bbox[1]], [bbox[2], bbox[1]], [bbox[0], bbox[3]], [bbox[2], bbox[3]]]) {
-    xs.push(a * x + c * y + e);
-    ys.push(b * x + d * y + f);
-  }
-  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  if (minX === maxX || minY === maxY) return [1, 0, 0, 1, rect[0], rect[1]];
-  const xr = (rect[2] - rect[0]) / (maxX - minX);
-  const yr = (rect[3] - rect[1]) / (maxY - minY);
-  return [xr, 0, 0, yr, rect[0] - minX * xr, rect[1] - minY * yr];
 }
 
 /**
@@ -110,16 +93,6 @@ async function drawPageAnnotations(
   const annots = page.node.lookup(PDFName.of('Annots'));
   if (!(annots instanceof PDFArray) || annots.size() === 0) return result;
 
-  const nums = (arr: unknown, n: number): number[] | null => {
-    if (!(arr instanceof PDFArray) || arr.size() !== n) return null;
-    const out: number[] = [];
-    for (let i = 0; i < n; i++) {
-      const v = arr.lookup(i);
-      if (!(v instanceof PDFNumber)) return null;
-      out.push(v.asNumber());
-    }
-    return out;
-  };
   const nameOf = (d: PdfDict, key: string): string | undefined => {
     const v = d.lookup(PDFName.of(key));
     return v instanceof PDFName ? v.decodeText() : undefined;
@@ -150,7 +123,7 @@ async function drawPageAnnotations(
     if (!isViewed(annot)) continue;
 
     // pdf.js `setAppearance`: /N itself when it is a stream, else the /AS state inside it — no fallback.
-    const r = nums(annot.lookup(PDFName.of('Rect')), 4);
+    const r = numbers(ctx, annot.lookup(PDFName.of('Rect')), 4);
     const apObj = annot.lookup(PDFName.of('AP'));
     let nRaw = apObj instanceof PDFDict ? apObj.get(PDFName.of('N')) : undefined;
     let n = nRaw ? ctx.lookup(nRaw) : undefined;
@@ -164,15 +137,7 @@ async function drawPageAnnotations(
     const w = rect[2] - rect[0], h = rect[3] - rect[1];
     if (w <= 0 || h <= 0) { result.skipped++; continue; }
 
-    // `Do` needs a Form XObject with a BBox; pdf.js reads the stream as a form whatever it declares, and defaults an
-    // absent or invalid BBox to the rect's size and an invalid Matrix to identity. The stream belongs to this
-    // throwaway load of the source, so it is safe to complete it.
-    const sd = n.dict;
-    sd.set(PDFName.of('Subtype'), PDFName.of('Form'));
-    let bbox = nums(sd.lookup(PDFName.of('BBox')), 4);
-    if (!bbox) { bbox = [0, 0, w, h]; sd.set(PDFName.of('BBox'), ctx.obj(bbox)); }
-    const matrix = nums(sd.lookup(PDFName.of('Matrix')), 6);
-    if (!matrix) sd.delete(PDFName.of('Matrix'));
+    const fit = fitAppearance(ctx, n, rect);
     const ref = nRaw instanceof PDFRef ? nRaw : ctx.register(n);
     const xName = page.node.newXObject('PdfturboAnnot', ref);
 
@@ -188,7 +153,7 @@ async function drawPageAnnotations(
       PDFOperator.of(Op.AppendRectangle, [rect[0], rect[1], w, h].map(v => PDFNumber.of(v))),
       PDFOperator.of(Op.ClipNonZero),
       PDFOperator.of(Op.EndPath),
-      PDFOperator.of(Op.ConcatTransformationMatrix, appearanceTransform(rect, bbox, matrix ?? [1, 0, 0, 1, 0, 0]).map(v => PDFNumber.of(v))),
+      PDFOperator.of(Op.ConcatTransformationMatrix, fit.map(v => PDFNumber.of(v))),
       PDFOperator.of(Op.DrawObject, [xName]),
       PDFOperator.of(Op.PopGraphicsState),
     );

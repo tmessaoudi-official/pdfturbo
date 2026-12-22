@@ -435,7 +435,7 @@ describe('SEC-1 round 7 — every PDF download prunes (R7-K-6)', () => {
   // box (reads a crop box) — so a third, on any PDF download, reds here.
   it('keepSharedResources is set only by the raster-only assembly and the sign-rect box', () => {
     const src = readFileSync('src/export/exportService.ts', 'utf8');
-    const sites = [...src.matchAll(/keepSharedResources: ([^ }]+)/g)].map(m => m[1]);
+    const sites = [...src.matchAll(/keepSharedResources: ([^ ,}]+)/g)].map(m => m[1]);
     expect(sites).toEqual(['opts?.rasterOnly', 'true']);
     expect(src).toMatch(/async assembledPageBox[\s\S]{0,800}keepSharedResources: true/);
   });

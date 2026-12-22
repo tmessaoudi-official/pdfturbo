@@ -7,7 +7,6 @@ import { describe, it, expect, vi } from 'vitest';
 import { editedName } from '../../src/docx/docxEditorController';
 import { dataUrlToBytes } from '../../src/handlers/signingHandler';
 import { isBlackColor } from '../../src/elements/redactionElement';
-import { clampCommentText, COMMENT_TEXT_CAP } from '../../src/export/pdfElementRenderer';
 import { appearanceImageBandHeight } from '../../src/signing/pdfSigner';
 import { MoveResizeCmd, TextEditCmd } from '../../src/core/commands/moveCmds';
 import type { PDFElement } from '../../src/elements/annotationElement';
@@ -48,17 +47,6 @@ describe('#23 isBlackColor — robust black detection', () => {
     expect(isBlackColor('#010101')).toBe(false);
     expect(isBlackColor('#ffffff')).toBe(false);
     expect(isBlackColor('rgb(0,0,1)')).toBe(false);
-  });
-});
-
-describe('#11 clampCommentText — non-silent truncation', () => {
-  it('passes short text through unchanged', () => {
-    expect(clampCommentText('hello')).toBe('hello');
-  });
-  it('truncates with an ellipsis past the cap', () => {
-    const out = clampCommentText('x'.repeat(COMMENT_TEXT_CAP + 50));
-    expect(out.length).toBe(COMMENT_TEXT_CAP);
-    expect(out.endsWith('…')).toBe(true);
   });
 });
 

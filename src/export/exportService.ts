@@ -904,7 +904,7 @@ export class ExportService {
     const docPage = this._ctx.documentModel.pages[pageIndex];
     if (!docPage) throw new Error(`No page ${pageIndex} to assemble.`);
     // Only the box is read, and nothing is saved, so the shared-resource prune (and its refusal) is not paid here.
-    const pdfDoc = await this._assemblePdfDoc(undefined, [docPage], { keepSharedResources: true });
+    const pdfDoc = await this._assemblePdfDoc(undefined, [docPage], { keepSharedResources: true, boxOnly: true });
     return pdfDoc.getPage(0).getCropBox();
   }
 
@@ -918,7 +918,7 @@ export class ExportService {
   private async _assemblePdfDoc(
     onPage?: (done: number, total: number) => void,
     pagesSubset?: import('../core/documentModel').DocumentPage[],
-    opts?: { flattenAllForms?: boolean; cleanMetadata?: boolean; keepSharedResources?: boolean },
+    opts?: { flattenAllForms?: boolean; cleanMetadata?: boolean; keepSharedResources?: boolean; /** No file is made of it. */ boxOnly?: boolean },
   ): Promise<import('@cantoo/pdf-lib').PDFDocument> {
     const { reportError } = this._ctx;
     const snap = this._drawnSnapshotNow();
@@ -1096,7 +1096,7 @@ export class ExportService {
       // SEC-1: every stand-in now names its image page, or — its page never rasterised — is cut.
       await resolveStandIns(pdfDoc, new Map([...pendingStandIns].map(([key, ref]) => [ref, imagePageOf.get(key)])));
 
-      this._warnUndrawn(pdfDoc);
+      if (!opts?.boxOnly) this._warnUndrawn(pdfDoc);
       return pdfDoc;
     }
   }
@@ -1140,8 +1140,8 @@ export class ExportService {
       const exported = new Set(exportedPages.filter(p => p.sourcePdfId === id).map(p => p.sourcePageNum - 1));
       const shown = placeWidgets(srcDoc);
       await prepareFieldAppearances(srcDoc, form, pdfDoc, field => field.acroField.getWidgets().some((widget) => {
-        const page = shown.get(widget.dict);
-        return !!page && exported.has(srcDoc.getPages().indexOf(page));
+        const pages = shown.get(widget.dict);
+        return !!pages?.some(page => exported.has(srcDoc.getPages().indexOf(page)));
       }));
       form.updateFieldAppearances();
       flattenShown(srcDoc, form, shown);

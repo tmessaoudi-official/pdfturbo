@@ -4,7 +4,8 @@
  */
 import { describe, it, expect } from 'vitest';
 import { PDFDocument, PDFName, PDFArray, PDFDict, PDFString, PDFRawStream, decodePDFRawStream } from '@cantoo/pdf-lib';
-import { appearanceTransform, flattenPageAnnotations, flattenDocumentAnnotations } from '../../src/export/flattenAnnotations';
+import { appearanceTransform } from '../../src/export/annotationAppearance';
+import { flattenPageAnnotations, flattenDocumentAnnotations } from '../../src/export/flattenAnnotations';
 
 describe('appearanceTransform — pdf.js getTransformMatrix', () => {
   it('maps a BBox onto the rect, scaling each axis', () => {

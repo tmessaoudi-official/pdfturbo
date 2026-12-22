@@ -17,11 +17,12 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerShimUrl as string;
 const BOX = { x: 40, y: 300, width: 200, height: 24 };
 const n = (s: string) => PDFName.of(s);
 
-async function source(edit: (form: PDFForm, pages: PDFPage[], doc: PDFDocument) => void): Promise<Uint8Array> {
+/** `keep`: leave the appearances `edit` wrote alone; pdf-lib's save draws a new field's again. */
+async function source(edit: (form: PDFForm, pages: PDFPage[], doc: PDFDocument) => void, keep = false): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const pages = [doc.addPage([300, 400]), doc.addPage([300, 400])];
   edit(doc.getForm(), pages, doc);
-  return doc.save({ useObjectStreams: false });
+  return doc.save({ useObjectStreams: false, updateFieldAppearances: !keep });
 }
 /** A text field; `y` keeps several apart. */
 function text(form: PDFForm, page: PDFPage, name: string, value: string, y = BOX.y): PDFDict {
@@ -125,6 +126,17 @@ describe('a field the file does not show', () => {
     });
   }
 
+  it('a field two pages list is drawn on both', async () => {
+    const bytes = await source((form, pages, doc) => {
+      const ref = doc.context.getObjectRef(text(form, pages[0], 'a', 'before')) as PDFRef;
+      pages[1].node.addAnnot(ref);
+    });
+    for (const run of [EXPORTS.Download, EXPORTS.Flatten]) {
+      const { svc, errors } = service(bytes, { a: 'typed' });
+      expect(await savedText(errors, () => run(svc))).toEqual(['typed', 'typed']);
+    }
+  });
+
   /** Dark pixels of page 1 as an image, in the 48 pt square around a 40 pt field at each `y`. */
   async function darkAt(bytes: Uint8Array, ys: readonly number[]): Promise<number[]> {
     const { svc, errors } = service(bytes, { a: 'typed' });
@@ -168,4 +180,61 @@ describe('a field the file does not show', () => {
     expect(on).toBeGreaterThan(20);
     expect(off).toBe(0);
   });
+});
+
+describe('a field whose appearance has its own coordinates', () => {
+  /** The box of the dark pixels of page 1, as pdf.js draws the page with its fields. */
+  async function ink(bytes: Uint8Array): Promise<number[]> {
+    const doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+    const page = await doc.getPage(1);
+    const viewport = page.getViewport({ scale: 1 });
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [viewport.width, viewport.height];
+    await page.render({ canvas, viewport }).promise;
+    const { data } = (canvas.getContext('2d') as CanvasRenderingContext2D).getImageData(0, 0, canvas.width, canvas.height);
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] > 120) continue;
+      const x = (i / 4) % canvas.width, y = Math.floor(i / 4 / canvas.width);
+      box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y);
+    }
+    return box;
+  }
+  async function saved(bytes: Uint8Array, cover: boolean): Promise<Uint8Array> {
+    const { svc, errors } = service(bytes, {}, cover);
+    let out: Blob | undefined;
+    (globalThis as Picker).showSaveFilePicker = () => Promise.resolve({ name: 'o', createWritable: () => Promise.resolve({
+      write: (d: Blob | ArrayBuffer) => { out = d instanceof Blob ? d : new Blob([d]); return Promise.resolve(); }, close: () => Promise.resolve() }) });
+    await svc.downloadFlattened();
+    await expect.poll(() => out !== undefined || errors.length > 0, { timeout: 20_000 }).toBe(true);
+    expect(errors).toEqual([]);
+    return new Uint8Array(await (out as Blob).arrayBuffer());
+  }
+
+  // The field is at x 40..240, y 300..324. Each appearance shows the value inside it, once fitted to the field.
+  const SHAPES: Record<string, { BBox: number[]; Matrix?: number[]; at: string; size: number }> = {
+    'the page\'s own': { BBox: [40, 300, 240, 324], at: '45 307', size: 12 },
+    'twice the size': { BBox: [0, 0, 400, 48], at: '10 14', size: 24 },
+    'turned': { BBox: [0, 0, 24, 200], Matrix: [0, 1, -1, 0, 24, 0], at: '5 7', size: 12 },
+  };
+  for (const [name, { BBox, Matrix, at, size }] of Object.entries(SHAPES)) {
+    const file = () => source((form, pages, doc) => {
+      const d = text(form, pages[0], 'ssn', 'x');
+      const Font = { F: doc.context.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica' }) };
+      const stream = doc.context.stream(`q BT /F ${size} Tf ${at} Td (12-34) Tj ET Q`, {
+        Type: 'XObject', Subtype: 'Form', BBox, ...(Matrix ? { Matrix } : {}), Resources: { Font },
+      });
+      d.set(n('AP'), doc.context.obj({ N: doc.context.register(stream) }));
+      d.delete(n('MK'));
+    }, true);
+    it(`${name}: drawn where the editor shows it, and gone under a redaction`, async () => {
+      const bytes = await file();
+      const shown = await ink(bytes);
+      expect(shown[0]).toBeGreaterThanOrEqual(40);
+      const flat = await ink(await saved(bytes, false));
+      flat.forEach((v, i) => { expect(Math.abs(v - shown[i]), `${flat} for ${shown}`).toBeLessThanOrEqual(1); });
+      const covered = await ink(await saved(bytes, true)); // the cover: x 30..250, y 70..110 from the top
+      expect(covered[0] >= 29 && covered[1] >= 69 && covered[2] <= 250 && covered[3] <= 110, `${covered}`).toBe(true);
+    });
+  }
 });

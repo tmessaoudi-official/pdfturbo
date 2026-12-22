@@ -10,6 +10,8 @@ import { CommentElement } from '../../src/elements/commentElement';
 import { renderElementToPdfLib } from '../../src/export/pdfElementRenderer';
 import { carryUndrawn, cutNotes } from '../../src/export/undrawn';
 import { bakeElementToPdf } from './_bakeHelper';
+import { clearState } from '../../src/infra/storage';
+import { boot, pdfFile } from './_appHarness';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerShimUrl as string;
 
@@ -99,10 +101,36 @@ describe('a note in the export', () => {
     expect(r.text.replace(/ /g, '')).toContain(url);
   });
 
+  it('a very long note in a box that holds it is drawn to its last word', async () => {
+    const r = await bake(`${'ill '.repeat(700)}LAST`, { x: 20, y: 20, width: 360, height: 360 });
+    expect(r.text).toContain('LAST');
+    expect(r.text).not.toContain('…');
+  });
+
   it('CONTROL: text that fits is drawn whole, with no ellipsis', async () => {
     const r = await bake('A short comment\non two lines');
     expect(r.text).toContain('on two lines');
     expect(r.text).not.toContain('…');
     expect(r.outside).toBe(0);
   });
+});
+
+it('a cut note is said when a file is made, and not when a signature is only being placed', async () => {
+  await clearState();
+  const app = await boot();
+  const doc = await PDFDocument.create();
+  doc.addPage([400, 300]);
+  try {
+    await app._loadDocumentFiles([pdfFile(await doc.save(), 'a.pdf')]);
+    app.elements.push(new CommentElement(20, 20, app.documentModel.pages[0].id, { text: LONG }));
+    const said: string[] = [];
+    app.reportError.warn = key => { said.push(key); };
+    await app.assembledPageBox(0);
+    expect(said).toEqual([]);
+    await app.assemblePdfBytes();
+    expect(said).toEqual(['toast.notesCut']);
+  } finally {
+    app._closeDocument();
+    await new Promise(r => { setTimeout(r, 900); });
+  }
 });

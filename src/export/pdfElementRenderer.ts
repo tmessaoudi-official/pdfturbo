@@ -17,13 +17,6 @@ import { sanitizeLinkUrl, toPdfUri } from '../utils/linkUrl';
 import { drawOrientedImage, jpegOrientation } from '../utils/jpegOrientation';
 import { LineCapStyle, PDFName, PDFArray, PDFNumber, PDFString, breakTextIntoLines } from '@cantoo/pdf-lib';
 
-/** Hard cap on baked comment text (#QA-2026-06-23 P3 #11) — raised from 200; when the text
- *  exceeds the cap it is truncated WITH a trailing ellipsis so the loss is visible, not silent. */
-export const COMMENT_TEXT_CAP = 2000;
-export function clampCommentText(text: string, cap = COMMENT_TEXT_CAP): string {
-  return text.length > cap ? text.slice(0, cap - 1) + '…' : text;
-}
-
 // A note's text: 10pt lines 14pt apart, the first baseline 14pt under the box top (4 of padding, ~10 of ascent —
 // the canvas textarea's layout); 2.2 is Helvetica's descent at that size.
 const NOTE = { pad: 4, size: 10, firstBaseline: 14, lineHeight: 14, descent: 2.2 };
@@ -461,7 +454,7 @@ async function renderComment(element: PDFElement, ctx: PdfRenderCtx, hlp: Render
   const corner = rectAnchor(ce.x, ce.y, ce.width, ce.height);
   const a = anchorForCenter(corner.x, corner.y, ew, eh);
   page.drawRectangle({ x: a.x, y: a.y, width: ew, height: eh, color: rgb(col.r, col.g, col.b), opacity: 0.85, borderColor: rgb(0.5, 0.5, 0.5), borderWidth: 1, ...(pdfRotVal ? { rotate: pdfRotVal } : {}) });
-  const typed = clampCommentText(ce.text ?? '');
+  const typed = ce.text ?? '';
   const arabic = isArabicText(typed);
   const text = arabic ? typed : drawable(typed); // Arabic needs its joiners until it is shaped
   if (!text) return;
