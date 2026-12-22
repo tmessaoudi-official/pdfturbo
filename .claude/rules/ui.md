@@ -756,3 +756,14 @@ eight modes; the QA sweep's phone pass repeats it while viewing and while drawin
   Lock PDF password went with the document, and the caller says `toast.pdfLockRemoved` last, because there is one
   toast element. `resetDocumentModel()` also calls `UndoRedoController.dropPendingEdits()`: an edit inside its 500 ms
   idle otherwise became the next document's first undo step.
+
+### A turned box is resized along its own sides (2026-12-22)
+- `InteractionHandler.resize` turns the pointer's movement into the box's own axes, then moves x/y so the corner across from the handle stays: a turned element is drawn about its centre, so changing width/height alone moves every corner. At 0 degrees x/y do not change.
+- Page limits are four inequalities on the size, one per edge (`_resizeLimits`), each with weights >= 0, so shrinking for one never breaks another. The ones on a single side are applied first. Past an edge the corner goes to the nearest allowed point.
+- Turning an element is not stopped at the page edge, so a corner can already be outside: the limit is then the size it has, never less. A strict limit would collapse it to 5 px on the first move.
+- The handle stays on the physical right in Arabic too (`right`, not `inset-inline-end`).
+- Guard: tests/browser/rotated-element.browser.test.ts, real mouse, ltr and rtl.
+
+### Extract pages refuses a list it cannot read in full (2026-12-22)
+- `unreadablePageParts` is asked before `parsePageRange`; both read the list through `readParts`, so they cannot disagree. The dialog stays open and `toast.extractUnreadable` names the parts as typed. The key uses `{{- parts}}` (unescaped): safe only because the toast writes textContent.
+- Two numbers with only a space between them are unreadable, not one number. Pages the document lacks are still left out without a message.

@@ -932,3 +932,17 @@ decided here: a stamp is still emitted into the DOCX/MD as a body paragraph (som
   above the heading threshold.
 - The formula guard exempts signed amounts, not signed digits. LibreOffice loads a bare +33612345678 as a number and
   the plus is gone. One currency sign is safe; letters (EUR) are not exempt.
+
+### A tightly spaced list is cut at its markers, not at its gaps (2026-12-22)
+
+- `groupLinesIntoParagraphs` decided on gap and size only, and the items of a tight list sit an ordinary wrap apart, so an untagged PDF exported "1. First 2. Second 3. Third" as one paragraph. Each group now goes through `splitListItems`. The tagged path's loose container text uses the same function.
+- A marker alone is never evidence: prose wraps on "2024. The next review" and "- 5 degrees". A line starts an item when it CONTINUES one already in its group (`continuesList`: next number of the same shape, or the same bullet glyph, at the same indent), or when it opens a run of two and at least one of the two breaks was not a wrap. A break can be a wrap only when the marker had no room left on the line above, in a group at least `MIN_MEASURE_SHARE` of the page wide. That keeps inline clauses "(b)" and "(c)" that happen to start lines inside their sentence.
+- Same indent: the reading-start edge (right edge on an RTL line) within `indentTolerance`, or, for numbers, the marker's far edge, because right-aligned "9." and "10." start a digit apart. "(v)" is read both as letter 22 and roman 5, so (iv), (v), (vi) is one list.
+- The marker is read from `buildRunsFromLines`, NOT from the words joined with spaces: Chrome draws "1" and "." as two items on an Arabic page ("1 ." is no marker), and "-" touching "5" is a minus sign.
+- Open items are not carried from one group to the next: a numbered section heading would otherwise make a body line wrapping on "2." an item.
+- Census: 40 fixture PDFs, tagged and with tags ignored: 2 lists change, both real lists.
+- Bounds: a single nested item with no sibling and no earlier list of its kind stays in its parent item; a plain line directly under the last item, at tight spacing, stays in that item; an item that wraps flush at the marker's indent exactly on the next number, or on its own bullet glyph, is split; two dash-led wraps in a column narrower than 30% of the page would read as a list; bare-dot letters ("a.") are still not markers, by the older author-initials rule.
+- Guards: `tests/utils/flowDocTightList.test.ts`, `tests/browser/flow-tight-list.browser.test.ts`.
+- An RTL item is measured from the RIGHT edge, for its depth and for "is this line its indented second line". Both were
+  read from the left, so every Arabic item had the maximum depth and Markdown showed it as a code block. A short RTL
+  line is labelled `alignment: 'right'`; that is where it starts, not a right-aligned block.

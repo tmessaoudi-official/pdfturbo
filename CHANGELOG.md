@@ -68,6 +68,16 @@ All notable changes to PDFturbo are documented here. This project follows
   box leaves no step and no trace.
 - **Pages**: *Rotate left* and *Rotate right* turn the way they say, blank pages can be rotated and exported alone, thumbnails
   follow every change, deleting an earlier page keeps you where you were, and a page you just left no longer covers a blank one.
+- Resizing a turned box: the corner you drag stays under the pointer, the opposite one stays where it is, and the box stops
+  at the page edge.
+- *Extract pages* names the part of the list it cannot read, such as the "x" in "1, x, 3", and waits for you to correct it.
+  It used to leave that part out without a word, and read "1 3" as page 13.
+- On a phone, the box for editing text already on the page stays on the screen; on a long line or a zoomed page it ran
+  past the right edge.
+- Closing the document, or opening another, while a file is being saved no longer removes the watermark and page numbers
+  from its last pages, and a Markdown, XFDF or signed file keeps the name of its own document.
+- **Tightly spaced lists keep their items.** In a PDF without tags they came out of the Word, Markdown and text exports as
+  one paragraph. Arabic lists are no longer nested eight levels deep, which Markdown showed as code.
 - **Word, Markdown, CSV and Excel exports** keep printed list numbers, table captions, nested tables and lists; CSV leaves
   negative amounts and phone numbers as they are.
 - Restoring a session with a password-protected PDF asks for the password instead of losing the work. The password is

@@ -1440,7 +1440,7 @@ range, the sign-rect box) is swapped for its snapshot pages by id, so a page del
 instead of the indices retargeting, and the Bates page number comes from the snapshot (an `indexOf` on the live list
 would find no clone and write page 0). `_resolveTableGrid` / `_extractPageTableData` default their `elements` to a
 snapshot taken at the call, for the browser harnesses that call them alone. The ink, the form values and the Lock PDF
-password are taken in the same step since 2026-12-22; the watermark and the Bates stamp are still read live. `InsertBlankPageCmd`'s redo now restores the same
+password are taken in the same step since 2026-12-22; the watermark and the Bates stamp too, since the same day (`DrawnSnapshot.marks`). `InsertBlankPageCmd`'s redo now restores the same
 page object (M2R3-3, the AddPagesCmd shape — `ui.md` § "Undoing an Insert pages").
 
 Guards: `tests/export/exportSnapshot.test.ts` (9 — the probe can see the secret in the plain source; Download and
@@ -1541,8 +1541,10 @@ MEASURED the `KNOWN_ISSUES.md` disposal bound: a text edit that leaves the histo
   very end, so a file the user had locked was saved with no password under "PDF downloaded!". Every export now reads
   `lock` in the same step as its snapshot and passes it to `_saveForExport` / `_applyExportPassword`, where the
   parameter is required. (2) The ink. Opening another PDF empties the live layer. `_drawnSnapshotNow()` copies each
-  page's strokes onto the page copy, for the exports that draw pages only. The entry above said otherwise until this date. The watermark, the Bates stamp and the
-  Markdown / XFDF file name are still read live. Rule: whenever leaving a document forgets one more thing, check every
+  page's strokes onto the page copy, for the exports that draw pages only. The entry above said otherwise until this date. (3) The watermark
+  and the Bates settings: read page by page, they were missing from the pages still to come. `_drawnSnapshotNow()`
+  copies them as `marks`, and `_applyOverlaysToPage` takes them as a required parameter. (4) The Markdown, XFDF and
+  signed file's name, now read before the first await, with the drawn signature and the XFDF form values. Rule: whenever leaving a document forgets one more thing, check every
   export that reads it after an await.
 - Every canvas `renderRedactedLayers` hands to pdf.js already has a 2D context (`canvas2d`). pdf.js makes a canvas
   without one OPAQUE, text on an opaque canvas gets subpixel smoothing where the system uses it, and a redacted page

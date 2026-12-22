@@ -329,3 +329,9 @@ content-stream tokenizer (`consumeNumberBody`) now keeps `1e-3`/`2.5E+2` as ONE 
 - Tests: a font from doc.embedFont is readable only after doc.save(), so a second edit on the same unsaved document
   cannot see its widths.
 - The export of a fallback overlay is a picture (its cover is a redaction): check its pixels, getTextContent is empty.
+
+### The edit box stays on a phone screen (2026-12-22)
+
+- The inline edit box on a phone stays between the screen edges. `.true-edit-input` is `position: fixed`, so neither the page nor the browser ever scrolls its end into view. On a phone (`isPhoneUi()`) `_openTrueEditInput` writes its width and left as CSS `min()`/`clamp()` on `100vw` and the safe-area insets, not as numbers, so they still hold after the phone is turned. Its text is at least 16 px there, because iOS zooms into smaller fields (by rule, not seen on an iPhone). The desktop keeps the plain left and min-width. Guard: tests/browser/phone-edit-box.browser.test.ts.
+- An Arabic tap opens no such box: it puts a text box ON the page, and Chromium scrolls the page to its caret. Pinned as a control in the same file.
+- Test trap: to drive the phone shell in a browser test, call `enter()` and pass `app.uiController.onChange` to `refresh()` yourself. `start()` leaves matchMedia listeners that would build a second shell over the next booted app. Without the onChange, the page canvas stays `display: none`, because `phone-has-doc` is never set.

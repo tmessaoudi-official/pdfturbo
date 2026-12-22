@@ -130,12 +130,13 @@ under storage pressure; no claim is made here about any other browser's rule.
   that moment depends on what it reads:
   - **A PDF or image export** (Download, Download page, Export page as image, Flatten, Sanitize, Compress, Sign) is
     built from the file's bytes, not from pdf.js, so it **finishes and saves the document as it was when you started
-    the export** — its redactions, annotations, ink, Lock PDF password and pages included — except the watermark and Bates stamp, which the
-    export reads as it reaches each page: after the close the plain pages carry none while redacted pages keep them
-    [Inferred for the redacted pages] (M2 round 5, measured by a reviewer's probe on a plain page of Download; not fixed — neither decides what a redaction removes)
-    [Verified for Download and Download page:
-    `tests/export/exportSnapshot.test.ts`, a close while the sources load; Inferred for Flatten, Sanitize, Compress and
-    Sign, which build through the same `_assemblePdfDoc`; Export page as image has its own path and no close-mid-export test]. Until
+    the export** — its redactions, annotations, ink, watermark, page numbers, Lock PDF password, file name and pages
+    included. (Until 2026-12-22 the watermark and the Bates stamp were read as the export reached each page, so after a
+    close the plain pages carried none.)
+    [Verified for Download: `tests/export/exportSnapshot.test.ts` and `tests/browser/leave-mid-export.browser.test.ts`,
+    a close and a replacement mid-export; for Download page: `exportSnapshot.test.ts`; for Export page as image: what
+    the page is given, same file; for the signed file's name: `tests/handlers/signingContext.test.ts`; Inferred for
+    Flatten, Sanitize, Compress and Sign, which build through the same `_assemblePdfDoc`]. Until
     the milestone-2 review it read the annotation list live, so a close mid-export shipped a redacted page unredacted.
   - **A text export** (DOCX, Markdown, CSV, XLSX, XFDF) and **an OCR run** still drawing its page read pages through pdf.js and fail with
     their own failure toast [Inferred: each reaches its own catch; not exercised by a test]. An OCR run already recognising
@@ -643,11 +644,11 @@ landed rather than a bare "todo". Full lens reports: `var/claude/ws5/` (gitignor
   (`toolbar.recentFiles`, `toast.recentFileUnavailable`) and `toolbar.sanitizeTitle` — plus the two
   UNRECONCILED marker sets (`formatting.*` Slice 2, `modal.signers.*`) were **CLOSED BY DEVELOPER
   RULING on 2026-09-13** ("consider the arabic review done"). That is a ruling, not a second native
-  read, and it is recorded as one. **199 values are pending** (counted against `ar.json` by script on 2026-12-22: 72
-  before, 127 since) — the phone layout's 108 `phone.*` keys and `toolbar.install` (2026-12), the eighteen of the
+  read, and it is recorded as one. **200 values are pending** (counted against `ar.json` by script on 2026-12-22: 72
+  before, 128 since) — the phone layout's 108 `phone.*` keys and `toolbar.install` (2026-12), the nineteen of the
   whole-app audit (2026-12-22: `docxEditor.confirmClose`/`image`/`keptObject`, `docxToolbar.blockType`,
   `findbar.keepHighlightTitle`/`replaceAllTitle`, `sign.error.LOCK_ACTIVE`/`UNSUPPORTED_KEY`, `toast.charsNotDrawn`,
-  `docxExported`, `imageExported`, `mdExported`, `ocrPageChanged`, `redactionNotCovered`, `sessionNeedsPassword`,
+  `docxExported`, `extractUnreadable`, `imageExported`, `mdExported`, `ocrPageChanged`, `redactionNotCovered`, `sessionNeedsPassword`,
   `unsupportedFields_one`/`_other`, `toolbar.exportTableTitle`), the 41 phone-signature-pad keys (`pad.*` 19, `modal.signature.*` 22 — the pad page f251f30, Sign on phone + Import image 16906ff, Scan 3cd3054, the pad's ink controls (7b, `pad.color`/`width`/`widthDown`/`widthUp`), the full-screen controls (row 11, `pad.fullscreen`/`exitFullscreen`/`rotateHint`), the flattened-image refusal (7b W22-F, `modal.signature.importError.flattened`); 2026-11-10/12, all new, session-written), then `toolbar.addTextTitle`, `toolbar.signersTitle`, `formatting.fontSizeDownTitle`, `toolbar.ocrTitle`, `toolbar.signCertTitle`, `formatting.fontSizeUpTitle`, `toolbar.editTextTitle`, `toolbar.exportDocxTitle`, `toolbar.exportMdTitle`, `formatting.superscript`, `formatting.subscript`, `formatting.bulletList` and `formatting.numberedList` (re-worded so the accessible name starts with the visible text, WCAG 2.5.3, axe-core 4.14 on 2026-11-10) and `toolbar.langAria` (new, same change), `toast.trueEditDecorationSkipped` and `toast.trueEditFontSubstitutedDecorationSkipped` (new, milestone 2), `toast.exportResourcesUnreadable` (new, SEC-1,
   2026-10-08) and the fourteen below (this line said three from WS7 round 10 on and
   missed five later keys: `toast.pdfLoadRefused` (WS7 round 15), `toast.exportLayersConflict` (WS8),
