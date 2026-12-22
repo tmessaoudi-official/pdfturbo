@@ -2,6 +2,7 @@
  * An export takes seconds, and the document can be closed or replaced meanwhile (by keyboard: the progress overlay stops the
  * pointer only). Both forget the Lock PDF password and the ink of the document they leave, and the export read each of them
  * late — so a locked file was written with NO password, and the pages not yet built lost their ink, under "PDF downloaded!".
+ * The watermark and the page numbers were read page by page too, so the last pages came out without them.
  * The real app and the real download; the file is read back.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -87,6 +88,16 @@ describe.each(LEAVE)('a document %s while it is exported', (_name, leave) => {
   it('still has the ink of its last page', async () => {
     app.inkLayer.addStroke(app.documentModel.pages[PAGES - 1].id, { type: 'ink', points: [{ x: 20, y: 100 }, { x: 280, y: 100 }], width: 10, color: '#ff0000' });
     expect(await redOnLastPage(await downloadWhile(leave))).toBeGreaterThan(1500);
+  });
+
+  it('still has the watermark on its last page', async () => {
+    app.setWatermark({ enabled: true, text: 'DRAFT', color: '#ff0000', fontSize: 60, opacity: 1, angle: 0, density: 1 });
+    expect(await redOnLastPage(await downloadWhile(leave))).toBeGreaterThan(1500);
+  });
+
+  it('still has the page number on its last page', async () => {
+    app.setBates({ ...app.documentModel.bates, enabled: true, mode: 'bates', prefix: 'ACME', color: '#ff0000', fontSize: 24 });
+    expect(await redOnLastPage(await downloadWhile(leave))).toBeGreaterThan(200);
   });
 });
 
