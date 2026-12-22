@@ -4,8 +4,9 @@
  * /ActualText. Every position and string comes from pdf.js (`shownText`), never from the engine under test.
  */
 import { describe, it, expect } from 'vitest';
+import { PDFDocument, PDFDict, PDFName } from '@cantoo/pdf-lib';
 import {
-  replaceTextAt, deleteTextAt, addDecorationAt, getEditableTextAt, findTextOpAt, locateTextOps, groupOps, tokenizeContentStream,
+  replaceTextAt, deleteTextAt, addDecorationAt, getEditableTextAt, findTextOpAt, isByteSwapUnsafeFont, locateTextOps, groupOps, tokenizeContentStream,
 } from '../../src/utils/contentStreamEditor';
 import { loadContentPdf, shownText, pageStream } from './_contentPdfFixture';
 
@@ -152,6 +153,95 @@ describe('the rest of a line drawn as several shows (trueedit-6)', () => {
   });
 });
 
+describe('words spaced by TJ numbers (trueedit-9)', () => {
+  const TEX = 'BT /F1 12 Tf 72 700 Td [(The)-333(resul)20(s)-333(are)-333(clear)]TJ ET';
+  const lineOf = async (doc: PDFDocument) => (await shownText(doc)).map(t => t.str).join('|');
+
+  it('the editor shows the spaces', async () => {
+    expect(getEditableTextAt(await loadContentPdf(TEX), 0, at(72, 700))).toBe('The resuls are clear');
+  });
+
+  it.each([
+    ['a letter added', 'The results are clear'],
+    ['a letter removed', 'The resul are clear'],
+    ['a word added', 'The big resuls are clear'],
+    ['a word removed', 'The are clear'],
+    ['two words rewritten', 'The outcome was clear'],
+    ['the first word', 'All resuls are clear'],
+    ['the last word', 'The resuls are obvious'],
+    ['a word at the end', 'The resuls are clear now'],
+    ['everything', 'Nothing remains'],
+  ])('%s reads back as typed', async (_n, text) => {
+    const doc = await loadContentPdf(TEX);
+    expect(await replaceTextAt(doc, 0, at(72, 700), text)).toBe(true);
+    expect(await lineOf(doc)).toBe(text);
+    expect(getEditableTextAt(doc, 0, at(72, 700))).toBe(text);
+  });
+
+  it('touches only the changed word: the other segments and gaps keep their bytes', async () => {
+    const doc = await loadContentPdf(TEX);
+    await replaceTextAt(doc, 0, at(72, 700), 'The results are clear');
+    expect(pageStream(doc)).toMatch(/\[\(The\) -333 \(result\) 20 \(s\) -333 \(are\) -333 \(clear\)\] TJ/);
+  });
+
+  it('joining two words removes the gap', async () => {
+    const doc = await loadContentPdf(TEX);
+    await replaceTextAt(doc, 0, at(72, 700), 'The resulsare clear');
+    expect(await lineOf(doc)).toBe('The resulsare clear');
+  });
+
+  it('a space the text already has is not doubled by a justification gap', async () => {
+    const doc = await loadContentPdf('BT /F1 12 Tf 72 700 Td [(one )-250(two)-250( three)]TJ ET');
+    expect(getEditableTextAt(doc, 0, at(72, 700))).toBe('one two three');
+  });
+
+  it('works on an embedded font with no space glyph (hex codes through its ToUnicode)', async () => {
+    const letters = [...'abcdefghijklmnopqrstuvwxyz'];
+    const cmap = `begincodespacerange <00> <FF> endcodespacerange\n${letters.length} beginbfchar\n${letters.map((c, i) => `<${(i + 1).toString(16).padStart(2, '0')}> <00${c.charCodeAt(0).toString(16)}>`).join('\n')}\nendbfchar`;
+    const hex = (w: string) => `<${[...w].map(c => (letters.indexOf(c) + 1).toString(16).padStart(2, '0')).join('')}>`;
+    const doc = await loadContentPdf(`BT /F3 12 Tf 72 700 Td [${hex('the')}-333${hex('resuls')}-333${hex('are')}] TJ ET`, {
+      fonts: { F3: { Type: 'Font', Subtype: 'Type1', BaseFont: 'ABCDEF+CMR10', FirstChar: 0, LastChar: 27, Widths: Array(28).fill(500) } },
+    });
+    const font = doc.context.lookup(doc.getPage(0).node.Resources()?.lookup(PDFName.of('Font'), PDFDict).get(PDFName.of('F3'))) as PDFDict;
+    font.set(PDFName.of('ToUnicode'), doc.context.register(doc.context.stream(cmap)));
+    expect(getEditableTextAt(doc, 0, at(72, 700))).toBe('the resuls are');
+    expect(await replaceTextAt(doc, 0, at(72, 700), 'the new results are')).toBe(true); // true, not 'substituted'
+    expect(await lineOf(doc)).toBe('the new results are');
+  });
+});
+
+describe('WinAnsi, MacRoman and Standard bytes of a non-embedded font (trueedit-10)', () => {
+  const plain = (Encoding?: string, Subtype = 'Type1', BaseFont = 'Helvetica') => ({ F1: { Type: 'Font', Subtype, BaseFont, ...(Encoding ? { Encoding } : {}) } });
+
+  it('curly quote, dash and euro are shown, kept and written back in place', async () => {
+    const doc = await loadContentPdf('BT /F1 12 Tf 72 700 Td (It\\222s the caf\\351 \\226 5\\200) Tj ET');
+    expect(getEditableTextAt(doc, 0, at(72, 700))).toBe('It’s the café – 5€');
+    expect(await replaceTextAt(doc, 0, at(72, 700), 'It’s a café – “6€”')).toBe(true);
+    expect((await shownText(doc)).map(t => t.str)).toEqual(['It’s a café – “6€”']);
+    expect(pageStream(doc)).not.toContain('GSEdit'); // in place, no redraw
+  });
+
+  it.each([
+    ['MacRoman', plain('MacRomanEncoding'), '(caf\\216 noir)', 'café noir', 'café Zoë'],
+    ['Standard (no /Encoding)', plain(), "(it's \\252ok\\272)", 'it’s “ok”', 'it’s “fine”'],
+    ['a TrueType with no /Encoding, not flagged nonsymbolic', { F1: { ...plain(undefined, 'TrueType', 'Arial').F1, FontDescriptor: { Type: 'FontDescriptor', FontName: 'Arial', Flags: 2 } } }, "(it's caf\\351)", "it's café", "it's cafés"],
+  ])('%s', async (_n, fonts, show, text, edited) => {
+    const doc = await loadContentPdf(`BT /F1 12 Tf 72 700 Td ${show} Tj ET`, { fonts });
+    expect((await shownText(doc))[0].str).toBe(text);
+    expect(getEditableTextAt(doc, 0, at(72, 700))).toBe(text);
+    expect(await replaceTextAt(doc, 0, at(72, 700), edited)).toBe(true);
+    expect((await shownText(doc))[0].str).toBe(edited);
+    expect(pageStream(doc)).not.toContain('GSEdit');
+  });
+
+  it('a character the encoding lacks still goes to the redraw', async () => {
+    const doc = await loadContentPdf('BT /F1 12 Tf 72 700 Td (cafe) Tj ET', { fonts: plain() }); // Standard has no é
+    expect(await replaceTextAt(doc, 0, at(72, 700), 'café')).toBe(true);
+    expect(pageStream(doc)).toContain('GSEdit');
+    expect((await shownText(doc)).map(t => t.str)).toEqual(['café']);
+  });
+});
+
 describe('state set inside a closed q … Q (trueedit-14)', () => {
   it('a redraw of black text after a grey box is black', async () => {
     const doc = await loadContentPdf('q 0.9 g 60 690 300 30 re f Q BT /F1 12 Tf 72 700 Td (Hello world) Tj ET');
@@ -170,5 +260,15 @@ describe('state set inside a closed q … Q (trueedit-14)', () => {
   it('the font set before a q is the font after its Q', () => {
     const t = locateTextOps(groupOps(tokenizeContentStream('/F1 12 Tf q /F2 20 Tf BT (a) Tj ET Q BT (b) Tj ET')));
     expect(t.map(o => [o.fontKey, o.fontSize])).toEqual([['/F2', 20], ['/F1', 12]]);
+  });
+});
+
+describe('the standard Symbol and ZapfDingbats fonts (trueedit-18)', () => {
+  it.each(['Symbol', 'SymbolMT', 'ZapfDingbats', 'Wingdings'])('%s: letters are redrawn, not written as its glyphs', async (BaseFont) => {
+    const doc = await loadContentPdf('BT /F1 12 Tf 72 700 Td (\\267) Tj ET', { fonts: { F1: { Type: 'Font', Subtype: 'Type1', BaseFont } } });
+    expect(isByteSwapUnsafeFont(doc, 0, '/F1')).toBe(true);
+    expect(getEditableTextAt(doc, 0, at(72, 700))).toBeNull();
+    expect(await replaceTextAt(doc, 0, at(72, 700), 'Note')).toBe('substituted');
+    expect((await shownText(doc)).map(t => t.str)).toEqual(['Note']);
   });
 });

@@ -1471,16 +1471,134 @@ export function fillColorToHex(raw: string): string | undefined {
 
 // ── In-stream replacement helpers ─────────────────────────────────────────────
 
-function isAsciiSafe(text: string): boolean {
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (c < 32 || c > 126) return false;
-  }
-  return true;
+/** Write bytes as a literal string: ASCII as itself, anything else as an octal escape. */
+function encodeLiteralBytes(bytes: number[]): string {
+  return `(${bytes.map(b => {
+    const ch = String.fromCharCode(b);
+    if (b < 32 || b > 126) return `\\${b.toString(8).padStart(3, '0')}`;
+    return ch === '\\' || ch === '(' || ch === ')' ? `\\${ch}` : ch;
+  }).join('')})`;
 }
 
-function encodeLiteralString(text: string): string {
-  return '(' + text.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)') + ')';
+/** How a font's codes read as text and are written back. `write` takes one character. */
+interface TextCodec {
+  size: 1 | 2;
+  read: (code: number) => string | undefined;
+  write: (ch: string) => number | undefined;
+  /** Rewritten strings are hex tokens; literal ones otherwise. */
+  hex: boolean;
+}
+
+const ASCII_CODEC: TextCodec = {
+  size: 1, hex: false,
+  read: code => String.fromCharCode(code),
+  write: ch => (ch >= ' ' && ch <= '~' ? ch.charCodeAt(0) : undefined),
+};
+
+/**
+ * A TJ number this far below zero (thousandths of the font size) between two words draws the space between them: LaTeX
+ * and others write no space character. Letter kerning stays well above it, a word space well below.
+ */
+const WORD_GAP = -200;
+
+/** One piece of a shown string: a code with the text it reads as, or a TJ number (`text` is a space for a word gap). */
+type ShownPiece = { text: string; code: number; tok: number } | { text: string; num: CsToken };
+const isGap = (p: ShownPiece): boolean => 'num' in p && p.text === ' ';
+
+/** Read string and number tokens as text, word gaps included. Null for a code the codec cannot read, when `strict`. */
+function shownPieces(items: CsToken[], codec: Pick<TextCodec, 'size' | 'read'>, gaps: boolean, strict = false): ShownPiece[] | null {
+  const pieces: ShownPiece[] = [];
+  for (const [tok, item] of items.entries()) {
+    if (item.type === 'number') { pieces.push({ text: '', num: item }); continue; }
+    const bytes = tokenBytes(item);
+    for (let i = 0; i + codec.size <= bytes.length; i += codec.size) {
+      const code = codec.size === 1 ? bytes[i] : (bytes[i] << 8) | bytes[i + 1];
+      const text = codec.read(code);
+      if (text === undefined && strict) return null;
+      pieces.push({ text: text ?? '', code, tok });
+    }
+  }
+  if (!gaps) return pieces;
+  let before = '';
+  for (const [i, p] of pieces.entries()) {
+    if ('num' in p && (p.num.value ?? 0) <= WORD_GAP && /\S$/.test(before)) {
+      const after = pieces.slice(i + 1).find(q => q.text !== '')?.text ?? '';
+      if (/^\S/.test(after)) p.text = ' ';
+    }
+    if (p.text !== '') before = p.text;
+  }
+  return pieces;
+}
+
+/**
+ * Write `newText` over a show op's string and number tokens, changing only what differs: the pieces both texts start
+ * and end with keep their codes and their kerning. In between, words the op separates by gaps are separated by gaps
+ * again; otherwise the new characters fill the old strings by their old lengths, the last one taking what is left, so
+ * the kerning numbers stay where they were. Null when a new character has no code.
+ */
+function rewriteShown(items: CsToken[], newText: string, codec: TextCodec, gaps: boolean): CsToken[] | null {
+  const old = shownPieces(items, codec, gaps) ?? [];
+  let start = 0, from = 0;
+  while (start < old.length && newText.startsWith(old[start].text, from)) from += old[start++].text.length;
+  while (start > 0 && old[start - 1].text === '') start--; // a kerning number at the edge goes with what follows it
+  let end = old.length, to = newText.length;
+  while (end > start && to - old[end - 1].text.length >= from && newText.endsWith(old[end - 1].text, to)) to -= old[--end].text.length;
+  const middle = old.slice(start, end);
+  const text = newText.slice(from, to);
+
+  const encode = (t: string): ShownPiece[] | null => {
+    const out: ShownPiece[] = [];
+    for (const ch of t) {
+      const code = codec.write(ch);
+      if (code === undefined) return null;
+      out.push({ text: ch, code, tok: -1 });
+    }
+    return out;
+  };
+  let written: ShownPiece[] = [];
+  const gap = old.find(isGap);
+  if (gap && (middle.some(isGap) || text.includes(' '))) {
+    for (const [i, word] of text.split(' ').entries()) {
+      const codes = encode(word);
+      if (!codes) return null;
+      written.push(...(i > 0 ? [gap] : []), ...codes);
+    }
+  } else {
+    const codes = encode(text);
+    if (!codes) return null;
+    for (const p of middle) {
+      if ('num' in p) written.push(p);
+      else written.push(...codes.splice(0, 1));
+    }
+    written.push(...codes);
+  }
+
+  // Back to tokens: a string ends at a number, and one whose codes are all still there keeps its bytes.
+  const tokens: CsToken[] = [];
+  let run: number[] = [], runToks = new Set<number>();
+  const flush = (): void => {
+    if (run.length === 0) return;
+    const [tok] = runToks;
+    const kept = runToks.size === 1 && tok >= 0 && old.filter(p => 'tok' in p && p.tok === tok).length === run.length;
+    const bytes = codec.size === 1 ? run : run.flatMap(c => [c >> 8, c & 0xff]);
+    if (kept) tokens.push(items[tok]);
+    else if (codec.hex) tokens.push({ type: 'hexstring', raw: `<${bytes.map(b => b.toString(16).padStart(2, '0').toUpperCase()).join('')}>` });
+    else tokens.push({ type: 'string', raw: encodeLiteralBytes(bytes) });
+    run = [];
+    runToks = new Set();
+  };
+  for (const p of [...old.slice(0, start), ...written, ...old.slice(end)]) {
+    if ('num' in p) { flush(); tokens.push(p.num); }
+    else { run.push(p.code); runToks.add(p.tok); }
+  }
+  flush();
+  return tokens;
+}
+
+/** Give a TJ op a new array. */
+function setTjItems(arr: CsToken, items: CsToken[]): void {
+  arr.items = items;
+  arr.raw = `[${items.map(t => t.raw).join(' ')}]`;
 }
 
 /**
@@ -1519,49 +1637,18 @@ export function decodeLiteralString(raw: string): string {
 
 /**
  * Try to replace the string payload of a show op in-place.
- * Only succeeds when the operand is a literal string `(...)` and newText is
- * pure ASCII (32–126) — hex-encoded or non-ASCII content is left unchanged.
+ * Only succeeds when the operand is a literal string `(...)` (or a TJ array holding one: its hex segments are then
+ * rewritten too, limits row 49) and `codec` can write every new character; anything else is left unchanged.
  * Returns true on success (stream modified); false when the fallback path is needed.
  */
-export function replaceShowOpInPlace(op: CsOp, newText: string): boolean {
-  if (!isAsciiSafe(newText)) return false;
-
-  if (op.operator === 'TJ') {
-    const arr = op.operands[0];
-    if (!arr || arr.type !== 'array' || !arr.items) return false;
-    // Limits row 49: a mixed array's HEX segments are rewritten too (as literals — byte == character here), else they
-    // keep showing their old glyphs. An all-hex array still goes to Path 2/3.
-    const stringItems = arr.items.filter(t => t.type === 'string' || t.type === 'hexstring');
-    if (!stringItems.some(t => t.type === 'string')) return false; // all hex → can't replace safely
-    // Gap 1 (kerning preservation): distribute newText across the EXISTING string
-    // segments by their original character counts, leaving the kerning numbers
-    // between them untouched. Equal-length edits keep each segment's char count
-    // (so kerning stays in its original visual position); a length delta is
-    // absorbed by the LAST segment (the common "fix one word" edit). This
-    // replaces the old collapse-to-one-literal behaviour that discarded all
-    // kerning and reflowed the line, shifting neighbouring glyphs.
-    const lengths = stringItems.map(it => it.type === 'string'
-      ? decodeLiteralString(it.raw).length
-      : Math.ceil(it.raw.replace(/^</, '').replace(/>$/, '').replace(/\s/g, '').length / 2));
-    let cursor = 0;
-    for (let si = 0; si < stringItems.length; si++) {
-      const isLast = si === stringItems.length - 1;
-      const take = isLast ? newText.length - cursor : Math.min(lengths[si], newText.length - cursor);
-      const slice = take > 0 ? newText.slice(cursor, cursor + take) : '';
-      cursor += slice.length;
-      stringItems[si].raw = encodeLiteralString(slice);
-      stringItems[si].type = 'string';
-    }
-    arr.raw = `[${arr.items.map(t => t.raw).join(' ')}]`;
-    return true;
-  }
-
-  // Tj, ', "
-  const str = op.operands[op.operands.length - 1];
-  if (!str) return false;
-  if (str.type === 'hexstring') return false;
-  if (str.type !== 'string') return false;
-  str.raw = encodeLiteralString(newText);
+export function replaceShowOpInPlace(op: CsOp, newText: string, codec: TextCodec = ASCII_CODEC): boolean {
+  const last = op.operands[op.operands.length - 1];
+  const items = op.operator === 'TJ' ? last?.items : last && [last];
+  if (!items?.some(t => t.type === 'string')) return false;
+  const written = rewriteShown(items, newText, codec, op.operator === 'TJ');
+  if (!written) return false;
+  if (op.operator === 'TJ') setTjItems(last, written);
+  else last.raw = written[0]?.raw ?? '()';
   return true;
 }
 
@@ -1956,86 +2043,38 @@ export function findTextOpAt(
 }
 
 /**
- * Decode one show op's shown text into a logical string, mirroring the operand
- * kinds the edit path (`replaceShowOpInPlace` / `replaceShowOpHex` / Path-2) acts
- * on, so the decoded text never diverges from what `replaceTextAt` will replace:
- *   - literal-string operands  → `decodeLiteralString` (the same helper the edit
- *     path uses to MEASURE segment lengths);
- *   - hex operands / `TJ` hex items, font WITH ToUnicode → the font's CMap
- *     (`forward`, keyed by integer char code), split into `bytesPerCode`-sized code
- *     units — the SAME map Path-2 builds (it inverts this map to re-encode);
- *   - hex operands, font WITHOUT ToUnicode but `byteSwapSafe` → the single-byte
- *     codes are their own character codes (a standard, non-embedded font where
- *     byte == ASCII; pdf-lib's `drawText` emits standard-font text as hex). This is
- *     the exact case Path-1 (`replaceShowOpInPlace`) edits, so decoding it here
- *     keeps prefill == replacement. A byte-swap-UNSAFE font (subset/CID/embedded)
- *     with no ToUnicode is undecodable here → '' (caller keeps the clicked string).
- * Numeric `TJ` kerning entries are ignored; segments are concatenated in stream
- * order. Returns '' when nothing decodes (the caller treats '' as "give up").
+ * The logical text a show op draws, read with the codec the edit writes back with, so the text the editor shows never
+ * differs from the text `replaceTextAt` replaces. A TJ number wide enough to be a word gap reads as a space. '' when
+ * the font cannot be read (`codec` null: a subset, CID or embedded font without a ToUnicode or a readable /Encoding,
+ * whose bytes are glyph codes, not characters), or when `strict` and one code has no text.
  */
-function decodeShowOpText(
-  op: CsOp,
-  forward: Map<number, string> | null,
-  bytesPerCode: 1 | 2,
-  byteSwapSafe: boolean,
-  strict = false,
-): string {
-  // Decode a raw byte sequence to a logical string, applying the SAME font-safety
-  // gate to literal- and hex-string operands alike. A literal `( … )` operand's
-  // bytes are char codes in the font's encoding exactly like a hex operand's —
-  // for a subset/CID/embedded font those are glyph codes, NOT ASCII, so decoding
-  // them verbatim yields garbage. (The literal branch used to skip this gate,
-  // which prefilled the inline editor with random characters — the click-to-edit
-  // regression.)
-  const decodeBytes = (bytes: number[]): string | null => {
-    let out = '';
-    if (forward) {
-      for (let i = 0; i + bytesPerCode <= bytes.length; i += bytesPerCode) {
-        let code = 0;
-        for (let k = 0; k < bytesPerCode; k++) code = (code << 8) | bytes[i + k];
-        const uni = forward.get(code);
-        if (uni !== undefined) out += uni;
-        // A map read from the /Encoding (limits row 39) has no entry for a code it cannot name: reading the run
-        // without it would pre-fill text the op does not show, and the edit would write the rest back without it.
-        else if (strict) return null;
-      }
-      return out;
-    }
-    // No ToUnicode: only a standard byte==ASCII font is safely decodable (Path-1).
-    if (!byteSwapSafe) return '';
-    for (const b of bytes) out += String.fromCharCode(b);
-    return out;
-  };
+function decodeShowOpText(op: CsOp, codec: ReadCodec | null): string {
+  if (!codec) return '';
+  const last = op.operands[op.operands.length - 1];
+  const items = op.operator === 'TJ' ? last?.items ?? [] : last ? [last] : [];
+  return shownPieces(items, codec, op.operator === 'TJ', codec.strict)?.map(p => p.text).join('') ?? '';
+}
 
-  const hexToBytes = (inner: string): number[] => {
-    const clean = inner.replace(/\s+/g, '');
-    const bytes: number[] = [];
-    for (let i = 0; i + 2 <= clean.length; i += 2) bytes.push(parseInt(clean.slice(i, i + 2), 16));
-    return bytes;
-  };
-  const literalToBytes = (raw: string): number[] => {
-    const decoded = decodeLiteralString(raw);
-    const bytes: number[] = [];
-    for (let i = 0; i < decoded.length; i++) bytes.push(decoded.charCodeAt(i) & 0xff);
-    return bytes;
-  };
+/** How a show op is read. `strict`: a code without text makes the whole run unreadable. */
+type ReadCodec = Pick<TextCodec, 'size' | 'read'> & { strict: boolean };
 
-  const decodeToken = (tok: CsToken | undefined): string | null => {
-    if (!tok) return '';
-    if (tok.type === 'string') return decodeBytes(literalToBytes(tok.raw));
-    if (tok.type === 'hexstring') return decodeBytes(hexToBytes(tok.raw.replace(/^</, '').replace(/>$/, '')));
-    return '';
-  };
+/** The codec of a page's (or form's) font: its ToUnicode or readable /Encoding, else its plain base encoding. */
+function readCodec(doc: PDFDocument, pageIndex: number, fontKey: string, xObjectName?: string): ReadCodec | null {
+  const map = getPageFontCodeMap(doc, pageIndex, fontKey, xObjectName);
+  // A map read from the /Encoding (limits row 39) has no entry for a code it cannot name: reading the run without it
+  // would pre-fill text the op does not show, and the edit would write the rest back without it.
+  if (map) return { size: map.bytesPerCode, read: code => map.forward.get(code), strict: map.fromEncoding };
+  if (isByteSwapUnsafeFont(doc, pageIndex, fontKey, xObjectName)) return null;
+  return { ...plainCodec(doc, pageIndex, fontKey, xObjectName), strict: false };
+}
 
-  if (op.operator === 'TJ') {
-    const arr = op.operands[0];
-    if (!arr || arr.type !== 'array' || !arr.items) return '';
-    // Concatenate string/hex segments in order; ignore the numeric kerning entries.
-    const parts = arr.items.filter(t => t.type === 'string' || t.type === 'hexstring').map(decodeToken);
-    return parts.includes(null) ? '' : parts.join('');
-  }
-  // Tj, ', " — the shown string is the last operand.
-  return decodeToken(op.operands[op.operands.length - 1]) ?? '';
+/** The codec of a font whose bytes are the characters of its base encoding (Path 1). A character's first code is written. */
+function plainCodec(doc: PDFDocument, pageIndex: number, fontKey: string, xObjectName?: string): TextCodec {
+  const names = plainEncodingNames(doc, getPageFontEntry(doc, pageIndex, fontKey, xObjectName));
+  const text = names.map(n => (n ? glyphNameToUnicode(n) ?? undefined : undefined));
+  const codes = new Map<string, number>();
+  text.forEach((t, code) => { if (t !== undefined && !codes.has(t)) codes.set(t, code); });
+  return { size: 1, hex: false, read: code => text[code], write: ch => codes.get(ch) };
 }
 
 /** The bytes of a string token, literal or hex (an odd last hex digit is read with a 0 after it); none for any other token. */
@@ -2113,16 +2152,7 @@ export function getEditableTextAt(
   const op = found.ops[found.target.opIndex];
   if (!op) return null;
 
-  // Reuse the trusted ToUnicode machinery so hex operands decode exactly as Path-2
-  // re-encodes them. Built once per call; null when the font carries no ToUnicode.
-  // The ToUnicode, or for an embedded simple font without one its /Encoding (limits row 39); a simple font is
-  // single-byte whatever its ToUnicode declares (limits row 50 — the read side of row 38).
-  const codeMap = getPageFontCodeMap(doc, pageIndex, found.target.fontKey, found.xObjectName);
-  // For a hex op with no ToUnicode, only a standard byte==ASCII font (the Path-1
-  // case) is safely decodable — gate on the SAME predicate Path-1 uses.
-  const byteSwapSafe = !isByteSwapUnsafeFont(doc, pageIndex, found.target.fontKey, found.xObjectName);
-
-  const text = decodeShowOpText(op, codeMap?.forward ?? null, codeMap?.bytesPerCode ?? 1, byteSwapSafe, codeMap?.fromEncoding);
+  const text = decodeShowOpText(op, readCodec(doc, pageIndex, found.target.fontKey, found.xObjectName));
   return text.length > 0 ? text : null;
 }
 
@@ -2314,12 +2344,9 @@ export function encodeWithSubset(
  * rewritten segment becomes a hexstring token (its `type` as well as its `raw`, so a later read decodes it as hex),
  * and a literal segment's length is measured in BYTES (escapes decoded), the unit a hex segment is measured in.
  *
- * For a multi-segment TJ array (`[<h1> -50 <h2> …] TJ`) the FULL new payload is
- * written into the first hexstring item and EVERY other hexstring item is
- * blanked to empty `<>` — otherwise the trailing segments keep showing their
- * STALE original glyphs, producing a garbled edit (BUG A2). Kerning numbers are
- * left in place (their effect is cosmetic); losing kerning is acceptable, but
- * leaving stale text is not.
+ * A multi-segment TJ array (`[<h1> -50 <h2> …] TJ`) is rewritten by `rewriteShown`: every segment that changed is
+ * written again, so no stale glyph is left (BUG A2), and the kerning numbers stay. It works on bytes here, with no
+ * word gaps; Path 2 calls `rewriteShown` itself, with the font's own codec.
  */
 export function replaceShowOpHex(op: CsOp, newHex: string): boolean {
   if (op.operator === 'TJ') {
@@ -2327,34 +2354,10 @@ export function replaceShowOpHex(op: CsOp, newHex: string): boolean {
     if (!arr || arr.type !== 'array' || !arr.items) return false;
     const hexItems = arr.items.filter(t => t.type === 'hexstring' || t.type === 'string');
     if (hexItems.length === 0) return false;
-    // Gap 1 (kerning preservation, Path-2): distribute the new hex code units
-    // across the EXISTING hex segments by their original content lengths instead
-    // of jamming the whole payload into the first segment. This keeps the
-    // per-segment advance widths (and the kerning numbers between them) aligned
-    // for equal-length edits; any length delta is absorbed by the last segment.
-    // The A2 guarantee still holds: every segment is rewritten, so no stale glyph
-    // bytes survive (overflow segments become empty <>). newHex is a multiple of
-    // bytesPerCode and so is each original segment, so the slices stay aligned.
-    // #QA-2026-06-23 P3 #6: a MALFORMED source segment with ODD hex length would hand
-    // a non-last segment an odd-length slice, splitting a 2-byte code across the
-    // boundary — round each non-last `take` DOWN to an even count so emitted codes
-    // stay whole bytes; the (even) remainder is absorbed by the last segment.
-    const inner = newHex.replace(/^</, '').replace(/>$/, '');
-    let cursor = 0;
-    for (let hi = 0; hi < hexItems.length; hi++) {
-      const isLast = hi === hexItems.length - 1;
-      const item = hexItems[hi];
-      const origLen = item.type === 'string'
-        ? decodeLiteralString(item.raw).length * 2
-        : item.raw.replace(/^</, '').replace(/>$/, '').length;
-      let take = isLast ? inner.length - cursor : Math.min(origLen, inner.length - cursor);
-      if (!isLast) take -= take % 2; // never split a byte (2 hex chars) across segments
-      const slice = take > 0 ? inner.slice(cursor, cursor + take) : '';
-      cursor += slice.length;
-      item.raw = `<${slice}>`;
-      item.type = 'hexstring';
-    }
-    arr.raw = `[${arr.items.map(t => t.raw).join(' ')}]`;
+    // One byte at a time, so a source segment of odd hex length never splits one across two segments.
+    const bytes = String.fromCharCode(...tokenBytes({ type: 'hexstring', raw: newHex }));
+    const written = rewriteShown(arr.items, bytes, { size: 1, hex: true, read: code => String.fromCharCode(code), write: ch => ch.charCodeAt(0) }, false);
+    if (written) setTjItems(arr, written);
     return true;
   }
   const str = op.operands[op.operands.length - 1];
@@ -2608,12 +2611,10 @@ export async function addDecorationAt(
   if (target.renderMode === 3 || target.renderMode === 7) return false;
 
   // Decode the shown text so we can measure its rendered width.
-  const codeMap = getPageFontCodeMap(doc, pageIndex, target.fontKey, found.xObjectName);
-  const forward = codeMap?.forward ?? null;
-  const byteSwapSafe = !isByteSwapUnsafeFont(doc, pageIndex, target.fontKey, found.xObjectName);
-  const text = decodeShowOpText(ops[target.opIndex], forward, codeMap?.bytesPerCode ?? 1, byteSwapSafe, codeMap?.fromEncoding);
+  const text = decodeShowOpText(ops[target.opIndex], readCodec(doc, pageIndex, target.fontKey, found.xObjectName));
   if (!text) return false;
 
+  const forward = getPageFontCodeMap(doc, pageIndex, target.fontKey, found.xObjectName)?.forward;
   const size = target.fontSize || 12;
 
   // The length the page itself gives the run (its font's widths, spacing and kerning included); else measured in the
@@ -2727,9 +2728,10 @@ export async function replaceTextAt(
   // before each path's writeBack so it rides the SAME atomic SourcePdf.bytes swap.
   const applyDeco = prepareDecorationResize(doc, pageIndex, found, opts?.adjustDecorations ?? false);
 
-  // Path 1: ASCII literal in-stream replacement (only safe for standard,
-  // non-embedded fonts where byte code == ASCII).
-  if (!wantsRestyle && !byteSwapUnsafe && replaceShowOpInPlace(ops[target.opIndex], newText)) {
+  // Path 1: literal in-stream replacement, in the font's base encoding (only safe for standard,
+  // non-embedded fonts, whose bytes are that encoding's characters).
+  if (!wantsRestyle && !byteSwapUnsafe &&
+      replaceShowOpInPlace(ops[target.opIndex], newText, plainCodec(doc, pageIndex, target.fontKey, found.xObjectName))) {
     return finishInPlace();
   }
 
@@ -2748,8 +2750,21 @@ export async function replaceTextAt(
     } else {
       for (const [code, uni] of codeMap.forward) reverseMap.set(uni, code);
     }
-    const hexEncoded = encodeWithSubset(newText, reverseMap, codeMap.bytesPerCode);
-    if (hexEncoded !== null && replaceShowOpHex(ops[target.opIndex], hexEncoded)) {
+    const op = ops[target.opIndex];
+    let written = false;
+    if (op.operator === 'TJ') {
+      const { forward, bytesPerCode: size } = codeMap;
+      const items = rewriteShown(op.operands[0]?.items ?? [], newText, {
+        size, hex: true, read: code => forward.get(code),
+        write: ch => { const code = reverseMap.get(ch); return code !== undefined && code < 256 ** size ? code : undefined; },
+      }, true);
+      if (items) setTjItems(op.operands[0], items);
+      written = items !== null;
+    } else {
+      const hexEncoded = encodeWithSubset(newText, reverseMap, codeMap.bytesPerCode);
+      written = hexEncoded !== null && replaceShowOpHex(op, hexEncoded);
+    }
+    if (written) {
       return finishInPlace();
     }
   }
@@ -2971,10 +2986,8 @@ function prepareDecorationResize(
   // `tilted` flag (locateTextOps) that addDecorationAt already gates on.
   if (target.tilted) return null;
   // Decode the original text now (before any path mutates the op) to measure its width.
-  const codeMap = getPageFontCodeMap(doc, pageIndex, target.fontKey, found.xObjectName);
-  const forward = codeMap?.forward ?? null;
-  const byteSwapSafe = !isByteSwapUnsafeFont(doc, pageIndex, target.fontKey, found.xObjectName);
-  const oldText = decodeShowOpText(ops[target.opIndex], forward, codeMap?.bytesPerCode ?? 1, byteSwapSafe, codeMap?.fromEncoding);
+  const forward = getPageFontCodeMap(doc, pageIndex, target.fontKey, found.xObjectName)?.forward;
+  const oldText = decodeShowOpText(ops[target.opIndex], readCodec(doc, pageIndex, target.fontKey, found.xObjectName));
   if (!oldText) return null;
 
   // Reverse the ToUnicode map (unicode→code) so we can measure with the font's OWN
@@ -3058,6 +3071,9 @@ function fmtNum(n: number): string {
   return (Math.round(n * 1000) / 1000).toString();
 }
 
+/** The symbol fonts every viewer supplies: their codes draw signs, not the letters of a text encoding. */
+const SYMBOL_FONT_NAME = /^\/?(Symbol(MT)?|ZapfDingbats|Wingdings\d?|Webdings)([,-]|$)/;
+
 /** A subset font has a 6-uppercase-letter tag prefix, e.g. "ABCDEF+Arial". */
 export function isSubsetFontName(baseName: string): boolean {
   return /^[A-Z]{6}\+/.test(baseName.replace(/^\//, ''));
@@ -3118,6 +3134,9 @@ function getPageFontCodeMap(doc: PDFDocument, pageIndex: number, fontKey: string
   }
   if (!isByteSwapUnsafeFont(doc, pageIndex, fontKey, xObjectName)) return null;
   const entry = getPageFontEntry(doc, pageIndex, fontKey, xObjectName);
+  // Whatever /Encoding a supplied symbol font names, its codes draw its own signs.
+  if (entry && SYMBOL_FONT_NAME.test(getPageFontBaseName(doc, pageIndex, fontKey, xObjectName)) &&
+      !descriptorHasFontFile(doc.context.lookup(entry.get(PDFName.of('FontDescriptor'))))) return null;
   const forward = entry ? simpleEncodingMap(doc, entry) : null;
   return forward ? { forward, bytesPerCode: 1, fromEncoding: true } : null;
 }
@@ -3404,11 +3423,13 @@ export function embeddedTextWidth(
  * Whether overwriting a show op's bytes with new ASCII (the literal in-place
  * edit) would corrupt the glyphs. True for fonts that don't guarantee a plain
  * byte→ASCII mapping: subset-tagged fonts, CID/Type0 fonts, and any font with an
- * embedded program (its encoding may remap byte codes to arbitrary glyphs).
+ * embedded program (its encoding may remap byte codes to arbitrary glyphs), and the
+ * symbol fonts (`(a)` in Symbol draws an alpha).
  * Such fonts must be edited via glyph reuse or a standard-font redraw instead.
  */
 export function isByteSwapUnsafeFont(doc: PDFDocument, pageIndex: number, fontKey: string, xObjectName?: string): boolean {
-  if (isSubsetFontName(getPageFontBaseName(doc, pageIndex, fontKey, xObjectName))) return true;
+  const baseName = getPageFontBaseName(doc, pageIndex, fontKey, xObjectName);
+  if (isSubsetFontName(baseName) || SYMBOL_FONT_NAME.test(baseName)) return true;
   const entry = getPageFontEntry(doc, pageIndex, fontKey, xObjectName);
   if (!entry?.get) return false;
   const subtype = entry.get(PDFName.of('Subtype'))?.toString() ?? '';

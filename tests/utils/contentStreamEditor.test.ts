@@ -2623,9 +2623,8 @@ describe('prepareDecorationResize via replaceTextAt — superscript/subscript re
 describe('replaceTextAt — Path-3 redraw of a CP1252-high char (F9)', () => {
   it('completes a € (Path-3) edit without rejecting and preserves the document', async () => {
     const doc = await PDFDocument.load(await makeUnderlinedTextPdf(28));
-    // '€' (U+20AC) is WinAnsi-encodable but fails ASCII Path 1 and has no ToUnicode
-    // for Path 2 → forces the standard-font Path-3 redraw (font.encodeText).
-    const ok = await replaceTextAt(doc, 0, { x: 52, y: 300 }, 'Prix 5€');
+    // A style forces the standard-font Path-3 redraw (font.encodeText).
+    const ok = await replaceTextAt(doc, 0, { x: 52, y: 300 }, 'Prix 5€', 5, { bold: false });
     expect(ok).toBe(true);
     const bytes = await doc.save();
     expect(bytes.length).toBeGreaterThan(0);

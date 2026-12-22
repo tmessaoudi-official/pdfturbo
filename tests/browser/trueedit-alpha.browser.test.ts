@@ -7,9 +7,8 @@
  * `gs` resource name, looks up its `ca`/`CA`, and re-emits a `gs` (alpha<1) inside
  * the redraw `q…Q` block.
  *
- * Path-3 is forced the same way as the spot-color test: a STANDARD Helvetica font
- * edited to text with a non-ASCII WinAnsi char (`é`) → Path-1 byte-swap skipped, no
- * ToUnicode subset for Path-2, `é` is WinAnsi so the redraw is not refused → Path-3.
+ * Path-3 is forced the same way as the spot-color test: a restyle that asks for the
+ * weight the text already has.
  * jsdom can't run this (needs real pdf.js rasterization + canvas alpha sampling).
  */
 import { describe, it, expect } from 'vitest';
@@ -24,7 +23,8 @@ const PAGE_W = 320;
 const PAGE_H = 120;
 const BASELINE = 45;
 const ORIGINAL = 'Hello';
-const NEW_TEXT = 'Héllo'; // non-ASCII WinAnsi `é` forces the Path-3 redraw
+const NEW_TEXT = 'Héllo';
+const REDRAW = { bold: false }; // any style forces the Path-3 redraw
 
 /** One-page PDF: black Helvetica text, optionally under a `gs` with `ca` alpha. */
 async function makePdf(alpha: number | null): Promise<Uint8Array> {
@@ -79,11 +79,11 @@ describe('true-edit — Path-3 redraw preserves ExtGState alpha (A2)', () => {
     const opaque = await makePdf(null); // identical text, no gs (fully opaque)
 
     const docA = await PDFDocument.load(faded.slice(0));
-    expect(await replaceTextAt(docA, 0, await originOf(faded), NEW_TEXT, 5)).toBe(true);
+    expect(await replaceTextAt(docA, 0, await originOf(faded), NEW_TEXT, 5, REDRAW)).toBe(true);
     const a = await sampleInkLuminance(await docA.save());
 
     const docB = await PDFDocument.load(opaque.slice(0));
-    expect(await replaceTextAt(docB, 0, await originOf(opaque), NEW_TEXT, 5)).toBe(true);
+    expect(await replaceTextAt(docB, 0, await originOf(opaque), NEW_TEXT, 5, REDRAW)).toBe(true);
     const b = await sampleInkLuminance(await docB.save());
 
     expect(a.ink).toBeGreaterThan(50); // the redraw actually drew glyphs

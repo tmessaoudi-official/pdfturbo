@@ -8,11 +8,8 @@
  * fix samples the rendered glyph color from the canvas and passes it as
  * `fallbackColor`; `resolveRedrawColor` then prefers it over black.
  *
- * This test forces Path-3 deliberately: a STANDARD Helvetica font (so the literal
- * byte-swap Path-1 is eligible) edited to text containing a non-ASCII WinAnsi char
- * (`é`) — `isAsciiSafe` is then false so Path-1 is skipped, there is no ToUnicode
- * subset so Path-2 is skipped, and `é` is WinAnsi so the redraw is NOT refused →
- * Path-3 runs. The fill is `scn`, so without the fix the redraw is black.
+ * This test forces Path-3 deliberately: a restyle that asks for the weight the text
+ * already has (`bold: false`) skips the in-place paths. The fill is `scn`, so without the fix the redraw is black.
  *
  * jsdom cannot run this: it needs real pdf.js rasterization of a Separation
  * colorspace + canvas pixel sampling.
@@ -29,7 +26,8 @@ const PAGE_W = 320;
 const PAGE_H = 120;
 const BASELINE = 45;
 const ORIGINAL = 'Hello';
-const NEW_TEXT = 'Héllo'; // non-ASCII WinAnsi `é` forces the Path-3 redraw
+const NEW_TEXT = 'Héllo';
+const REDRAW = { bold: false }; // any style forces the Path-3 redraw
 
 /**
  * Build a one-page PDF whose Helvetica text is filled via a Separation ("spot")
@@ -136,7 +134,7 @@ describe('true-edit — spot-color (Separation/scn) text keeps its color on Path
 
     // (A) WITH the sampled fallback → the redraw keeps the spot color.
     const docA = await PDFDocument.load(original.slice(0));
-    const okA = await replaceTextAt(docA, 0, origin, NEW_TEXT, 5, undefined, sampled);
+    const okA = await replaceTextAt(docA, 0, origin, NEW_TEXT, 5, REDRAW, sampled);
     expect(okA).toBe(true);
     const colored = await sampleInkedColor(await docA.save());
     expect(colored.ink).toBeGreaterThan(50); // Path-3 actually drew the glyphs
@@ -145,7 +143,7 @@ describe('true-edit — spot-color (Separation/scn) text keeps its color on Path
     // (B) Control — WITHOUT a fallback the redraw falls back to black (the bug
     // this fix removes): the same edit renders achromatic and dark.
     const docB = await PDFDocument.load(original.slice(0));
-    const okB = await replaceTextAt(docB, 0, origin, NEW_TEXT, 5);
+    const okB = await replaceTextAt(docB, 0, origin, NEW_TEXT, 5, REDRAW);
     expect(okB).toBe(true);
     const black = await sampleInkedColor(await docB.save());
     expect(black.ink).toBeGreaterThan(50);
