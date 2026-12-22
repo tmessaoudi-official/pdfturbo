@@ -30,6 +30,8 @@
  * Helvetica). Brackets and guillemets at an RTL level are mirrored first (UAX#9 L4 —
  * fontkit draws a glyph as given), and a character Noto has no glyph for — `( ) [ ] •`,
  * `-`, `%` — is drawn in Helvetica instead of as a `.notdef` box (limits row 25, D17).
+ * Numbers read left to right even inside Arabic (UAX#9), so a line with Arabic-Indic or Persian digits is segmented
+ * too, and its digits are encoded one by one: fontkit lays a digit string out right to left and wrote 125 as 521.
  * Every glyph sits where fontkit's GPOS positions put it (C19 — a vowel mark's offset is a TJ
  * adjustment plus a text rise; a line with nothing to move is emitted as before). A rotated line (element or
  * page rotation) is drawn along `rotate`.
@@ -51,6 +53,7 @@ import {
   setCharacterSpacing,
   setFillingRgbColor,
   setFontAndSize,
+  setGraphicsState,
   setLineWidth,
   setStrokingRgbColor,
   setTextMatrix,
@@ -68,6 +71,8 @@ import {
 import notoNaskhUrl from '../assets/fonts/NotoNaskhArabic-Regular.ttf?url';
 import { mirrorForDisplay, visualRuns } from '../utils/bidi';
 import { cosSinDeg } from '../utils/geometry';
+import { alignedStart, type LineAlign } from './textLayout';
+import { dropInvisible, isWinAnsi, noteUndrawn } from './undrawn';
 
 const _fontCache = new WeakMap<PDFDocument, Promise<PDFFont>>();
 let _notoBytes: Promise<Uint8Array> | null = null;
@@ -135,8 +140,12 @@ export interface ArabicLineOpts {
   x: number;
   /** Baseline y (PDF points, y-up). */
   y: number;
-  /** Right edge of the element box; the run is right-aligned to it when wider than the text. */
+  /** Right edge of the element box; the run is aligned inside it (never starting left of `x`). */
   right: number;
+  /** Absent = right-aligned, the right-to-left convention. */
+  align?: LineAlign;
+  /** 0..1; absent or 1 emits no graphics state. */
+  opacity?: number;
   /**
    * Direction the line runs in, degrees CCW in page space. When set, (x, y) is the box's left end
    * of the baseline and `right − x` is the box width MEASURED ALONG that direction; the right-aligned
@@ -151,6 +160,9 @@ export interface ArabicLineOpts {
   strokeWidth?: number;
 }
 
+/** Where a line was drawn: its offset from (x, y) and its width, both measured along the line. */
+export interface DrawnLine { off: number; width: number }
+
 /** Advanced text style applied to a single shaped Arabic run (Feature 4). */
 export interface ArabicRunStyle {
   charSpacing?: number;
@@ -161,7 +173,7 @@ export interface ArabicRunStyle {
 /**
  * Operator list for ONE shaped Arabic run, mirroring `styledText.drawStyledTextLine`'s
  * ordering so the no-style path is byte-identical to the prior CID emission:
- *   q · BT · rg · [RG · w · Tr] · Tf · [Tc] · [Tz] · Tm · Tj · ET · Q
+ *   q · [gs] · BT · rg · [RG · w · Tr] · Tf · [Tc] · [Tz] · Tm · Tj · ET · Q
  * The outline (stroke) is painted in the element's own fill colour (the Slice-2 rule).
  */
 export function buildArabicRunOps(
@@ -174,9 +186,11 @@ export function buildArabicRunOps(
   style: ArabicRunStyle = {},
   rotate = 0,
   shaped?: ShapedRun,
+  gsName?: PDFName,
 ): PDFOperator[] {
   const ops: PDFOperator[] = [
     pushGraphicsState(),
+    ...(gsName ? [setGraphicsState(gsName)] : []),
     beginText(),
     setFillingRgbColor(color.r, color.g, color.b),
   ];
@@ -210,16 +224,13 @@ function rotatedTm(deg: number): [number, number, number, number] {
   return [c, s, -s, c];
 }
 
-/**
- * Where a right-aligned run of `width` starts. Axis-aligned (no `rotate`): the historical
- * `max(x, right − width)`. Rotated: offset from (x, y) along the line's direction by however much
- * the box is wider than the run.
- */
-function runStart(opts: ArabicLineOpts, width: number): { x: number; y: number } {
-  if (opts.rotate === undefined) return { x: Math.max(opts.x, opts.right - width), y: opts.y };
-  const along = Math.max(0, opts.right - opts.x - width);
+/** Where a run of `width` starts, and how far that is along the line ({@link alignedStart}). */
+function runStart(opts: ArabicLineOpts, width: number): { x: number; y: number; off: number } {
+  const start = alignedStart(opts.x, opts.right, width, opts.align);
+  const off = start - opts.x;
+  if (opts.rotate === undefined) return { x: start, y: opts.y, off };
   const { c, s } = cosSinDeg(opts.rotate);
-  return { x: opts.x + along * c, y: opts.y + along * s };
+  return { x: opts.x + off * c, y: opts.y + off * s, off };
 }
 
 /**
@@ -319,15 +330,16 @@ function coverageOf(font: PDFFont): Set<number> {
 }
 
 /**
- * Whether a line needs the segmented path: a Bidi_Mirrored character at an RTL level (UAX#9 L4), or a
- * character Noto Naskh has no glyph for — `( ) [ ] •` among them, which drew as `.notdef` boxes and
- * extracted as U+0000. A line needing neither keeps its old emission byte for byte.
+ * Whether a line needs the segmented path: anything that reads left to right (a Latin word, a number in ANY digits —
+ * Arabic-Indic and Persian included), a Bidi_Mirrored character at an RTL level (UAX#9 L4), or a character Noto Naskh
+ * has no glyph for — `( ) [ ] •` among them, which drew as `.notdef` boxes and extracted as U+0000. A line needing none
+ * of these keeps its old emission byte for byte.
  */
 function needsSegmentation(arFont: PDFFont, text: string): boolean {
-  if (mirrorForDisplay(text) !== text) return true;
+  if (/[A-Za-z0-9]/.test(text) || mirrorForDisplay(text) !== text) return true;
   const covered = coverageOf(arFont);
   for (const ch of text) if (!covered.has(ch.codePointAt(0) ?? 0)) return true;
-  return false;
+  return visualRuns(text).some(r => !r.rtl);
 }
 
 /**
@@ -344,13 +356,20 @@ function notoSeg(arFont: PDFFont, text: string, size: number, cs: number, hs: nu
   return { text, useLatin: false, hex, width: effectiveArabicWidth(base, hex.length / 4, cs, hs), shaped };
 }
 
-/** Helvetica can draw `text` (WinAnsi), measured the way the bake draws it; null when it cannot. */
-function latinSeg(latFont: PDFFont, text: string, size: number): Seg | null {
-  try {
-    return { text, useLatin: true, hex: '', width: latFont.widthOfTextAtSize(text, size) };
-  } catch {
-    return null;
-  }
+/**
+ * A left-to-right stretch drawn in Noto (digits), encoded ONE CHARACTER AT A TIME: fontkit lays any string of
+ * Arabic-Indic digits out right to left, and per character there is no order left for it to choose.
+ */
+function notoLtrSeg(arFont: PDFFont, text: string, size: number, cs: number, hs: number): Seg {
+  const chars = [...text];
+  const hex = chars.map(ch => arFont.encodeText(ch).toString().replace(/^<|>$/g, '')).join('');
+  const base = chars.reduce((sum, ch) => sum + arFont.widthOfTextAtSize(ch, size), 0);
+  return { text, useLatin: false, hex, width: effectiveArabicWidth(base, hex.length / 4, cs, hs) };
+}
+
+/** A stretch drawn in Helvetica, measured the way the bake draws it. pdf-lib writes `?` for what WinAnsi lacks. */
+function latinSeg(latFont: PDFFont, text: string, size: number): Seg {
+  return { text, useLatin: true, hex: '', width: latFont.widthOfTextAtSize(text, size) };
 }
 
 interface Seg { text: string; useLatin: boolean; hex: string; width: number; shaped?: ShapedRun }
@@ -359,27 +378,30 @@ interface Seg { text: string; useLatin: boolean; hex: string; width: number; sha
  * Split a line into segments in visual L→R order and measure each one exactly as {@link drawBidiLine}
  * draws it. Shared with {@link measureArabicLine} so the redaction drop tests the width that is drawn.
  *
- * The text is mirrored first (UAX#9 L4, {@link mirrorForDisplay}); `visualRuns` then orders it. An LTR
- * run is drawn in Helvetica (Noto when Helvetica cannot encode it). An RTL run is drawn in Noto, except
- * the characters Noto lacks that Helvetica has: those split off into Helvetica pieces. Inside an RTL run
+ * The text is mirrored first (UAX#9 L4, {@link mirrorForDisplay}); `visualRuns` then orders it. An LTR run is drawn
+ * in Helvetica, except the characters WinAnsi lacks and Noto has (Arabic-Indic and Persian digits), which split off
+ * into Noto pieces in the same left-to-right order. An RTL run is drawn in Noto, except the characters Noto lacks:
+ * those split off into Helvetica pieces. Inside an RTL run
  * the pieces are laid out right to left, so their ORDER is reversed and so are the characters of each
  * Helvetica piece (`)]` drawn LTR); a Noto piece is not, because fontkit already emits it in visual order.
  * Without mirrored or uncovered characters this is exactly the unsplit run-per-font layout of before.
+ * An invisible control neither font has (a bidi embedding) has done its work once the runs are ordered: it is dropped.
  */
 function measureBidiRuns(arFont: PDFFont, latFont: PDFFont, text: string, size: number, cs: number, hs: number): Seg[] {
   const covered = coverageOf(arFont);
   return visualRuns(mirrorForDisplay(text)).flatMap((r): Seg[] => {
-    // non-WinAnsi neutral → render via Noto instead of throwing the whole line.
-    if (!r.rtl) return [latinSeg(latFont, r.text, size) ?? notoSeg(arFont, r.text, size, cs, hs)];
     const pieces: Array<{ text: string; latin: boolean }> = [];
     for (const ch of r.text) {
-      const latin = !covered.has(ch.codePointAt(0) ?? 0) && latinSeg(latFont, ch, size) !== null;
+      const noto = covered.has(ch.codePointAt(0) ?? 0);
+      if (!noto && dropInvisible(ch) === '') continue;
+      const latin = !noto || (!r.rtl && isWinAnsi(ch));
       const last = pieces[pieces.length - 1];
       if (last && last.latin === latin) last.text += ch;
       else pieces.push({ text: ch, latin });
     }
+    if (!r.rtl) return pieces.map(p => (p.latin ? latinSeg(latFont, p.text, size) : notoLtrSeg(arFont, p.text, size, cs, hs)));
     return pieces.reverse().map((p) => (p.latin
-      ? (latinSeg(latFont, [...p.text].reverse().join(''), size) as Seg)
+      ? latinSeg(latFont, [...p.text].reverse().join(''), size)
       : notoSeg(arFont, p.text, size, cs, hs)));
   });
 }
@@ -395,7 +417,7 @@ export async function measureArabicLine(
 ): Promise<number> {
   const arFont = await getArabicFont(pdfDoc);
   const cs = opts.charSpacing ?? 0, hs = opts.horizontalScale ?? 100;
-  if (/[A-Za-z0-9]/.test(opts.text) || needsSegmentation(arFont, opts.text)) {
+  if (needsSegmentation(arFont, opts.text)) {
     const latFont = await getLatinFont(pdfDoc);
     return measureBidiRuns(arFont, latFont, opts.text, opts.size, cs, hs).reduce((s, r) => s + r.width, 0);
   }
@@ -410,30 +432,41 @@ export async function drawArabicLine(
   pdfDoc: PDFDocument,
   page: PDFPage,
   opts: ArabicLineOpts,
-): Promise<void> {
-  // Mixed Arabic + Latin/Western-digit lines: render per-script with bidi run
+): Promise<DrawnLine> {
+  // Mixed Arabic + Latin/digit lines: render per-script with bidi run
   // ordering (#3b) — Noto has no Latin glyphs, so the whole-line path tofu'd them.
   // Pure Arabic falls through to the fast single-run path below, preserving the
   // verified RTL glyph order (#3).
   const font = await getArabicFont(pdfDoc);
+  const covered = coverageOf(font);
+  noteUndrawn(pdfDoc, opts.text, ch => isWinAnsi(ch) || covered.has(ch.codePointAt(0) ?? 0));
   // Lines with a mirrored bracket or a glyph Noto lacks take the segmented path too (row 25, D17).
-  if (/[A-Za-z0-9]/.test(opts.text) || needsSegmentation(font, opts.text)) {
+  if (needsSegmentation(font, opts.text)) {
     return drawBidiLine(pdfDoc, page, opts);
   }
   // encodeText shapes (fontkit GSUB) + registers subset glyphs, returning 2-byte
   // CIDs ALREADY in visual right-to-left order — emit them straight to Tj. Do NOT
   // reverse: encodeText is not logical-order here, so reversing mirrors the line.
   const seg = notoSeg(font, opts.text, opts.size, opts.charSpacing ?? 0, opts.horizontalScale ?? 100);
-  if (!seg.hex) return;
+  if (!seg.hex) return { off: 0, width: 0 };
 
   const style: ArabicRunStyle = {
     charSpacing: opts.charSpacing, horizontalScale: opts.horizontalScale, strokeWidth: opts.strokeWidth,
   };
-  // Right-align within the element box (RTL convention); never overflow left.
+  // Aligned within the element box (right by default, the RTL convention); never overflow left.
   const start = runStart(opts, seg.width);
 
   const fontKey = page.node.newFontDictionary(font.name, font.ref);
-  page.pushOperators(...buildArabicRunOps(fontKey, seg.hex, start.x, start.y, opts.size, opts.color, style, opts.rotate ?? 0, seg.shaped));
+  page.pushOperators(...buildArabicRunOps(fontKey, seg.hex, start.x, start.y, opts.size, opts.color, style, opts.rotate ?? 0, seg.shaped, opacityState(page, opts.opacity)));
+  return { off: start.off, width: seg.width };
+}
+
+/** The page's ExtGState for `opacity` — none when opaque, so an opaque line's bytes do not change. */
+function opacityState(page: PDFPage, opacity: number | undefined): PDFName | undefined {
+  if (opacity === undefined || opacity >= 1) return undefined;
+  // `maybeEmbedGraphicsState` is private on PDFPage; it is what drawText's own `opacity` option calls.
+  return (page as unknown as { maybeEmbedGraphicsState(o: { opacity: number; borderOpacity: number }): PDFName | undefined })
+    .maybeEmbedGraphicsState({ opacity, borderOpacity: opacity });
 }
 
 /**
@@ -443,13 +476,11 @@ export async function drawArabicLine(
  * RTL via Noto (fontkit emits visual glyphs from logical input), an LTR run drawn via
  * Helvetica. No local reversal — the engine owns ordering.
  *
- * A Latin run that Helvetica can't encode (a non-WinAnsi neutral) falls back to the
- * Arabic font so the whole line never throws: pdf-lib base-14 fonts reject non-WinAnsi
- * codepoints (WinAnsiEncoding throws) — an inherent base-14 limit, not a maskable
- * defect. Brackets are mirrored and uncovered characters drawn in Helvetica by
- * {@link measureBidiRuns}, and every Noto piece is positioned by fontkit's GPOS (C19).
+ * A character neither font has is drawn as `?` by pdf-lib (it substitutes, it does not throw) and is
+ * recorded for the export's warning ({@link noteUndrawn}). Brackets are mirrored and uncovered characters drawn in
+ * Helvetica by {@link measureBidiRuns}, and every Noto piece is positioned by fontkit's GPOS (C19).
  */
-async function drawBidiLine(pdfDoc: PDFDocument, page: PDFPage, opts: ArabicLineOpts): Promise<void> {
+async function drawBidiLine(pdfDoc: PDFDocument, page: PDFPage, opts: ArabicLineOpts): Promise<DrawnLine> {
   const arFont = await getArabicFont(pdfDoc);
   const latFont = await getLatinFont(pdfDoc);
   // Slice-2 attrs apply to the shaped Arabic (Noto) runs; the Latin runs keep drawText
@@ -464,18 +495,21 @@ async function drawBidiLine(pdfDoc: PDFDocument, page: PDFPage, opts: ArabicLine
   const { c, s } = cosSinDeg(rot);
   let cx = start.x, cy = start.y;
   const arKey = page.node.newFontDictionary(arFont.name, arFont.ref);
+  const gsName = opacityState(page, opts.opacity);
   for (const r of measured) { // ALREADY in visual L→R order — no reverse
     if (r.useLatin) {
       page.drawText(r.text, {
         x: cx, y: cy, size: opts.size, font: latFont,
         color: rgb(opts.color.r, opts.color.g, opts.color.b),
         ...(opts.rotate === undefined ? {} : { rotate: degrees(rot) }),
+        ...(gsName ? { opacity: opts.opacity } : {}),
       });
     } else if (r.hex) {
-      page.pushOperators(...buildArabicRunOps(arKey, r.hex, cx, cy, opts.size, opts.color, style, rot, r.shaped));
+      page.pushOperators(...buildArabicRunOps(arKey, r.hex, cx, cy, opts.size, opts.color, style, rot, r.shaped, gsName));
     }
     // Advance along the line's own direction (identity when unrotated: y stays put).
     if (opts.rotate === undefined) cx += r.width;
     else { cx += r.width * c; cy += r.width * s; }
   }
+  return { off: start.off, width: total };
 }
