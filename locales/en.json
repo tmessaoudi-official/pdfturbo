@@ -127,8 +127,7 @@
     "pdfExported": "PDF exported",
     "pdfUnsupportedChars": "Some characters aren’t supported by the PDF fonts and were replaced with “?”",
     "pdfImagesSkipped": "Some images couldn’t be decoded and were left out of the PDF",
-    "pdfFailed": "Couldn’t export the PDF",
-    "tableStructureUnsupported": "Saved — but table structure changes (e.g. deleting a table or row) aren’t kept yet; the table is preserved as it was opened"
+    "pdfFailed": "Couldn’t export the PDF"
   },
   "docxToolbar": {
     "bold": "Bold",

@@ -127,8 +127,7 @@
     "pdfExported": "تم تصدير PDF",
     "pdfUnsupportedChars": "بعض الأحرف غير مدعومة في خطوط PDF وتم استبدالها بـ «؟»",
     "pdfImagesSkipped": "تعذّر فك ترميز بعض الصور فلم تُضمَّن في ملف PDF",
-    "pdfFailed": "تعذّر تصدير PDF",
-    "tableStructureUnsupported": "تم الحفظ — لكن تغييرات بنية الجدول (مثل حذف جدول أو صف) لا تُحفظ بعد؛ يُحتفظ بالجدول كما فُتح"
+    "pdfFailed": "تعذّر تصدير PDF"
   },
   "docxToolbar": {
     "bold": "غامق",

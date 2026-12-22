@@ -13,7 +13,8 @@
  * same string. A model built by hand has no `src`; it is matched to the document by position.
  */
 import {
-  W_NS, SourceIndex, InlineWriter, childEl, hyperlinkRelId, looseEnds, ownAtoms, readInline, sameRuns, type DocRun,
+  W_NS, SourceIndex, InlineWriter, brokenFieldParts, childEl, hyperlinkRelId, looseEnds, ownAtoms, readInline, sameRuns,
+  type DocRun,
 } from './docInline';
 
 export type { DocRun } from './docInline';
@@ -396,9 +397,8 @@ function paraSrcs(blocks: DocBlock[], out = new Set<string>()): Set<string> {
  * Give a hand-built model (no `src` anywhere in the container) the identities of the document's blocks,
  * by position: tables with tables, link anchors with link anchors, and paragraphs with the paragraphs of
  * the same stretch between tables. A model read from the document already has them and passes unchanged,
- * except that a table without identity (cut and pasted) is the one left over that its paragraphs come from,
- * else the first one left over. In a model that comes from the editor (`handBuilt` false) a paragraph
- * without identity is simply new.
+ * except that a table without identity (cut and pasted) is the one left over that its paragraphs come from.
+ * In a model that comes from the editor (`handBuilt` false) any other block without identity is simply new.
  */
 function matchByPosition(blocks: DocBlock[], source: DocBlock[], handBuilt: boolean): DocBlock[] {
   const byHand = handBuilt && blocks.every(b => !b.src);
@@ -422,7 +422,7 @@ function matchByPosition(blocks: DocBlock[], source: DocBlock[], handBuilt: bool
   return blocks.map(b => {
     if (isDocTable(b)) {
       if (counted) stretch += 1;
-      const from = b.src ? source.find(t => t.src === b.src) : moved.get(b) ?? tables.shift();
+      const from = b.src ? source.find(t => t.src === b.src) : moved.get(b) ?? (handBuilt ? tables.shift() : undefined);
       return from && isDocTable(from) ? matchTable(b, from, handBuilt) : b;
     }
     if (!byHand) return b;
@@ -544,6 +544,11 @@ function rowCoverage(rows: DocRow[]): number[] {
   });
 }
 
+/** Width of the text on a letter page, in twips: what a table made in the editor shares between its columns. */
+const TEXT_WIDTH_TWIPS = 9360;
+/** Where a block or a cell of the source stood: its cell, row and table. */
+interface Home { cell?: string; row?: string; table?: string }
+
 /** The state of one save: the document being written, its identities, and the model on both sides. */
 class SavePass {
   /** Elements of the image blocks, set by the image pre-pass. */
@@ -552,6 +557,8 @@ class SavePass {
   private readonly baseParas = new Map<string, DocParagraph>();
   private readonly baseTables = new Map<string, DocTable>();
   private readonly baseCells = new Map<string, DocCell>();
+  /** By the identity of a cell, or of a block that stood in one. */
+  private readonly homes = new Map<string, Home>();
   /** Which of the paragraphs sharing a source gets the source element itself. */
   private readonly primary = new Map<string, DocParagraph>();
   /** How many paragraphs sharing a source are still to be written. */
@@ -580,7 +587,12 @@ class SavePass {
     const paras: [DocParagraph, Element | undefined][] = [];
     const visit = (blocks: DocBlock[], container: Element | undefined): void => {
       for (const b of blocks) {
-        if (isDocTable(b)) { for (const r of b.rows) for (const c of r.cells) visit(c.blocks, this.ix.elOf(c.src, 'w:tc')); continue; }
+        if (isDocTable(b)) {
+          const tbl = this.ix.elOf(b.src, 'w:tbl');
+          if (tbl) this.alive.add(tbl);
+          for (const r of b.rows) for (const c of r.cells) visit(c.blocks, this.ix.elOf(c.src, 'w:tc'));
+          continue;
+        }
         if (!isPara(b)) continue;
         const el = this.sourceP(b);
         paras.push([b, el]);
@@ -612,6 +624,7 @@ class SavePass {
         if (b.src) this.baseTables.set(b.src, b);
         for (const r of b.rows) for (const c of r.cells) {
           if (c.src) this.baseCells.set(c.src, c);
+          for (const id of [c.src, ...c.blocks.map(x => x.src)]) if (id) this.homes.set(id, { cell: c.src, row: r.src, table: b.src });
           this.readBaseline(c.blocks, runs);
         }
       } else if (isPara(b)) {
@@ -634,8 +647,7 @@ class SavePass {
     return base !== undefined && sameRuns(b.runs, base.runs);
   }
 
-  /** Bring a container (w:body or w:tc) to `blocks`. Tables and anchor paragraphs the user removed stay:
-   * neither can be deleted in this editor (the caller warns about tables). */
+  /** Bring a container (w:body or w:tc) to `blocks`. Anchor paragraphs the user removed stay. */
   container(el: Element, blocks: DocBlock[]): void {
     const before = containerBlockEls(el);
     const wanted: Element[] = [];
@@ -653,7 +665,7 @@ class SavePass {
     placeInOrder(el, wanted, before.find(e => e.parentNode === el) ?? childEl(el, 'w:sectPr') ?? null);
     const keep = new Set(wanted);
     for (const old of before) {
-      if (keep.has(old) || !isPlainP(old) || old.parentNode !== el) continue;
+      if (keep.has(old) || old.parentNode !== el || !(isPlainP(old) || this.wasShown(old))) continue;
       if (this.alive.has(old)) old.remove(); // it moved to another container, which places it
       else this.retire(old);
     }
@@ -664,7 +676,13 @@ class SavePass {
     const now = containerBlockEls(tc);
     if (now[now.length - 1]?.tagName !== 'w:p') tc.appendChild(this.dom.createElementNS(W_NS, 'w:p'));
   }
-  /** Write the whole body. A table the user deleted stays, without the paragraphs moved out of it. */
+  /** A table the user could see: when the model has it no more, they deleted it. A model built by hand may
+   * leave tables out, and one without a cell (its rows stand in a content control) is not on the screen. */
+  private wasShown(el: Element): boolean {
+    if (this.handBuilt || el.tagName !== 'w:tbl') return false;
+    return this.baseTables.get(this.ix.idOf(el))?.rows.some(r => r.cells.length > 0) ?? false;
+  }
+  /** Write the whole body. */
   body(el: Element, blocks: DocBlock[]): void {
     this.container(el, blocks);
     this.robbed.forEach(tc => this.closeCell(tc));
@@ -673,7 +691,8 @@ class SavePass {
   private anchorOrTable(b: DocTable | DocImageBlock): Element | undefined {
     if (isDocTable(b)) {
       const tbl = this.ix.elOf(b.src, 'w:tbl');
-      if (!tbl || this.used.has(tbl)) return undefined; // a table made in the editor cannot be written
+      if (!tbl || this.used.has(tbl)) return this.handBuilt ? undefined : this.newTable(b);
+      this.used.add(tbl);
       this.table(tbl, b);
       return tbl;
     }
@@ -766,12 +785,13 @@ class SavePass {
   }
 
   /**
-   * Remove a paragraph the user deleted, without removing what they could not see. Its section break
-   * goes to the paragraph before it. When there is none to take it, or when it holds one end of a field
-   * spanning paragraphs, the paragraph stays, empty. One end of a range whose other end is elsewhere (a
-   * bookmark, a comment) stays in its place.
+   * Remove a paragraph or a table the user deleted, without removing what they could not see. The section
+   * break of a paragraph goes to the paragraph before it. When there is none to take it, or when it holds
+   * one end of a field spanning paragraphs, the paragraph stays, empty. One end of a range whose other end
+   * is elsewhere (a bookmark, a comment) stays in its place.
    */
   retire(p: Element): void {
+    if (p.tagName === 'w:tbl') { this.retireTable(p); return; }
     const sectPr = sectPrOf(p);
     const before = p.previousElementSibling;
     const takes = isPlainP(before) && !sectPrOf(before);
@@ -782,6 +802,68 @@ class SavePass {
     if (sectPr && before) this.passSectPr(p, before);
     for (const c of looseEnds(p)) if (!this.inline.written.has(c)) p.parentNode?.insertBefore(c.cloneNode(true), p);
     p.remove();
+  }
+
+  /** What moved out of the table is not removed with it, and what a field that goes on outside needs from it
+   * gets a paragraph in its place. */
+  private retireTable(tbl: Element): void {
+    const takeOut = (el: Element): void => {
+      for (const c of Array.from(el.children)) if (this.alive.has(c)) c.remove(); else takeOut(c);
+    };
+    takeOut(tbl);
+    const unwritten = (c: Element): boolean => !this.inline.written.has(c);
+    const ends = looseEnds(tbl).filter(unwritten);
+    const parts = brokenFieldParts(tbl).filter(unwritten);
+    const put = (els: Node[]): void => els.forEach(el => tbl.parentNode?.insertBefore(el, tbl));
+    if (parts.length === 0) put(ends.map(c => c.cloneNode(true)));
+    else {
+      const p = this.dom.createElementNS(W_NS, 'w:p');
+      for (const c of [...ends, ...parts].sort((a, b) => this.ix.order(a) - this.ix.order(b))) {
+        const to = parts.includes(c) ? p.appendChild(this.dom.createElementNS(W_NS, 'w:r')) : p;
+        to.appendChild(c.cloneNode(true));
+      }
+      put([p]);
+    }
+    tbl.remove();
+  }
+
+  /** The `w:tbl` for a table made in the editor. A copy takes the form of the cells it was copied from. */
+  private newTable(b: DocTable): Element {
+    const mk = (tag: string, attrs: Record<string, string> = {}): Element => {
+      const e = this.dom.createElementNS(W_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+      return e;
+    };
+    // Its rows and cells are new, even when they still carry the identity of what they were copied from.
+    const homes = new Map<DocCell, Home | undefined>();
+    const rows = b.rows.map(r => ({ cells: r.cells.map(c => {
+      const cell = { ...c, src: undefined };
+      homes.set(cell, [c.src, ...c.blocks.map(x => x.src)].map(id => this.homes.get(id ?? '')).find(Boolean));
+      return cell;
+    }) }));
+    const like = this.ix.elOf(Array.from(homes.values()).find(Boolean)?.table, 'w:tbl');
+    const cols = Math.max(1, ...rowCoverage(rows));
+
+    let tblPr = childEl(like, 'w:tblPr')?.cloneNode(true) as Element | undefined;
+    for (const tag of ['w:tblpPr', 'w:tblOverlap', 'w:tblPrChange']) childEl(tblPr, tag)?.remove(); // the place of the other
+    if (!tblPr) {
+      tblPr = mk('w:tblPr');
+      tblPr.appendChild(mk('w:tblW', { 'w:w': '5000', 'w:type': 'pct' })); // all the width, as on the screen
+      const borders = tblPr.appendChild(mk('w:tblBorders'));
+      for (const side of ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']) {
+        borders.appendChild(mk(`w:${side}`, { 'w:val': 'single', 'w:sz': '4', 'w:space': '0', 'w:color': 'auto' }));
+      }
+    }
+    let grid = childEl(like, 'w:tblGrid')?.cloneNode(true) as Element | undefined;
+    childEl(grid, 'w:tblGridChange')?.remove();
+    if (grid?.children.length !== cols) {
+      grid = mk('w:tblGrid');
+      for (let i = 0; i < cols; i++) grid.appendChild(mk('w:gridCol', { 'w:w': String(Math.floor(TEXT_WIDTH_TWIPS / cols)) }));
+    }
+    const tbl = mk('w:tbl');
+    tbl.append(tblPr, grid);
+    this.restructure(tbl, rows, new Set(), homes);
+    return tbl;
   }
 
   /** Write a table. Same rows, cells and spans → only the cells whose content changed. */
@@ -807,9 +889,10 @@ class SavePass {
   /**
    * Bring a table to a new set of rows, cells and spans IN PLACE: a row or cell that still exists keeps
    * its element (and its shading, borders, height); a new one copies the properties of its neighbour;
-   * a column covered from above gets its `w:vMerge` placeholder. w:tblPr is never touched.
+   * a column covered from above gets its `w:vMerge` placeholder. w:tblPr is never touched. `homes` (for a
+   * table made in the editor) says which source cell a cell is a copy of: it takes that one's properties.
    */
-  private restructure(tbl: Element, rows: DocRow[], short: Set<string | undefined>): void {
+  private restructure(tbl: Element, rows: DocRow[], short: Set<string | undefined>, homes?: Map<DocCell, Home | undefined>): void {
     const { dom } = this;
     const width = Math.max(0, ...rowCoverage(rows));
     const oldRows = childEls(tbl, 'w:tr');
@@ -832,8 +915,9 @@ class SavePass {
     const written: Element[] = [];
     rows.forEach(row => {
       const above = written[written.length - 1] ?? oldRows[0];
-      const tr = take(this.ix.elOf(row.src, 'w:tr'))
-        ?? shaped('w:tr', 'w:trPr', above, ['w:gridBefore', 'w:gridAfter', 'w:wBefore', 'w:wAfter', 'w:tblHeader', 'w:ins', 'w:del', 'w:trPrChange']);
+      const copied = this.ix.elOf(row.cells.map(c => homes?.get(c)).find(Boolean)?.row, 'w:tr');
+      const tr = take(this.ix.elOf(row.src, 'w:tr')) ?? shaped('w:tr', 'w:trPr', copied ?? above,
+        ['w:gridBefore', 'w:gridAfter', 'w:wBefore', 'w:wAfter', 'w:ins', 'w:del', 'w:trPrChange', ...(copied ? [] : ['w:tblHeader'])]);
       const likeRow = above ? rowGridCells(above) : [];
       const out: Element[] = [];
       let skipBefore = 0;
@@ -874,7 +958,8 @@ class SavePass {
         }
         const at = col;
         const tc = take(this.ix.elOf(cell.src, 'w:tc'))
-          ?? newCell(likeRow.find(c => c.col === at && c.vMerge !== 'continue')?.tc ?? out[out.length - 1]);
+          ?? newCell(this.ix.elOf(homes?.get(cell)?.cell, 'w:tc')
+            ?? likeRow.find(c => c.col === at && c.vMerge !== 'continue')?.tc ?? out[out.length - 1]);
         // An unused restart (a merge of one row) in the source is left alone.
         put(tc, span, deep > 1 ? 'restart' : cellVMerge(tc) === 'restart' && spans(this.baseCells.get(cell.src ?? '') ?? cell) === spans(cell) ? 'restart' : null);
         this.cell(tc, cell);

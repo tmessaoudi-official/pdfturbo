@@ -6,7 +6,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { TextSelection } from 'prosemirror-state';
 import type { Node as PMNode } from 'prosemirror-model';
 import { mountDocxEditor, type DocxEditorHandle } from '../../src/docx/docxProseMirror';
-import { makeDocx, bodyBlocks, P, R, SECT } from './docxPackage';
+import { makeDocx, bodyBlocks, part, parts, P, R, L, TC, TR, TBL, SECT, DRAWING } from './docxPackage';
 
 const open: DocxEditorHandle[] = [];
 afterEach(() => { for (const h of open.splice(0)) h.destroy(); document.body.innerHTML = ''; });
@@ -76,5 +76,120 @@ describe('the colour of pasted text', () => {
     select(h, find(h, 'Last ') + 5);
     paste(h, html);
     expect(bodyBlocks(h.save())[0]).toBe(P(R('Last ') + R('web')));
+  });
+});
+
+describe('a table the user deleted', () => {
+  const shade = (fill: string): string => `<w:tcW w:w="2000" w:type="dxa"/><w:shd w:val="clear" w:fill="${fill}"/>`;
+  const table = (text: string, fill = '111111'): string => TBL(1, TR(TC(P(R(text)), shade(fill))));
+  const CHAR = (kind: string): string => `<w:r><w:fldChar w:fldCharType="${kind}"/></w:r>`;
+  const INSTR = '<w:r><w:instrText xml:space="preserve"> TOC </w:instrText></w:r>';
+  /** Position and size of the `i`-th top-level block. */
+  const block = (h: DocxEditorHandle, i: number): [number, number] => {
+    let at = 0;
+    for (let k = 0; k < i; k++) at += h.view.state.doc.child(k).nodeSize;
+    return [at, at + h.view.state.doc.child(i).nodeSize];
+  };
+  const remove = (h: DocxEditorHandle, i: number): void => { h.view.dispatch(h.view.state.tr.delete(...block(h, i))); };
+
+  it('is gone from the file, with its picture, and nothing else changes', () => {
+    const bytes = makeDocx(P(R('one')) + TBL(1, TR(TC(P(DRAWING) + P(R('secret'))))) + P(R('two')) + table('kept') + P(R('end')));
+    const h = edit(bytes);
+    remove(h, 1);
+    const saved = h.save();
+    const was = bodyBlocks(bytes);
+    expect(bodyBlocks(saved)).toEqual(was.filter((_, i) => i !== 1));
+    expect(parts(saved)['word/media/image1.png']).toBeUndefined();
+    h.view.dispatch(h.view.state.tr.insert(block(h, 1)[0], edit(bytes).view.state.doc.child(1)));
+    expect(parts(h.save())).toEqual(parts(bytes));
+  });
+  it('is gone from the cell it stood in', () => {
+    const h = edit(makeDocx(TBL(1, TR(TC(P(R('out')) + table('in') + P(R('side'))))) + P(R('end'))));
+    const at = find(h, n => n.type.name === 'table' && n.textContent === 'in');
+    h.view.dispatch(h.view.state.tr.delete(at, at + (h.view.state.doc.nodeAt(at)?.nodeSize ?? 0)));
+    expect(bodyBlocks(h.save())[0]).toBe(TBL(1, TR(TC(P(R('out')) + P(R('side'))))));
+  });
+  it('leaves what the rest of the document needs: the end of a comment and the end of a field', () => {
+    const h = edit(makeDocx(P(CHAR('begin') + INSTR + CHAR('separate') + '<w:commentRangeStart w:id="3"/>' + R('one'))
+      + TBL(1, TR(TC(P('<w:bookmarkStart w:id="1" w:name="x"/>' + R('two') + '<w:bookmarkEnd w:id="1"/>')))
+        + TR(TC(P(R('three') + '<w:commentRangeEnd w:id="3"/>' + CHAR('end')))))
+      + P(R('end'))));
+    remove(h, 1);
+    expect(bodyBlocks(h.save()).slice(1)).toEqual([P('<w:commentRangeEnd w:id="3"/>' + CHAR('end')), P(R('end')), SECT]);
+  });
+  it('takes a field with it that begins and ends in it', () => {
+    const h = edit(makeDocx(P(R('one')) + TBL(1, TR(TC(P(CHAR('begin') + INSTR + CHAR('separate') + R('two')))) + TR(TC(P(R('three') + CHAR('end'))))) + P(R('end'))));
+    remove(h, 1);
+    expect(bodyBlocks(h.save())).toEqual([P(R('one')), P(R('end')), SECT]);
+  });
+  it('is not one the editor never showed: rows that stand in a content control', () => {
+    const hidden = TBL(1, `<w:sdt><w:sdtContent>${TR(TC(P(R('repeated'))))}</w:sdtContent></w:sdt>`);
+    const h = edit(makeDocx(P(R('one')) + hidden + P(R('end'))));
+    expect(h.view.state.doc.child(1).childCount).toBe(0); // nothing on screen
+    remove(h, 1);
+    h.view.dispatch(h.view.state.tr.insertText('+', find(h, 'one') + 3));
+    expect(bodyBlocks(h.save())).toEqual([P(R('one+')), hidden, P(R('end')), SECT]);
+  });
+  it('does not lend its form to a table pasted from elsewhere', () => {
+    const h = edit(makeDocx(table('old') + P(R('end'))));
+    remove(h, 0);
+    select(h, find(h, 'end') + 3);
+    paste(h, '<table><tr><td>new</td></tr></table>');
+    const out = bodyBlocks(h.save()).join('');
+    expect(out).toContain('new');
+    expect(out).not.toMatch(/old|TableGrid|111111/);
+  });
+  it('stays with its own form when it was cut and pasted elsewhere, even with no text in it', () => {
+    const form = TBL(2, TR(TC(P(''), shade('EEEEEE')) + TC(P(''), shade('DDDDDD'))));
+    const h = edit(makeDocx(P(R('one')) + form + P(R('end'))));
+    const html = cut(h, ...block(h, 1));
+    select(h, find(h, 'end') + 3);
+    paste(h, html);
+    expect(bodyBlocks(h.save())).toEqual([P(R('one')), P(R('end')), form, SECT]);
+  });
+});
+
+describe('a table made in the editor', () => {
+  const GRID = (cols: number): string => `<w:tblGrid>${`<w:gridCol w:w="${Math.floor(9360 / cols)}"/>`.repeat(cols)}</w:tblGrid>`;
+  const LINE = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(s => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="auto"/>`).join('');
+  const NEW = (cols: number, rows: string): string =>
+    `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>${LINE}</w:tblBorders></w:tblPr>${GRID(cols)}${rows}</w:tbl>`;
+  const shaded = (fill: string): string => `<w:tcW w:w="2000" w:type="dxa"/><w:shd w:val="clear" w:fill="${fill}"/>`;
+
+  it('is in the file when it was pasted, with its merged cells', () => {
+    const h = edit(makeDocx(P(R('one')) + P(R('end'))));
+    select(h, find(h, 'one') + 3);
+    paste(h, '<table><tr><th colspan="2">Head</th></tr><tr><td rowspan="2">A</td><td><b>B</b></td></tr><tr><td>C</td></tr></table>');
+    expect(bodyBlocks(h.save())).toEqual([P(R('one')), NEW(2,
+      TR(TC(P(R('Head')), '<w:gridSpan w:val="2"/>'))
+      + TR(TC(P(R('A')), '<w:vMerge w:val="restart"/>') + TC(P(R('B', '<w:b/>'))))
+      + TR(TC(P(''), '<w:vMerge/>') + TC(P(R('C'))))), P(R('end')), SECT]);
+  });
+  it('is in the file when it was pasted into a list, or into a cell of another table', () => {
+    const h = edit(makeDocx(L('item', 1) + P(R('mid')) + TBL(1, TR(TC(P(R('cell'))))) + P(R('end'))));
+    const node = edit(makeDocx(TBL(1, TR(TC(P(R('NEW'))))))).view.state.doc.child(0);
+    h.view.dispatch(h.view.state.tr.insert(find(h, 'cell') + 5, node));
+    h.view.dispatch(h.view.state.tr.insert(find(h, 'item') + 5, node));
+    const out = bodyBlocks(h.save());
+    expect(out[0]).toBe(L('item', 1));
+    expect(out[1]).toBe(NEW(1, TR(TC(P(R('NEW'))))));
+    expect(out[3]).toBe(TBL(1, TR(TC(P(R('cell')) + NEW(1, TR(TC(P(R('NEW'))))) + P('')))));
+  });
+  it('is a second table with the same form when it is a copy, and the first is not touched', () => {
+    const head = TR(TC(P(R('H1'), '<w:jc w:val="center"/>'), shaded('111111')) + TC(P(R('H2')), shaded('222222')), '<w:tblHeader/>');
+    const own = TBL(2, head + TR(TC(P(R('a')), shaded('EEEEEE')) + TC(P(R('b')))));
+    const h = edit(makeDocx(own + P(R('end'))));
+    const html = copy(h, 0, h.view.state.doc.child(0).nodeSize);
+    select(h, find(h, 'end') + 3);
+    paste(h, html);
+    expect(bodyBlocks(h.save())).toEqual([own, P(R('end')), own, SECT]);
+  });
+  it('is read back as the same table', () => {
+    const h = edit(makeDocx(P(R('one'))));
+    select(h, find(h, 'one') + 3);
+    paste(h, '<table><tr><td>A</td><td>B</td></tr></table>');
+    const again = edit(h.save());
+    expect(again.view.state.doc.child(1).type.name).toBe('table');
+    expect(part(again.save())).toBe(part(h.save()));
   });
 });

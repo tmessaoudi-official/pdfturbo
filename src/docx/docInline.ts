@@ -545,13 +545,27 @@ export class InlineWriter {
   }
 }
 
-/** The ends of ranges in `p` whose other end is elsewhere (a comment or bookmark over several paragraphs). */
-export function looseEnds(p: Element): Element[] {
-  const ends = Array.from(p.children).filter(c => isRangeEnd(c.tagName));
+/** The ends of ranges in a paragraph or a table whose other end is elsewhere (a comment or bookmark over
+ * several paragraphs). */
+export function looseEnds(el: Element): Element[] {
+  const ends = Array.from(el.tagName === 'w:tbl' ? el.getElementsByTagName('*') : el.children).filter(c => isRangeEnd(c.tagName));
   return ends.filter(c => {
     const other = c.tagName.endsWith('Start') ? c.tagName.replace(/Start$/, 'End') : c.tagName.replace(/End$/, 'Start');
     return !ends.some(o => o.tagName === other && o.getAttribute('w:id') === c.getAttribute('w:id'));
   });
+}
+
+/** The parts, in `el`, of complex fields that do not both begin and end in it. */
+export function brokenFieldParts(el: Element): Element[] {
+  const broken: Element[] = [];
+  const open: Element[][] = [];
+  for (const c of Array.from(el.getElementsByTagName('*')).filter(x => FIELD_PARTS.has(x.tagName))) {
+    const type = c.getAttribute('w:fldCharType');
+    if (type === 'begin') open.push([c]);
+    else (open[open.length - 1] ?? broken).push(c);
+    if (type === 'end') open.pop();
+  }
+  return [...broken, ...open.flat()];
 }
 
 /** Which occurrence of each atom may write it: the one still in its source paragraph, else the first.

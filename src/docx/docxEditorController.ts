@@ -12,26 +12,10 @@
  * jsdom suite drive the full open→edit→save→download flow deterministically.
  */
 import type { DocxEditorHandle } from './docxProseMirror';
-import type { DocModel, DocBlock } from './docModel';
 import { trapFocus } from '../utils/focusTrap';
 import { t } from '../utils/i18n';
 
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-
-/** Recursively count DocTable nodes (incl. nested tables inside cells). */
-function countTables(model: DocModel): number {
-  let n = 0;
-  const walk = (blocks: DocBlock[]): void => {
-    for (const b of blocks) {
-      if (b.kind === 'table') {
-        n++;
-        for (const row of b.rows) for (const cell of row.cells) walk(cell.blocks);
-      }
-    }
-  };
-  walk(model.blocks);
-  return n;
-}
 
 export interface DocxEditorControllerOptions {
   /** Lazy-load + mount the editor. Defaults to importing ./docxProseMirror. */
@@ -151,7 +135,6 @@ export function createDocxEditorController(options: DocxEditorControllerOptions 
 
   let handle: DocxEditorHandle | null = null;
   let currentName = 'document.docx';
-  let originalTableCount = 0;
   let releaseFocusTrap: (() => void) | null = null;
 
   const teardownHandle = (): void => {
@@ -166,7 +149,6 @@ export function createDocxEditorController(options: DocxEditorControllerOptions 
     currentName = filename || 'document.docx';
     try {
       handle = await loadEditor(mount, bytes);
-      originalTableCount = countTables(handle.getModel()); // #QA-2026-06-23 P1-2 baseline
       if (handle.toolbarDom) panel.insertBefore(handle.toolbarDom, mount); // toolbar above the editor
       if (handle.findReplaceBar) panel.insertBefore(handle.findReplaceBar, mount); // bar below the toolbar
       modal.style.display = 'flex';
@@ -192,14 +174,7 @@ export function createDocxEditorController(options: DocxEditorControllerOptions 
     if (!handle) return;
     try {
       download(handle.save(), editedName(currentName));
-      // #QA-2026-06-23 P1-2: structural table edits are not persisted by the in-place save
-      // (reconcile keeps the original tables when the count diverges). Surface that instead of
-      // a misleading "saved" — otherwise the downloaded file silently differs from the editor.
-      if (countTables(handle.getModel()) !== originalTableCount) {
-        notify('docxEditor.tableStructureUnsupported', 'warn');
-      } else {
-        notify('docxEditor.saved', 'info');
-      }
+      notify('docxEditor.saved', 'info');
     } catch {
       notify('docxEditor.saveFailed', 'error');
     }

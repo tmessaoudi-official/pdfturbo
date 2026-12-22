@@ -199,7 +199,7 @@ function clampHeading(level: unknown): 1 | 2 | 3 {
 }
 
 /** Walk a PM block, appending flat model paragraphs; lists recurse with a depth. */
-function emitBlock(node: PMNode, depth: number, out: DocParagraph[]): void {
+function emitBlock(node: PMNode, depth: number, out: DocBlock[]): void {
   const name = node.type.name;
   if (name === 'paragraph') {
     out.push({ runs: runsOf(node), src: srcOf(node) });
@@ -215,7 +215,7 @@ function emitBlock(node: PMNode, depth: number, out: DocParagraph[]): void {
           out.push({ runs: runsOf(child), list: { ordered, level: depth }, src: srcOf(child) });
           first = false;
         } else {
-          emitBlock(child, depth + 1, out);
+          emitBlockTo(child, depth + 1, out); // a deeper list, or a table or picture put into the item
         }
       });
     });
@@ -266,8 +266,7 @@ function emitBlockTo(node: PMNode, depth: number, out: DocBlock[]): void {
     out.push({ kind: 'table', rows, src: srcOf(node) });
     return;
   }
-  // emitBlock only pushes paragraphs; emitBlockTo handles tables before delegating.
-  emitBlock(node, depth, out as DocParagraph[]);
+  emitBlock(node, depth, out);
 }
 
 /** A ProseMirror document → DocModel (inverse of docModelToDoc; nested → flat). */

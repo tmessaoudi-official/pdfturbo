@@ -167,41 +167,24 @@ describe('createDocxEditorController', () => {
     c.destroy();
   });
 
-  // ── QA-2026-06-23 P1-2: structural table edits must NOT be silently discarded ──
-  it('warns (not silent) when a table the user removed is dropped from the save', async () => {
-    let tables: { kind: 'table'; rows: never[] }[] = [{ kind: 'table', rows: [] }];
-    const handle: DocxEditorHandle = {
-      save: () => new Uint8Array([1]),
-      getModel: () => ({ blocks: [...tables], paragraphs: [] }),
-      getImages: () => [],
-      view: {} as never,
-      destroy: vi.fn(),
-    };
+  it('a save after a table was deleted says saved: the table is gone from the file too', async () => {
+    const { makeDocx: tableDocx, bodyBlocks, P, R, TC, TR, TBL, SECT } = await import('./docxPackage');
+    const { mountDocxEditor } = await import('../../src/docx/docxProseMirror');
+    let handle: DocxEditorHandle | undefined;
+    const files: Uint8Array[] = [];
     const notify = vi.fn();
-    const c = createDocxEditorController({ loadEditor: vi.fn(() => Promise.resolve(handle)), download: vi.fn(), notify });
-    await c.loadBytes(new Uint8Array([9]), 'tbl.docx'); // captured: 1 table
-
-    tables = []; // user deletes the table in the editor → save() keeps the original (in-place)
+    const c = createDocxEditorController({
+      loadEditor: (host, bytes) => Promise.resolve((handle = mountDocxEditor(host, bytes))),
+      download: bytes => { files.push(bytes); },
+      notify,
+    });
+    await c.loadBytes(tableDocx(TBL(1, TR(TC(P(R('cell'))))) + P(R('end'))), 'tbl.docx');
+    const view = handle?.view;
+    if (!view) throw new Error('no editor');
+    view.dispatch(view.state.tr.delete(0, view.state.doc.child(0).nodeSize));
     document.querySelector<HTMLButtonElement>('.docx-editor-save')?.click();
-    expect(notify).toHaveBeenCalledWith('docxEditor.tableStructureUnsupported', 'warn');
-    expect(notify).not.toHaveBeenCalledWith('docxEditor.saved', 'info'); // the warn replaces the success
-    c.destroy();
-  });
-
-  it('a normal save (no table-count change) reports success, not the table warning', async () => {
-    const handle: DocxEditorHandle = {
-      save: () => new Uint8Array([1]),
-      getModel: () => ({ blocks: [{ kind: 'table', rows: [] }], paragraphs: [] }),
-      getImages: () => [],
-      view: {} as never,
-      destroy: vi.fn(),
-    };
-    const notify = vi.fn();
-    const c = createDocxEditorController({ loadEditor: vi.fn(() => Promise.resolve(handle)), download: vi.fn(), notify });
-    await c.loadBytes(new Uint8Array([9]), 'tbl.docx');
-    document.querySelector<HTMLButtonElement>('.docx-editor-save')?.click();
-    expect(notify).toHaveBeenCalledWith('docxEditor.saved', 'info');
-    expect(notify).not.toHaveBeenCalledWith('docxEditor.tableStructureUnsupported', 'warn');
+    expect(notify.mock.calls).toEqual([['docxEditor.saved', 'info']]);
+    expect(bodyBlocks(files[0])).toEqual([P(R('end')), SECT]);
     c.destroy();
   });
 

@@ -127,8 +127,7 @@
     "pdfExported": "PDF exporté",
     "pdfUnsupportedChars": "Certains caractères ne sont pas pris en charge par les polices PDF et ont été remplacés par « ? »",
     "pdfImagesSkipped": "Certaines images n’ont pas pu être décodées et ont été omises du PDF",
-    "pdfFailed": "Échec de l’export PDF",
-    "tableStructureUnsupported": "Enregistré — mais les modifications de structure de tableau (suppression d’un tableau ou d’une ligne) ne sont pas encore conservées ; le tableau est gardé tel qu’à l’ouverture"
+    "pdfFailed": "Échec de l’export PDF"
   },
   "docxToolbar": {
     "bold": "Gras",

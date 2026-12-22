@@ -517,7 +517,7 @@ describe('cells emptied, filled again or moved', () => {
     run(h, deleteColumn);
     expect(bodyBlocks(h.save())[0]).toBe(TBL(1, TR(TC(P(R('A')))) + TR(TC(P('')), 'X')).replace('<w:trPr>X</w:trPr>', '<w:trPr/>'));
   });
-  it('a table cut and pasted after another was deleted keeps its own form, and the other one stays valid', () => {
+  it('a table cut and pasted after another was deleted keeps its own form', () => {
     const table = (text: string, fill: string): string => TBL(1, TR(TC(P(R(text)), shade(fill))));
     const h = edit(makeDocx(table('AAA', '111111') + P(R('mid')) + table('BBB', '222222') + P(R('end'))));
     const { state } = h.view;
@@ -527,18 +527,15 @@ describe('cells emptied, filled again or moved', () => {
     h.view.dispatch(h.view.state.tr.delete(0, h.view.state.doc.child(0).nodeSize));
     caret(h, after(h, 'end'));
     paste(h, clip);
-    // A deleted table stays in the file, as it was (the editor says so).
-    expect(bodyBlocks(h.save())).toEqual([table('AAA', '111111'), P(R('mid')), P(R('end')), table('BBB', '222222'), SECT]);
+    expect(bodyBlocks(h.save())).toEqual([P(R('mid')), P(R('end')), table('BBB', '222222'), SECT]);
   });
-  it('a deleted table whose lines were moved out keeps a paragraph in every cell', () => {
+  it('a table replaced by its own lines leaves them in the file, once', () => {
     const h = edit(makeDocx(P(R('intro')) + TBL(1, TR(TC(P(R('one')))) + TR(TC(P(R('two')) + P(R('three'))))) + P(R('end'))));
     const { state } = h.view;
     const lines: PMNode[] = [];
     state.doc.child(1).descendants(n => { if (n.type.name === 'paragraph') lines[lines.length] = n; });
     const at = state.doc.child(0).nodeSize;
     h.view.dispatch(state.tr.replaceWith(at, at + state.doc.child(1).nodeSize, lines));
-    const out = bodyBlocks(h.save());
-    expect(out.filter(b => b.startsWith('<w:p'))).toEqual([P(R('intro')), P(R('one')), P(R('two')), P(R('three')), P(R('end'))]);
-    expect(out.filter(b => b.startsWith('<w:tbl'))).toEqual([TBL(1, TR(TC(P(''))).repeat(2))]);
+    expect(bodyBlocks(h.save())).toEqual([P(R('intro')), P(R('one')), P(R('two')), P(R('three')), P(R('end')), SECT]);
   });
 });
