@@ -719,3 +719,7 @@ commit (`git commit -- <path>`) re-reads the file and, with `fileMode=false`, co
   second boot() is a reload over the same IndexedDB. Close the document and wait 900 ms after each test, or the 800 ms
   autosave writes into the next one. rotatePage() resolves before the page is redrawn: await renderCurrentPage()
   before measuring.
+- A browser case red on CI and green in the cloud: reproduce with the real Google Chrome (unpack the .deb with
+  `dpkg-deb -x`, launch it by `executablePath`) and with subpixel fonts on (`FONTCONFIG_FILE` naming a config that
+  sets `rgba` to `rgb`). The second was the cause on 2026-12-22, not the browser. The cloud's `/usr/bin/google-chrome`
+  is a wrapper around an older bundled Chromium, not Chrome.

@@ -1544,3 +1544,8 @@ MEASURED the `KNOWN_ISSUES.md` disposal bound: a text edit that leaves the histo
   page's strokes onto the page copy, for the exports that draw pages only. The entry above said otherwise until this date. The watermark, the Bates stamp and the
   Markdown / XFDF file name are still read live. Rule: whenever leaving a document forgets one more thing, check every
   export that reads it after an await.
+- Every canvas `renderRedactedLayers` hands to pdf.js already has a 2D context (`canvas2d`). pdf.js makes a canvas
+  without one OPAQUE, text on an opaque canvas gets subpixel smoothing where the system uses it, and a redacted page
+  was then saved with coloured fringes on its text. Seen only on CI (11 cases of redaction-layers), because the cloud
+  machine has no subpixel fonts. Guard: "every layer is drawn on a canvas that is not opaque" in that file, which
+  fails on any machine.

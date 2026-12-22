@@ -192,10 +192,9 @@ export async function renderRedactedLayers(
   const width = Math.max(1, Math.round(vp.width)), height = Math.max(1, Math.round(vp.height));
   const clear = 'rgba(0,0,0,0)'; // pdf.js fills with white unless told otherwise
 
-  // A canvas of its own: the composed one never sees a state the source content left behind.
-  const content = document.createElement('canvas');
-  content.width = width;
-  content.height = height;
+  // A canvas of its own: the composed one never sees a state the source content left behind. Its context is taken
+  // here, before pdf.js would make it an opaque one: text on an opaque canvas can get coloured fringes.
+  const { canvas: content } = canvas2d(width, height);
   await contentPage.render({ canvas: content, viewport: vp }).promise;
 
   const overlay = canvas2d(width, height);

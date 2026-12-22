@@ -187,6 +187,20 @@ describe('an ordinary redacted page keeps its pixels and its stacking order', ()
   }
 });
 
+// An opaque canvas gets subpixel text smoothing where the system uses it, and the coloured fringes would be saved into
+// the file. pdf.js makes a canvas opaque unless it already has a context, so this pins the cause: the fringes themselves
+// show only on such a system (CI's Google Chrome, 2026-12-22; here with fontconfig rgba=rgb).
+it('every layer is drawn on a canvas that is not opaque, so the text gets no coloured fringes', async () => {
+  const bytes = await build();
+  const proto = Object.getPrototypeOf(await (await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise).getPage(1)) as pdfjsLib.PDFPageProxy;
+  const render = vi.spyOn(proto, 'render');
+  const { svc, errors } = await service(bytes, [redaction(60, 145, 170, 50)]);
+  await saved(errors, () => svc.downloadPageAsImage(0, { scale: 2, format: 'png' }));
+  expect(errors).toEqual([]);
+  const opaque = render.mock.calls.map(([o]) => (o.canvas as HTMLCanvasElement).getContext('2d')?.getContextAttributes().alpha === false);
+  expect(opaque).toEqual([false, false, false]); // content, overlays, annotations
+});
+
 describe('an annotation painted outside its /Rect does not show over the burn', () => {
   for (const kind of Object.keys(STROKED)) {
     it(kind, async () => {
