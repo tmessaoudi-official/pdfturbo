@@ -2,6 +2,7 @@ import type { IAppContext } from '../core/appContext';
 import type { PDFElement } from '../elements/annotationElement';
 import type { ShapeElement } from '../elements/shapeElement';
 import { MoveResizeCmd, RotateElementCmd } from '../core/historyManager';
+import { cssSize } from '../utils/pageCanvas';
 
 interface PendingDrag {
   element: PDFElement;
@@ -147,8 +148,9 @@ export class InteractionHandler {
     const scale = this.app.zoomScale;
     const newX = (e.clientX - canvasRect.left - this.offsetX) / scale;
     const newY = (e.clientY - canvasRect.top - this.offsetY) / scale;
-    const maxX = (canvas.width / scale) - el.width;
-    const maxY = (canvas.height / scale) - el.height;
+    const page = cssSize(canvas);
+    const maxX = (page.width / scale) - el.width;
+    const maxY = (page.height / scale) - el.height;
     const clampedX = Math.max(0, Math.min(maxX, newX));
     const clampedY = Math.max(0, Math.min(maxY, newY));
     const dx = clampedX - el.x;
@@ -192,8 +194,9 @@ export class InteractionHandler {
     const deltaX = (e.clientX - this.startX) / scale;
     const deltaY = (e.clientY - this.startY) / scale;
     const minW = 5, minH = 5;
-    const maxW = (canvas.width  / scale) - el.x;
-    const maxH = (canvas.height / scale) - el.y;
+    const page = cssSize(canvas);
+    const maxW = (page.width  / scale) - el.x;
+    const maxH = (page.height / scale) - el.y;
     if (e.shiftKey && this.startWidth > 0 && this.startHeight > 0) {
       const scaleX = Math.max(minW, this.startWidth  + deltaX) / this.startWidth;
       const scaleY = Math.max(minH, this.startHeight + deltaY) / this.startHeight;
@@ -223,6 +226,12 @@ export class InteractionHandler {
     }
     if (e.pointerId !== this._activePointerId) return;
     this._finish();
+  }
+
+  /** A second finger came down: what the first one was doing to an element ends here, and stays undoable. */
+  endGesture(): void {
+    this._pendingDrag = null;
+    if (this._activePointerId !== null) this._finish();
   }
 
   private _rotate(e: PointerEvent): void {

@@ -30,8 +30,8 @@
       "value": 18
     },
     "core->utils": {
-      "all": 38,
-      "value": 31
+      "all": 39,
+      "value": 32
     },
     "docx->utils": {
       "all": 9,
@@ -86,8 +86,8 @@
       "value": 2
     },
     "handlers->utils": {
-      "all": 13,
-      "value": 13
+      "all": 15,
+      "value": 15
     },
     "infra->core": {
       "all": 2,
@@ -102,8 +102,8 @@
       "value": 0
     },
     "infra->utils": {
-      "all": 4,
-      "value": 3
+      "all": 5,
+      "value": 4
     },
     "ocr->export": {
       "all": 1,
@@ -146,8 +146,8 @@
       "value": 2
     },
     "ui->utils": {
-      "all": 53,
-      "value": 49
+      "all": 55,
+      "value": 51
     },
     "utils->elements": {
       "all": 10,

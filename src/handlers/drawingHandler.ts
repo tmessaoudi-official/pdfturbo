@@ -27,33 +27,39 @@ export class DrawingHandler {
     this._activeDrawPointerId = null;
   }
 
+  /**
+   * Note a pointer that went down on the document. Two of them are a pinch, whatever lies under the fingers: the page, its
+   * text layer, a form field, an element. Returns true when this one starts the pinch, and then nobody else may use it.
+   */
+  trackPointer(e: PointerEvent): boolean {
+    if (!this.app.documentModel.currentPage) return false;
+    this._pinchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this._pinchPointers.size < 2) return false;
+    this.cancel();
+    if (this._previewSvg) { this._previewSvg.remove(); this._previewSvg = null; }
+    this._pinchStartDist = this._getPinchDist();
+    this._pinchStartZoom = this.app.zoomScale;
+    this._lastPinchDist  = this._pinchStartDist;
+
+    const pts = [...this._pinchPointers.values()];
+    const cx = (pts[0].x + pts[1].x) / 2;
+    const cy = (pts[0].y + pts[1].y) / 2;
+    this._pinchCentroidViewport = { x: cx, y: cy };
+    const container = this.app.ui.container;
+    const cRect = container.getBoundingClientRect();
+    const canvas = this.app.ui.canvas;
+    this._pinchCentroidDoc = {
+      x: (cx - cRect.left + container.scrollLeft - canvas.offsetLeft) / this.app.zoomScale,
+      y: (cy - cRect.top  + container.scrollTop  - canvas.offsetTop)  / this.app.zoomScale,
+    };
+
+    e.preventDefault();
+    return true;
+  }
+
   handlePointerDown(e: PointerEvent): void {
     if (!this.app.documentModel.currentPage) return;
-
-    this._pinchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-    if (this._pinchPointers.size >= 2) {
-      this.cancel();
-      if (this._previewSvg) { this._previewSvg.remove(); this._previewSvg = null; }
-      this._pinchStartDist = this._getPinchDist();
-      this._pinchStartZoom = this.app.zoomScale;
-      this._lastPinchDist  = this._pinchStartDist;
-
-      const pts = [...this._pinchPointers.values()];
-      const cx = (pts[0].x + pts[1].x) / 2;
-      const cy = (pts[0].y + pts[1].y) / 2;
-      this._pinchCentroidViewport = { x: cx, y: cy };
-      const container = this.app.ui.container;
-      const cRect = container.getBoundingClientRect();
-      const canvas = this.app.ui.canvas;
-      this._pinchCentroidDoc = {
-        x: (cx - cRect.left + container.scrollLeft - canvas.offsetLeft) / this.app.zoomScale,
-        y: (cy - cRect.top  + container.scrollTop  - canvas.offsetTop)  / this.app.zoomScale,
-      };
-
-      e.preventDefault();
-      return;
-    }
+    if (this.trackPointer(e)) return;
 
     if (!this.app.mode.startsWith('draw') && this.app.mode !== 'addText' && this.app.mode !== 'addImage' && this.app.mode !== 'addComment' && this.app.mode !== 'addSignature' && this.app.mode !== 'addCode' && this.app.mode !== 'crop' && this.app.mode !== 'signRect') return;
     if (this.app.mode === 'drawFreehand') return; // handled by InkLayerHandler

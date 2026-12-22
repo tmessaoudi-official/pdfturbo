@@ -7,6 +7,7 @@ import type { CodeElement } from '../elements/codeElement';
 import type { TextElement } from '../elements/textElement';
 import type { CommentElement } from '../elements/commentElement';
 import { t } from '../utils/i18n';
+import { matchPageCanvas } from '../utils/pageCanvas';
 
 // Maps each annotation element type to the ARIA role that best conveys its
 // nature to assistive tech. Images use 'img'; everything else is a 'group'
@@ -140,12 +141,7 @@ export class ElementLayerRenderer {
     const ic = this._ctx.inkCanvas;
     ic.style.left   = canvas.offsetLeft + 'px';
     ic.style.top    = canvas.offsetTop  + 'px';
-    ic.style.width  = canvas.offsetWidth  + 'px';
-    ic.style.height = canvas.offsetHeight + 'px';
-    if (ic.width !== canvas.width || ic.height !== canvas.height) {
-      ic.width  = canvas.width;
-      ic.height = canvas.height;
-    }
+    matchPageCanvas(ic, canvas);
     const pageId = this._ctx.documentModel.currentPage?.id ?? '';
     this._ctx.inkLayer.renderToCanvas(pageId, ic, this._ctx.zoomScale);
   }

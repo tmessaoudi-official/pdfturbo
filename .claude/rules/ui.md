@@ -656,3 +656,25 @@ Same day: every row of the help table is pressed for real (the rows are read fro
 check fails; sabotage: K dead and Shift = 5 px were both reported), and the built app is reloaded and draws a PDF with the
 network off (sabotage: no `.js` in the precache reds it). A key sent within one frame of closing a dialog goes to its hidden
 field: wait for the focus to leave.
+
+### The page canvas holds the SCREEN's pixels, and `canvas.width` is no longer a size (2026-12-22)
+
+On a phone (3 screen pixels per CSS pixel) the page was drawn at one and stretched: blurred text. `sizePageCanvas()`
+(`src/utils/pageCanvas.ts`) now gives it `devicePixelRatio` canvas pixels per CSS pixel and fixes its CSS size; a cap (16.7
+Mpx, 5.2 on a phone) lowers the ratio when zoomed in, never below 1. **So `canvas.width` is a pixel count only.** Code that
+wants the page's size on screen reads `cssSize(canvas)`; code that reads or paints pixels multiplies by `canvasRatio(canvas)`;
+a layer over the page (ink, watermark, preview) is sized by `matchPageCanvas()`, which also sets its context to CSS pixels.
+Readers changed: drag/resize clamp, export preview, ink layer, live watermark, the true-edit colour sampling. At a ratio of 1
+the bitmap is what it was. The export never reads this canvas. Pinned by `tests/browser/sharp-page.browser.test.ts`, every
+case at 1 and 2 (sabotage: a pixel count as the clamp, or an unscaled sample, reds its case). Not done: a window moved to a
+screen of another density keeps its old sharpness until the next render.
+
+### Two fingers zoom the document in EVERY mode — in select mode they zoomed the browser's page (2026-12-22)
+
+`DrawingHandler`'s pinch heard only the canvas. In select mode the text layer lies over it, so the browser took the gesture
+and zoomed its own page 3.5 times: the toolbars left the screen. The container now listens in the CAPTURE phase
+(`navigationBinder`): `trackPointer()` counts touches, the second one starts the pinch, stops there, and ends whatever the
+first had begun (stroke, eraser, element drag). `.canvas-container` has `touch-action: pan-x pan-y` so one finger scrolls and
+the browser never pinches there, and a non-passive `touchmove` with two touches is refused, or the browser would take it for
+a scroll and cancel both pointers. The browser's own zoom still works on the bars. Measured with real touch events in all
+eight modes; the QA sweep's phone pass repeats it while viewing and while drawing, on four phones.

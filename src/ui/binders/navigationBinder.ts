@@ -192,6 +192,20 @@ export function bindNavigationEvents(app: PDFTurboApp): void {
   // ── Canvas click + pointer events ────────────────────────────
   installCanvasClickRouting(app);
   app.ui.canvas.style.touchAction = 'pan-x pan-y';
+  // Two fingers zoom the DOCUMENT, in every mode. The canvas alone never heard them in select mode, where the text layer
+  // lies over it, so the browser zoomed its own page instead: the toolbars left the screen (found 2026-12-22). Capture, so
+  // the second finger is seen first and whatever the first one had begun (a stroke, a drag) is dropped.
+  app.ui.container.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch' || !app.drawingHandler.trackPointer(e)) return;
+    e.stopPropagation();
+    app.interactionHandler.endGesture();
+    app.eraserHandler.cancel();
+    app.inkLayerHandler.cancel();
+  }, true);
+  // Without this the browser takes two fingers moving together for a scroll and cancels them.
+  app.ui.container.addEventListener('touchmove', (e) => {
+    if (e.touches.length >= 2 && e.cancelable && app.documentModel.currentPage) e.preventDefault();
+  }, { passive: false });
   document.addEventListener('pointermove', (e) => {
     app.interactionHandler.handlePointerMove(e);
     app.drawingHandler.handlePointerMove(e);

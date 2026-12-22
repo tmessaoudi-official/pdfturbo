@@ -3,6 +3,7 @@ import type { DocumentModel } from '../core/documentModel';
 import type { PDFRenderer } from '../infra/pdfRenderer';
 import type { AppDOMRefs } from '../contracts/appDomRefs';
 import { transformPoint } from '../utils/geometry';
+import { cssSize, matchPageCanvas } from '../utils/pageCanvas';
 
 export interface IExportPreviewContext {
   readonly documentModel: DocumentModel;
@@ -29,23 +30,22 @@ export class ExportPreviewPanel {
     const canvas = this._ctx.renderer.canvas;
     const ghost = this._ctx.ui.exportPreviewGhost;
     ghost.innerHTML = '';
-    ghost.style.width  = canvas.width  + 'px';
-    ghost.style.height = canvas.height + 'px';
+    const page = cssSize(canvas);
+    ghost.style.width  = page.width  + 'px';
+    ghost.style.height = page.height + 'px';
     ghost.style.left   = canvas.offsetLeft + 'px';
     ghost.style.top    = canvas.offsetTop  + 'px';
 
     if (this._ctx.documentModel.watermark.enabled) {
       const wmCanvas = document.createElement('canvas');
-      wmCanvas.width  = canvas.width;
-      wmCanvas.height = canvas.height;
       wmCanvas.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;';
-      const ctx = wmCanvas.getContext('2d');
-      if (ctx) this._ctx.drawWatermark(ctx, canvas.width, canvas.height);
+      const ctx = matchPageCanvas(wmCanvas, canvas);
+      if (ctx) this._ctx.drawWatermark(ctx, page.width, page.height);
       ghost.appendChild(wmCanvas);
     }
 
-    const W = canvas.width / this._ctx.zoomScale;
-    const H = canvas.height / this._ctx.zoomScale;
+    const W = page.width / this._ctx.zoomScale;
+    const H = page.height / this._ctx.zoomScale;
     const angle = docPage.rotation ?? 0;
 
     const pageElements = this._ctx.elements.filter(el => el.pageId === docPage.id);

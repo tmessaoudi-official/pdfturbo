@@ -49,6 +49,6 @@ drives the EXISTING buttons (same ids, handlers, flags and undo path). The deskt
 | 2 | Deploy gate green again: `cross-spawn`, `ws` advisories | S | done | `audit-gate: ok (0 exempted)`; jsdom suite rc 0 on the new lock | package-lock.json, .claude/rules/audit-gate.md |
 | 3 | Installable: real PNG icons, manifest `id`, an Install entry, iPhone steps | S | done | sweep `phone: installable` PASS (before: `no-acceptable-icon`) | public/icons/**, vite.config.ts, index.html, src/ui/pwaInstall.ts |
 | 4 | Phone shell, and pdf.js for older browsers | L | done | phone pass 49/49; jsdom 4522, browser 770; desktop pixel-compare | scripts/qa-phone-pass.mjs, scripts/pdfjs-legacy.mjs, | src/ui/phone/**, src/styles/phone.css, src/utils/compactViewport.ts, src/main.ts, locales/** |
-| 5 | Sharp rendering on high-density screens, pinch zoom | M | todo | - | src/infra/pdfRenderer.ts, src/ui/**, src/core/** |
+| 5 | Sharp rendering on high-density screens, pinch zoom | M | done | phone pass 82/82 (pinch in all eight modes by real touch events); sharp-page browser cases 7/7, jsdom 4507 | src/infra/pdfRenderer.ts, src/ui/**, src/core/** |
 | 6 | Whole-app certification: 8 area audits with refuters on `ef60a34`, fixes, then the three-lens panel on the frozen result | L | in-progress | - | - |
 | 7 | Bump every dependency, version and pin (developer order 2026-12-22) | M | done | full gate on Node 26.15.1 and Chromium 1243; `npm audit` 0; Playwright's own Chromium 1260 not installed here, CI covers it | package.json, package-lock.json, .claude/cloud-setup.sh |

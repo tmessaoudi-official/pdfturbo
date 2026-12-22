@@ -6,6 +6,7 @@ import type { DocumentModel } from '../core/documentModel';
 import pdfjsWorkerShimUrl from '../utils/pdf-worker-shim?worker&url';
 import { pointViewport } from '../utils/pointViewport';
 import { fitGutter } from '../utils/compactViewport';
+import { sizePageCanvas } from '../utils/pageCanvas';
 import { withPdfjsAssets } from '../utils/pdfjsParams';
 
 // Worker shim polyfills Math.sumPrecise before pdfjs worker code, ensuring correct font
@@ -142,9 +143,11 @@ export class PDFRenderer {
       const page = await doc.getPage(pageNum);
       const effectiveRotation = (page.rotate + userRotation) % 360;
       const viewport = pointViewport(page, { scale: this.scale, rotation: effectiveRotation });
-      this.canvas.height = viewport.height;
-      this.canvas.width = viewport.width;
-      await page.render({ canvas: this.canvas, viewport }).promise;
+      const ratio = sizePageCanvas(this.canvas, viewport.width, viewport.height);
+      await page.render({
+        canvas: this.canvas, viewport,
+        ...(ratio === 1 ? {} : { transform: [ratio, 0, 0, ratio, 0, 0] }),
+      }).promise;
     } catch (err) {
       // Released mid-render (QUAL-1): nothing to paint, nothing to report.
       if (!this._isStale(doc)) failure = { err };
@@ -210,12 +213,11 @@ export class PDFRenderer {
   }
 
   private _renderBlankPage(widthPt: number, heightPt: number): void {
-    this.canvas.width  = Math.round(widthPt  * this.scale);
-    this.canvas.height = Math.round(heightPt * this.scale);
+    sizePageCanvas(this.canvas, Math.round(widthPt * this.scale), Math.round(heightPt * this.scale));
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height); // canvas pixels: the whole bitmap
   }
 
   getPageInfo(): { current: number; total: number } {

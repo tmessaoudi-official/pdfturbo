@@ -14,6 +14,9 @@ All notable changes to PDFturbo are documented here. This project follows
   buttons.
 - **Installable.** The app now has real icons, so Chrome and Edge offer to install it, and an *Install the app* entry; an
   iPhone gets the steps, since Safari has no install button.
+- **Sharp pages, and two fingers zoom the page.** On a high-density screen (every phone, most laptops) text and lines are
+  drawn with the screen's full detail instead of being stretched. Pinching always zooms the document; while viewing it used
+  to zoom the whole app, so the buttons left the screen.
 
 ### Changed
 - The signature dialog's colour box has the editor's colour swatches beside it: the preset colours (white left

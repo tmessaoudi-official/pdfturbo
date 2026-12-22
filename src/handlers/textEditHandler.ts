@@ -11,6 +11,7 @@ import { isEnabled } from '../config/features';
 import type { IAppContext } from '../core/appContext';
 import type { SourcePdf } from '../core/documentModel';
 import { pointViewport } from '../utils/pointViewport';
+import { canvasRatio } from '../utils/pageCanvas';
 
 /** Max distance (PDF pts) between a pdf.js item origin and a content-stream show op. */
 const TRUE_EDIT_TOLERANCE = 3;
@@ -385,6 +386,7 @@ export class TextEditHandler {
     const offCtx = offscreen.getContext('2d', { willReadFrequently: true });
     if (offCtx) {
       const s = app.zoomScale;
+      const px = canvasRatio(app.ui.canvas); // the samples are at positions on screen, the canvas may hold more pixels
       const INSET = 2;
       const corners = [
         { x: Math.round(annX * s) + INSET,       y: Math.round(annY * s) + INSET },
@@ -395,7 +397,7 @@ export class TextEditHandler {
       let bgBrightness = -1;
       let bestRgb = { r: 255, g: 255, b: 255 };
       for (const pt of corners) {
-        offCtx.drawImage(app.ui.canvas, pt.x, pt.y, 1, 1, 0, 0, 1, 1);
+        offCtx.drawImage(app.ui.canvas, Math.round(pt.x * px), Math.round(pt.y * px), 1, 1, 0, 0, 1, 1);
         const d = offCtx.getImageData(0, 0, 1, 1).data;
         const brightness = d[0] + d[1] + d[2];
         if (brightness > bgBrightness) { bgBrightness = brightness; bestRgb = { r: d[0], g: d[1], b: d[2] }; }
@@ -408,7 +410,7 @@ export class TextEditHandler {
       let darkestRgb = { r: 0, g: 0, b: 0 };
       for (let dx = -SAMPLE_R; dx <= SAMPLE_R; dx++) {
         for (let dy = -SAMPLE_R; dy <= SAMPLE_R; dy++) {
-          offCtx.drawImage(app.ui.canvas, cx + dx, cy + dy, 1, 1, 0, 0, 1, 1);
+          offCtx.drawImage(app.ui.canvas, Math.round((cx + dx) * px), Math.round((cy + dy) * px), 1, 1, 0, 0, 1, 1);
           const d = offCtx.getImageData(0, 0, 1, 1).data;
           const brightness = d[0] + d[1] + d[2];
           if (brightness < darkestBrightness) { darkestBrightness = brightness; darkestRgb = { r: d[0], g: d[1], b: d[2] }; }

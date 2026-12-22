@@ -85,6 +85,51 @@ async function drive(browser, phone, { url, fixture, out, record, a11y }) {
     record(bad.length ? 'FAIL' : 'PASS', `phone ${name}: ${state}`,
       bad.join(' | ') || (onPage ? `page area ${Math.round(m.share * 100)} % of the screen, fits` : 'targets, axe and console clean'), shot);
   };
+  /**
+   * Two real fingers spread over the page and closed again: the DOCUMENT gets bigger, the browser's own page never does
+   * (that took the toolbars off the screen), the picture has the screen's pixels, and no mark is left behind.
+   */
+  const pinchZooms = async (state) => {
+    step = `pinch while ${state}`;
+    const see = () => page.evaluate(() => {
+      const c = document.getElementById('pdfCanvas');
+      return {
+        width: c.offsetWidth, sharp: c.width / c.offsetWidth, browser: window.visualViewport.scale,
+        undo: !document.getElementById('undoBtn').disabled, placed: document.querySelectorAll('.pdf-element').length,
+      };
+    });
+    const cdp = await ctx.newCDPSession(page);
+    const area = await page.locator('#pdfCanvas').boundingBox();
+    const cx = area.x + area.width / 2;
+    const y = area.y + Math.min(area.height, 300) / 2;
+    const touch = (type, ...xs) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: xs.map((x, id) => ({ x, y, id })) });
+    const spread = async (from, to) => {
+      await touch('touchStart', cx - from);
+      await touch('touchStart', cx - from, cx + from);
+      for (let i = 1; i <= 8; i++) {
+        const d = from + (to - from) * i / 8;
+        await touch('touchMove', cx - d, cx + d);
+      }
+      await touch('touchEnd');
+    };
+    const a = await see();
+    await spread(30, 75);
+    await page.waitForFunction(w => document.getElementById('pdfCanvas').offsetWidth > w * 1.5, a.width, { timeout: 5_000 }).catch(() => {});
+    const b = await see();
+    await spread(75, 30);
+    const back = b.width * 30 / 75; // from where the zoom stopped: a wide screen reaches the app's largest zoom first
+    await page.waitForFunction(w => Math.abs(document.getElementById('pdfCanvas').offsetWidth - w) < 8, back, { timeout: 5_000 }).catch(() => {});
+    const c = await see();
+    const bad = [
+      !(b.width > a.width * 1.5) && `the page did not grow (${a.width} to ${b.width} px)`,
+      b.browser !== 1 && `the browser zoomed its own page ${b.browser.toFixed(1)} times`,
+      Math.abs(c.width - back) >= 8 && `closing the fingers gave ${c.width} px, expected ${Math.round(back)}`,
+      a.sharp < 1.9 && `${a.sharp.toFixed(1)} canvas pixels per CSS pixel on a screen with 2`,
+      (c.undo !== a.undo || c.placed !== a.placed) && 'the fingers left a mark on the page',
+    ].filter(Boolean);
+    record(bad.length ? 'FAIL' : 'PASS', `phone ${name}: ${step}`, bad.join(' | ') || `page ${a.width} to ${b.width} to ${c.width} px, sharp, nothing drawn`);
+    await cdp.detach();
+  };
   const more = page.locator('.phone-dock-btn').last();
   const closeTop = () => page.locator('.phone-sheet:not([hidden]) .phone-sheet-close').last().tap();
   try {
@@ -97,6 +142,7 @@ async function drive(browser, phone, { url, fixture, out, record, a11y }) {
       && !document.getElementById('progress-overlay')?.classList.contains('active'), null, { timeout: 30_000 });
     await page.waitForTimeout(500);
     await look('page', { page: true });
+    await pinchZooms('viewing');
     await page.locator('.phone-count').tap();
     await page.locator('.thumb-more').first().waitFor();
     await look('pages');
@@ -121,6 +167,7 @@ async function drive(browser, phone, { url, fixture, out, record, a11y }) {
     await look('text');
     await page.locator('.phone-dock [data-target="freehandBtn"]').tap();
     await look('draw');
+    await pinchZooms('drawing');
     // Turned while a document is open: it must fit the new shape. Two turns: back to where it was.
     await page.setViewportSize({ width: height, height: width });
     await page.waitForTimeout(700);

@@ -9,6 +9,7 @@ import { CROP_HANDLES, handleCursor, handlePositions, resizeDisplayRect } from '
 import { contentRectToDisplay } from '../utils/geometry';
 import { isEnabled } from '../config/features';
 import { pointViewport } from '../utils/pointViewport';
+import { cssSize, matchPageCanvas } from '../utils/pageCanvas';
 
 export interface IPageRenderContext {
   readonly documentModel: DocumentModel;
@@ -98,19 +99,16 @@ export class PageRenderPipeline {
     const canvas = this._ctx.ui.canvas;
     const overlay = document.createElement('canvas');
     overlay.id = 'watermarkOverlay';
-    overlay.width = canvas.width;
-    overlay.height = canvas.height;
     Object.assign(overlay.style, {
       position: 'absolute',
       left: canvas.offsetLeft + 'px',
       top: canvas.offsetTop + 'px',
-      width: canvas.width + 'px',
-      height: canvas.height + 'px',
       pointerEvents: 'none',
       zIndex: '1',
     });
-    const ctx = overlay.getContext('2d');
-    if (ctx) this._ctx.drawWatermark(ctx, canvas.width, canvas.height);
+    const ctx = matchPageCanvas(overlay, canvas);
+    const page = cssSize(canvas);
+    if (ctx) this._ctx.drawWatermark(ctx, page.width, page.height);
     container.appendChild(overlay);
   }
 
