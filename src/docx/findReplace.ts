@@ -1,6 +1,6 @@
 /**
  * findReplace — pure matching core for the DOCX editor's find/replace. Matches are
- * computed PER TEXTBLOCK over the block's flattened `textContent`, so a query can
+ * computed PER TEXTBLOCK over the block's flattened text, so a query can
  * span multiple runs/marks (e.g. half-bold). Each match carries ProseMirror document
  * positions, so the plugin can decorate and replace without re-deriving geometry.
  *
@@ -77,6 +77,20 @@ function matchBlock(text: string, query: string, opts: FindOptions, limit: numbe
   return out;
 }
 
+/** What an object that is neither a tab nor a line break reads as. A line separator, so a regex `.` stops at it. */
+const OBJECT = '\u2028';
+/**
+ * The text of a textblock with exactly ONE character per ProseMirror position, so an index in it is an
+ * offset in the document. `textContent` is not that: a break counts for nothing in it and a kept object
+ * for as many characters as it reads.
+ */
+function searchText(block: PMNode): string {
+  return block.textBetween(0, block.content.size, undefined, leaf => {
+    const kind = leaf.type.name === 'hard_break' ? 'br' : leaf.attrs.kind as string;
+    return kind === 'br' || kind === 'cr' ? '\n' : kind === 'tab' || kind === 'ptab' ? '\t' : OBJECT;
+  });
+}
+
 /** Find every match of `query` in `doc`, searched per textblock. */
 export function findMatches(doc: PMNode, query: string, opts: FindOptions): FindResult {
   if (query === '') return { ok: false, error: 'empty-query' };
@@ -86,10 +100,11 @@ export function findMatches(doc: PMNode, query: string, opts: FindOptions): Find
     doc.descendants((node, pos) => {
       if (matches.length >= MAX_MATCHES) return false; // cap reached → stop the walk
       if (!node.isTextblock) return true; // recurse into containers (lists, blockquotes)
-      const text = node.textContent;
+      const text = searchText(node);
       if (text) {
         const hits = matchBlock(text, query, opts, MAX_MATCHES - matches.length);
         for (const hit of hits) {
+          if (text.slice(hit.start, hit.end).includes(OBJECT)) continue; // replacing it would delete an object nobody searched for
           // pos = block's own position; +1 skips its open token to reach content.
           matches.push({ from: pos + 1 + hit.start, to: pos + 1 + hit.end, groups: hit.groups });
         }

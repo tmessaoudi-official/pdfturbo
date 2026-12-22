@@ -164,3 +164,27 @@ describe('findReplacePlugin', () => {
     expect(core.ok && core.matches).toHaveLength(fr(st).matches.length);
   });
 });
+
+describe('positions after something that is not text', () => {
+  const atom = (kind: string, text: string): PMNode => s.node('docx_atom', { kind, text });
+  const replaced = (d: PMNode, query: string, by: string, opts: FindOptions = PLAIN): string => {
+    let st = run(mkState(d), setFindQuery(query, opts)).state;
+    st = run(st, setReplacement(by)).state;
+    const out = run(st, replaceAll()).state.doc;
+    return out.textBetween(0, out.content.size, '|', leaf => (leaf.type.name === 'hard_break' ? '/' : `<${leaf.attrs.kind as string}>`));
+  };
+
+  it('replaces the right characters after a line break', () => {
+    expect(replaced(doc(para(s.text('first'), s.node('hard_break'), s.text('second total'))), 'total', 'SUM')).toBe('first/second SUM');
+  });
+  it('replaces the right characters after a tab, a field and a footnote mark', () => {
+    const d = doc(para(s.text('a'), atom('tab', '\t'), s.text('b'), atom('field', 'page 12'), s.text('c'), atom('footnoteReference', ''), s.text(' total end')));
+    expect(replaced(d, 'total', 'SUM')).toBe('a<tab>b<field>c<footnoteReference> SUM end');
+  });
+  it('never replaces an object the search did not name', () => {
+    const d = doc(para(s.text('a '), atom('field', '7'), s.text(' b')));
+    const re = { ...PLAIN, regex: true };
+    expect(replaced(d, '\\s', '_', re)).toBe('a_<field>_b');
+    expect(replaced(d, '[^x]+', '_', re)).toBe('a <field> b');
+  });
+});
