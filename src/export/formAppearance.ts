@@ -41,33 +41,21 @@ function shownText(field: TextualField): string {
   return field instanceof PDFDropdown ? field.getSelected()[0] ?? '' : field.getOptions().join('\n');
 }
 
-/** Whether flatten draws `field` on a page of `exported` (page indices), finding a widget's page as flatten does. */
-function isExported(srcDoc: PDFDocument, field: TextualField, exported: ReadonlySet<number>): boolean {
-  const pages = srcDoc.getPages();
-  return field.acroField.getWidgets().some((widget) => {
-    const named = pages.findIndex(p => p.ref === widget.P());
-    if (named >= 0) return exported.has(named);
-    const ref = srcDoc.context.getObjectRef(widget.dict);
-    const page = ref && srcDoc.findPageForAnnotationRef(ref);
-    return !!page && exported.has(pages.indexOf(page));
-  });
-}
-
 /**
  * Give every field that flatten is about to redraw, and whose value pdf-lib would print with a `?`, an appearance that
  * does not: Arabic in the Arabic font, a hyphen or space Helvetica lacks as the plain one. Record for `outDoc`'s warning
- * every character that will still be drawn as `?`. A field that needs no redraw keeps its own appearance, and one on no
- * page of `exported` is left alone: it is not in the file. A combed field (one character per cell) stays in Helvetica:
+ * every character that will still be drawn as `?`. A field that needs no redraw keeps its own appearance, and one
+ * `isExported` denies is left alone: it is not in the file. A combed field (one character per cell) stays in Helvetica:
  * Arabic letters join.
  */
 export async function prepareFieldAppearances(
-  srcDoc: PDFDocument, form: PDFForm, outDoc: PDFDocument, exported: ReadonlySet<number>,
+  srcDoc: PDFDocument, form: PDFForm, outDoc: PDFDocument, isExported: (field: TextualField) => boolean,
 ): Promise<void> {
   for (const field of form.getFields()) {
     if (!(field instanceof PDFTextField || field instanceof PDFDropdown || field instanceof PDFOptionList)) continue;
     if (!field.needsAppearancesUpdate()) continue;
     const text = shownText(field);
-    if ([...text].every(isWinAnsi) || !isExported(srcDoc, field, exported)) continue;
+    if ([...text].every(isWinAnsi) || !isExported(field)) continue;
     if (isArabicText(text) && !(field instanceof PDFTextField && field.isCombed())) {
       noteUndrawn(outDoc, text, await arabicCovers(srcDoc));
       await drawArabicValue(srcDoc, field);

@@ -604,6 +604,7 @@
     "extractNoPages": "No valid pages in that range",
     "extractUnreadable": "Not understood: {{- parts}}. Use page numbers and ranges, like 1-3, 5",
     "formValueDropped": "{{count}} form value(s) didn't match the field's options and were skipped",
+    "notesCut": "{{count}} note(s) are longer than their box, so the end is cut in the file. Make the box bigger to keep it.",
     "charsNotDrawn": "These characters could not be drawn and are printed as “?”: {{chars}}",
     "tableExtracted": "Table extracted — {{rows}} rows × {{cols}} columns",
     "flattenDone": "Flattened — form fields and annotations baked into a static copy",

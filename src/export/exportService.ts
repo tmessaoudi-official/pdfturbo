@@ -34,7 +34,8 @@ import type { TextElement } from '../elements/textElement';
 import { textDrawnFootprint, type ArabicMeasurer } from './textExtent';
 import { measureArabicLine } from './arabicOverlay';
 import { prepareFieldAppearances } from './formAppearance';
-import { undrawnChars } from './undrawn';
+import { flattenShown, placeWidgets } from './formWidgets';
+import { cutNotes, undrawnChars } from './undrawn';
 import type { DocumentModel, DocumentPage, SourcePdf } from '../core/documentModel';
 import type { InkLayer, InkStroke } from '../infra/inkLayer';
 import type { IErrorReporter } from '../contracts/errorReporter';
@@ -1100,8 +1101,10 @@ export class ExportService {
     }
   }
 
-  /** Say which characters came out as `?`, once per export. */
+  /** Say which characters came out as `?` and how many notes were cut, once per export. */
   private _warnUndrawn(pdfDoc: import('@cantoo/pdf-lib').PDFDocument): void {
+    const cut = cutNotes(pdfDoc);
+    if (cut) this._ctx.reportError.warn('toast.notesCut', { count: cut });
     const chars = undrawnChars(pdfDoc);
     if (!chars.length) return;
     this._ctx.reportError.warn('toast.charsNotDrawn', { chars: chars.slice(0, 12).join(' ') + (chars.length > 12 ? ' …' : '') });
@@ -1135,8 +1138,13 @@ export class ExportService {
         }
       }
       const exported = new Set(exportedPages.filter(p => p.sourcePdfId === id).map(p => p.sourcePageNum - 1));
-      await prepareFieldAppearances(srcDoc, form, pdfDoc, exported);
-      form.flatten();
+      const shown = placeWidgets(srcDoc);
+      await prepareFieldAppearances(srcDoc, form, pdfDoc, field => field.acroField.getWidgets().some((widget) => {
+        const page = shown.get(widget.dict);
+        return !!page && exported.has(srcDoc.getPages().indexOf(page));
+      }));
+      form.updateFieldAppearances();
+      flattenShown(srcDoc, form, shown);
     }
     // B1: surface silently-dropped form values once, rather than losing them
     // without a trace. A warn (not an error) — the export still succeeds.

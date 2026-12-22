@@ -9,7 +9,7 @@ import type { CommentElement } from '../elements/commentElement';
 import { dataUrlToUint8Array } from '../utils/binaryUtils';
 import { transformPoint, hexToRgbValues, cosSinDeg } from '../utils/geometry';
 import { drawArabicLine, drawOverlayLine, overlayMeasurer } from './arabicOverlay';
-import { drawable, noteUndrawn } from './undrawn';
+import { drawable, noteCut, noteUndrawn } from './undrawn';
 import { isArabicText } from '../shared-kernel/text/script';
 import { drawStyledTextLine, hasAdvancedText } from './styledText';
 import { arabicAlign, layoutTextLines } from './textLayout';
@@ -31,9 +31,9 @@ const NOTE = { pad: 4, size: 10, firstBaseline: 14, lineHeight: 14, descent: 2.2
 /**
  * The lines of a note that fit its box. `lines` is the text wrapped at spaces; a line still wider than `width` holds
  * one long word (an address) and is broken inside it, as the editor's textarea does, and what is below the box, which
- * the textarea scrolls, is cut with an ellipsis. Returns `lines` itself when nothing has to change.
+ * the textarea scrolls, is cut with an ellipsis (`onCut`). Returns `lines` itself when nothing has to change.
  */
-function fitNoteLines(lines: string[], width: number, height: number, widthOf: (s: string) => number): string[] {
+function fitNoteLines(lines: string[], width: number, height: number, widthOf: (s: string) => number, onCut: () => void): string[] {
   let out = lines;
   if (lines.some(l => widthOf(l.trimEnd()) > width)) {
     out = lines.flatMap((line) => {
@@ -49,6 +49,7 @@ function fitNoteLines(lines: string[], width: number, height: number, widthOf: (
   }
   const room = Math.max(1, Math.floor((height - NOTE.firstBaseline - NOTE.descent) / NOTE.lineHeight) + 1);
   if (out.length <= room) return out;
+  onCut();
   const last = [...out[room - 1].trimEnd()];
   while (last.length && widthOf(`${last.join('')}…`) > width) last.pop();
   return [...out.slice(0, room - 1), `${last.join('')}…`];
@@ -472,7 +473,7 @@ async function renderComment(element: PDFElement, ctx: PdfRenderCtx, hlp: Render
   const measure = await overlayMeasurer(pdfDoc, font, text);
   const widthOf = (s: string) => measure(s, NOTE.size);
   const wrapped = breakTextIntoLines(text, [' '], width, widthOf);
-  const lines = fitNoteLines(wrapped, width, ce.height, widthOf);
+  const lines = fitNoteLines(wrapped, width, ce.height, widthOf, () => noteCut(pdfDoc));
   if (lines === wrapped && !arabic) {
     // It fits: drawText does the same wrapping itself, in one text object.
     await drawOverlayLine(pdfDoc, page, text, { ...at(0), ...opts });

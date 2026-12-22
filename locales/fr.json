@@ -604,6 +604,7 @@
     "extractNoPages": "Aucune page valide dans cette plage",
     "extractUnreadable": "Non compris : {{- parts}}. Utilisez des numéros de page et des plages, comme 1-3, 5",
     "formValueDropped": "{{count}} valeur(s) de formulaire ne correspondai(en)t à aucune option du champ et ont été ignorée(s)",
+    "notesCut": "{{count}} note(s) dépassent leur cadre : la fin est coupée dans le fichier. Agrandissez le cadre pour la garder.",
     "charsNotDrawn": "Ces caractères n'ont pas pu être dessinés et sont imprimés « ? » : {{chars}}",
     "tableExtracted": "Tableau extrait — {{rows}} lignes × {{cols}} colonnes",
     "flattenDone": "Aplati — champs de formulaire et annotations intégrés dans une copie statique",

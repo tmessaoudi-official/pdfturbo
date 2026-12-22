@@ -8,6 +8,7 @@ import pdfjsWorkerShimUrl from '../../src/utils/pdf-worker-shim?worker&url';
 import { PDFDocument, StandardFonts, degrees, rgb } from '@cantoo/pdf-lib';
 import { CommentElement } from '../../src/elements/commentElement';
 import { renderElementToPdfLib } from '../../src/export/pdfElementRenderer';
+import { carryUndrawn, cutNotes } from '../../src/export/undrawn';
 import { bakeElementToPdf } from './_bakeHelper';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerShimUrl as string;
@@ -40,6 +41,21 @@ async function bake(text: string, box: { x?: number; y?: number; width?: number;
 }
 
 describe('a note in the export', () => {
+  it('says how many notes were cut, also from a page rebuilt for a redaction', async () => {
+    const libs = { rgb, StandardFonts, degrees };
+    const draw = async (doc: PDFDocument, text: string) => renderElementToPdfLib(new CommentElement(20, 20, 'p', { text }), {
+      pdfDoc: doc, page: doc.addPage([400, 300]), libs, h: 300, w: 400, W_orig: 400, H_orig: 300, totalRot: 0, cropOriginX: 0, cropOriginY: 0,
+    });
+    const doc = await PDFDocument.create({ updateMetadata: false });
+    await draw(doc, 'short');
+    expect(cutNotes(doc)).toBe(0);
+    await draw(doc, LONG);
+    const other = await PDFDocument.create({ updateMetadata: false });
+    await draw(other, LONG);
+    carryUndrawn(other, doc);
+    expect(cutNotes(doc)).toBe(2);
+  });
+
   it('long text stops at the bottom of the box, with an ellipsis', async () => {
     const r = await bake(LONG);
     expect(r.outside).toBe(0);

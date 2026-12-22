@@ -15,6 +15,7 @@
  */
 import type { PDFDocument, PDFPage, PDFDict as PdfDict, PDFOperator as PdfOperator } from '@cantoo/pdf-lib';
 import type { Matrix } from '../shared-kernel/geometry/matrix';
+import { isViewed } from './formWidgets';
 
 /** Left as annotations on purpose, never counted: drawing their appearance would lose what they ARE. */
 const KEPT_SUBTYPES = new Set([
@@ -24,9 +25,6 @@ const KEPT_SUBTYPES = new Set([
   'Widget',        // form.flatten()'s job; a widget it could not flatten would be baked showing a stale value
   'FileAttachment', 'Sound', 'Movie', 'Screen', 'RichMedia', '3D', // the icon is not the payload
 ]);
-
-// pdf.js AnnotationFlag: INVISIBLE 0x1, HIDDEN 0x2, NOVIEW 0x20 — `mustBeViewed` shows none of them.
-const NOT_VIEWED = 0x1 | 0x2 | 0x20;
 
 export interface FlattenAnnotationsResult {
   flattened: number;
@@ -149,10 +147,7 @@ async function drawPageAnnotations(
     // pdf.js draws an annotation whose /Subtype is missing or not a name as a generic one, so it is drawn here too.
     const subtype = nameOf(annot, 'Subtype');
     if (subtype && KEPT_SUBTYPES.has(subtype)) continue;
-    // pdf.js `setFlags`: anything but a positive integer reads as 0.
-    const f = annot.lookup(PDFName.of('F'));
-    const flags = f instanceof PDFNumber && Number.isInteger(f.asNumber()) && f.asNumber() > 0 ? f.asNumber() : 0;
-    if (flags & NOT_VIEWED) continue;
+    if (!isViewed(annot)) continue;
 
     // pdf.js `setAppearance`: /N itself when it is a stream, else the /AS state inside it — no fallback.
     const r = nums(annot.lookup(PDFName.of('Rect')), 4);

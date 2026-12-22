@@ -51,7 +51,20 @@ export function undrawnChars(doc: PDFDocument): string[] {
   return [...(_undrawn.get(doc) ?? [])];
 }
 
+const _cutNotes = new WeakMap<PDFDocument, number>();
+
+/** Record `count` notes whose text did not fit their box and was cut (`toast.notesCut`). */
+export function noteCut(doc: PDFDocument, count = 1): void {
+  _cutNotes.set(doc, cutNotes(doc) + count);
+}
+
+/** How many notes were cut in `doc`. */
+export function cutNotes(doc: PDFDocument): number {
+  return _cutNotes.get(doc) ?? 0;
+}
+
 /** A page built in a throwaway document (the redaction raster) reports to the document it ends up in. */
 export function carryUndrawn(from: PDFDocument, to: PDFDocument): void {
+  if (cutNotes(from)) noteCut(to, cutNotes(from));
   noteUndrawn(to, undrawnChars(from).join(''), () => false);
 }
