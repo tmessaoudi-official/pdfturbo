@@ -8,8 +8,8 @@ stands at 3 of 5; one per P2/P3). 114 of 116 stand: 8 P0, 40 P1, 45 P2, 21 P3. T
 Rows marked `ask` need a ruling.
 
 **State 2026-12-22, at the close of the cloud session:** the fixes were written by eight owners on their own branches, each
-reviewed by a different agent and repaired, then merged one after another. Every row is `fixed` except the nine marked
-`ask` and `evidence-15` (partial). `trueedit-12` and `-13`, once listed as unconfirmed, turned out real and are fixed too.
+reviewed by a different agent and repaired, then merged one after another. Every row is `fixed` except `export-11`
+(ruled, not built) and `evidence-15` (partial). `trueedit-12` and `-13`, once listed as unconfirmed, turned out real and are fixed too.
 Panel rounds 1 and 2 are done and all their findings fixed, each with a test that was red before the fix. The full deploy
 gate passed on the last code change, and CI on the branch.
 
@@ -17,6 +17,12 @@ gate passed on the last code change, and CI on the branch.
 weekly usage limit (it resets on 2026-12-26, 11:00 Paris). The round-2 fixes, commits `fix(export)`, `fix(editor)`,
 `fix(docx)` and `fix(ui)` just before "docs: log panel round 3", are therefore covered by tests but by no independent
 reviewer.
+
+**The developer ruled all nine `ask` rows on 2026-12-22 and eight are built** (Decisions Log): the eraser, the second tab, the
+odd characters, the offline wording, locked PDFs, the keyboard and the wrapping of long lines. No independent reviewer has
+read those commits either, so round 3 covers them too. **Next: `export-11`** (bookmarks and page labels, `src/export/exportService.ts`
+`_assemblePdfDoc`): rebuild the entries from title and destination, never copy a source dictionary (SEC-1); no bookmarks in an
+export with a redaction, and say so.
 
 **Author's own second look at those four commits (2026-12-22, asked for by the developer).** Not a substitute for round 3:
 the reader wrote the code. It ran 30 new probes and found three small faults, now fixed with tests that were red first: Word's
