@@ -1,5 +1,4 @@
 import type { PDFTurboApp } from '../../core/pdfTurboApp';
-import { ShapeElement } from '../../elements/shapeElement';
 import { isEnabled } from '../../config/features';
 
 /**
@@ -14,6 +13,20 @@ function dismissDisplayModal(modalId: string, cancelBtnId: string): boolean {
     return true;
   }
   return false;
+}
+
+/** Is the user writing? An `<input>`, or any contenteditable area: the Word editor's page is a contenteditable DIV. */
+function isTyping(target: EventTarget | null): boolean {
+  return target instanceof Element
+    && (target.matches('input, textarea, select') || target.closest('[contenteditable]:not([contenteditable="false"])') !== null);
+}
+
+/**
+ * Is a dialog on screen? Every `role="dialog"` here is modal, so the page behind it must not react to keys — also when the
+ * focus is on `<body>`, where a click on the dialog's own background puts it.
+ */
+function isDialogOpen(): boolean {
+  return [...document.querySelectorAll('[role="dialog"]')].some(d => getComputedStyle(d).display !== 'none');
 }
 
 export function bindKeyboardEvents(app: PDFTurboApp): void {
@@ -51,7 +64,10 @@ export function bindKeyboardEvents(app: PDFTurboApp): void {
       (document.activeElement as HTMLElement)?.blur();
       return;
     }
-    if (e.target instanceof Element && e.target.matches('input, textarea, select')) return;
+    if (e.defaultPrevented || isTyping(e.target)) return;
+    // The help dialog closes with the key that opens it; every other shortcut acts on the page behind a dialog.
+    if (e.key === '?' && app.ui.helpModal.classList.contains('active')) { app._toggleHelp(); return; }
+    if (isDialogOpen()) return;
     if (e.ctrlKey || e.metaKey) {
       switch (e.key.toLowerCase()) {
         case 'z': e.preventDefault(); if (e.shiftKey) app.redo(); else app.undo(); break;
@@ -136,14 +152,7 @@ export function bindKeyboardEvents(app: PDFTurboApp): void {
           const step = e.shiftKey ? 10 : 1;
           const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
           const dy = e.key === 'ArrowUp'   ? -step : e.key === 'ArrowDown'  ? step : 0;
-          app.selectedElement.x += dx;
-          app.selectedElement.y += dy;
-          const el = app.selectedElement as ShapeElement;
-          if (el.x1 !== undefined) { el.x1 += dx; el.x2 += dx; el.y1 += dy; el.y2 += dy; }
-          if (Array.isArray(el.points) && el.points.length) {
-            el.points = el.points.map((p: {x: number; y: number}) => ({ x: p.x + dx, y: p.y + dy }));
-          }
-          app.rebuildElementLayer();
+          app.interactionHandler.nudge(app.selectedElement, dx, dy, e.repeat);
         }
         break;
     }

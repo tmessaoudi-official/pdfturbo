@@ -14,6 +14,9 @@ interface PendingDrag {
   pointerId: number;
 }
 
+/** Nudges closer together than this are one run, hence one undo step (a held key is one run whatever its first delay). */
+const NUDGE_PAUSE_MS = 500;
+
 export class InteractionHandler {
   private app: IAppContext;
   isDragging = false;
@@ -34,6 +37,8 @@ export class InteractionHandler {
   private _rotCenterY = 0;
   private _rotStartAngle = 0;
   private _rotStartRotation = 0;
+  /** The last nudge's command state, still open to being extended. `after` is the object the command itself holds. */
+  private _nudge: { el: PDFElement; after: Record<string, unknown>; at: number } | null = null;
 
   constructor(app: IAppContext) {
     this.app = app;
@@ -51,6 +56,45 @@ export class InteractionHandler {
       }
     }
     return base;
+  }
+
+  /** Move an element, with the points an arrow or a freehand line keeps apart from its box. */
+  private _translate(el: PDFElement, dx: number, dy: number): void {
+    el.x += dx;
+    el.y += dy;
+    const shape = el as ShapeElement;
+    if (shape.type !== 'shape') return;
+    if (shape.shapeType === 'arrow') {
+      shape.x1 += dx; shape.y1 += dy; shape.x2 += dx; shape.y2 += dy;
+    } else if (shape.shapeType === 'freehand') {
+      shape.points = shape.points.map(p => ({ x: p.x + dx, y: p.y + dy }));
+    }
+  }
+
+  /**
+   * Arrow-key move, undoable and saved like a drag. A run of presses is ONE undo step: the run's command is recorded on the
+   * first press, and the next presses extend its `after`. That is only right while the command is still the last thing that
+   * happened to the element, so a run ends on a pause, on another element, on an undo, or when the element is no longer
+   * where the last nudge left it (a drag, a resize, a rotation came in between).
+   */
+  nudge(el: PDFElement, dx: number, dy: number, held = false): void {
+    const before = this._captureState(el);
+    this._translate(el, dx, dy);
+    const after = this._captureState(el);
+    const now = performance.now();
+    const run = this._nudge;
+    const extend = run !== null && run.el === el && (held || now - run.at < NUDGE_PAUSE_MS)
+      && !this.app.historyManager.canRedo()
+      && ['x', 'y', 'width', 'height', 'rotation'].every(k => run.after[k] === before[k]);
+    if (extend) {
+      Object.assign(run.after, after);
+      run.at = now;
+    } else {
+      this.app.historyManager.record(new MoveResizeCmd(this.app.elements, el, before, after));
+      this._nudge = { el, after, at: now };
+    }
+    this.app.rebuildElementLayer();
+    this.app.autosave();
   }
 
   handlePointerDown(e: PointerEvent, element: PDFElement, div: HTMLDivElement): void {
@@ -153,19 +197,7 @@ export class InteractionHandler {
     const maxY = (page.height / scale) - el.height;
     const clampedX = Math.max(0, Math.min(maxX, newX));
     const clampedY = Math.max(0, Math.min(maxY, newY));
-    const dx = clampedX - el.x;
-    const dy = clampedY - el.y;
-    el.x = clampedX;
-    el.y = clampedY;
-
-    const shape = el as ShapeElement;
-    if (shape.type === 'shape') {
-      if (shape.shapeType === 'arrow') {
-        shape.x1 += dx; shape.y1 += dy; shape.x2 += dx; shape.y2 += dy;
-      } else if (shape.shapeType === 'freehand') {
-        shape.points = shape.points.map(p => ({ x: p.x + dx, y: p.y + dy }));
-      }
-    }
+    this._translate(el, clampedX - el.x, clampedY - el.y);
     this._applyLiveUpdate();
   }
 
