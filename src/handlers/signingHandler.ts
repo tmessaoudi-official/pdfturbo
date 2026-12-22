@@ -115,7 +115,13 @@ export function dataUrlToBytes(dataUrl: string | null): Uint8Array | undefined {
 }
 
 export class SigningHandler {
+  /** The run the open dialog is waiting for; null once the dialog was closed. */
+  private _run: symbol | null = null;
+
   constructor(private readonly app: ISigningContext) {}
+
+  /** The dialog was closed: a run still at work downloads nothing more and no longer touches the dialog. */
+  cancelSignFlow(): void { this._run = null; }
 
   /**
    * Drive the whole sign-modal flow (moved out of PDFTurboApp.signPdf — M2 #19):
@@ -148,16 +154,25 @@ export class SigningHandler {
     // Busy from the first click: assembling a large document takes seconds, and a second click signed it twice.
     ui.runSignModal.disabled = true;
     ui.signProgressRow.style.display = '';
+    const run = this._run = Symbol('sign run');
+    const stopped = () => this._run !== run;
     try {
-      await this._assembleAndSign(generate ? { cn, genPw } : { certFile: certFile as File });
+      await this._assembleAndSign(generate ? { cn, genPw } : { certFile: certFile as File }, stopped);
     } finally {
-      ui.runSignModal.disabled = false;
-      ui.signProgressRow.style.display = 'none';
+      if (!stopped()) {
+        ui.runSignModal.disabled = false;
+        ui.signProgressRow.style.display = 'none';
+      }
     }
   }
 
-  /** The part of {@link runSignFlow} that does work; every failure is shown in the modal, none is thrown. */
-  private async _assembleAndSign(source: { cn: string; genPw: string } | { certFile: File }): Promise<void> {
+  /**
+   * The part of {@link runSignFlow} that does work; every failure is shown in the modal, none is thrown. Once `stopped()`
+   * the modal is closed, or open again for another run: nothing is downloaded, shown or read from it any more.
+   */
+  private async _assembleAndSign(
+    source: { cn: string; genPw: string } | { certFile: File }, stopped: () => boolean,
+  ): Promise<void> {
     const ui = this.app.ui;
     // Parse placement ONCE; reused for both the preflight and the signer form.
     const page1 = parseInt(ui.signPage.value, 10) || 1;
@@ -176,9 +191,10 @@ export class SigningHandler {
       assembled = await this.app.assemblePdfBytes();
       await new PdfSigner().preflight(assembled, Math.max(0, page1 - 1), rect);
     } catch (err) {
-      this._showSignError(signErrorKey(err));
+      if (!stopped()) this._showSignError(signErrorKey(err));
       return;
     }
+    if (stopped()) return;
 
     // Placement is valid — now resolve PKCS#12 material from the chosen source.
     let p12: Uint8Array;
@@ -195,13 +211,14 @@ export class SigningHandler {
           country: ui.signGenCountry.value,
           validityYears: parseInt(ui.signGenValidity.value, 10) || 1,
         }, genPw);
+        if (stopped()) { gen.p12.fill(0); return; }
         // Download the .p12 (key + cert) and .pem (public cert) for reuse / sharing.
         const base = cn.replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '_');
         this._downloadBytes(gen.p12, `${base}.p12`, 'application/x-pkcs12');
         this._downloadBytes(new TextEncoder().encode(gen.pem), `${base}.pem`, 'application/x-pem-file');
         p12 = gen.p12; passphrase = genPw; genName = cn;
       } catch (err) {
-        this._showSignError(signErrorKey(err));
+        if (!stopped()) this._showSignError(signErrorKey(err));
         return;
       }
     } else {
@@ -209,9 +226,10 @@ export class SigningHandler {
         p12 = new Uint8Array(await source.certFile.arrayBuffer());
       } catch {
         // The file was moved, or its drive went away, since it was chosen.
-        this._showSignError('sign.error.INVALID_P12');
+        if (!stopped()) this._showSignError('sign.error.INVALID_P12');
         return;
       }
+      if (stopped()) { p12.fill(0); return; }
       passphrase = ui.signPassword.value;
     }
 
@@ -229,17 +247,19 @@ export class SigningHandler {
         name: genName ?? ui.signName.value,
         // F-C: embed the drawn signature (✍) if one exists and wasn't removed.
         appearanceImage: dataUrlToBytes(this.app.currentSignature),
-      }, assembled);
+      }, assembled, stopped);
+      if (stopped()) return;
       this.app.closeSignModal();
       this.app.reportError.info('toast.signed', { name: signedCn ?? '' });
     } catch (err) {
-      this._showSignError(signErrorKey(err));
+      if (!stopped()) this._showSignError(signErrorKey(err));
     } finally {
       // Clear only the uploaded-cert passphrase here. The generate-mode password is
       // NOT wiped on a failed attempt (S-FLOW): wiping it made a naive retry bail at
       // the `if (!genPw)` guard in runSignFlow while the stale error stayed on screen. It is
       // scrubbed in closeSignModal() on success / modal close instead.
-      ui.signPassword.value = '';
+      // A stopped run's passphrase went with the dialog; what is there now was typed since.
+      if (!stopped()) ui.signPassword.value = '';
     }
   }
 
@@ -268,16 +288,18 @@ export class SigningHandler {
    * @param preassembled  Already-assembled document bytes — passed by the app so
    *   it can preflight the SAME bytes before cert generation (S-FLOW) without
    *   re-running `assemblePdfBytes()`. Omitted callers assemble here.
+   * @param stopped  Asked once the file is signed: true drops it instead of downloading it.
    * @returns the signer common name (CN) on success.
    * @throws {import('../signing').SignError} on any validation/crypto failure.
    */
-  async sign(form: SignFormInput, preassembled?: Uint8Array): Promise<string | undefined> {
+  async sign(form: SignFormInput, preassembled?: Uint8Array, stopped?: () => boolean): Promise<string | undefined> {
     try {
       const assembled = preassembled ?? (await this.app.assemblePdfBytes());
       const { bytes, signerCommonName } = await new PdfSigner().sign(
         assembled,
         buildSignOptions(form),
       );
+      if (stopped?.()) return undefined;
       this._download(bytes, this._signedName());
       return signerCommonName;
     } finally {

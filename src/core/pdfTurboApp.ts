@@ -833,6 +833,7 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
     };
   }
   closeSignModal(): void {
+    this._signingHandler.cancelSignFlow();
     this._focusTrapService.getCleanup()?.();
     this._focusTrapService.setCleanup(null);
     this.ui.signModal.classList.remove('active');

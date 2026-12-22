@@ -240,6 +240,71 @@ describe('SigningHandler.runSignFlow — busy, unreadable and locked', () => {
     expect([ui.runSignModal.disabled, ui.signProgressRow.style.display]).toEqual([false, 'none']);
   });
 
+  /** Let a run that is waiting only on already-settled promises get as far as it can. */
+  const settle = () => new Promise((r) => { setTimeout(r, 0); });
+
+  /** A step held open until the test answers it, one answer per call. */
+  function held(mock: ReturnType<typeof vi.fn>): Array<{ resolve(v: unknown): void; reject(e: unknown): void }> {
+    const calls: Array<{ resolve(v: unknown): void; reject(e: unknown): void }> = [];
+    mock.mockImplementation(() => new Promise((resolve, reject) => { calls.push({ resolve, reject }); }));
+    return calls;
+  }
+
+  it.each([
+    ['assembly', new Uint8Array([1]), []],
+    ['key generation', { p12: new Uint8Array([5]), pem: 'PEM' }, []],
+    ['signing', { bytes: new Uint8Array([9]), signerCommonName: 'x' }, ['Jean.p12', 'Jean.pem']],
+  ])('closing the dialog during the %s stops there: nothing more is downloaded, no message', async (step, value, before) => {
+    const ui = generateUi();
+    const { ctx, assemblePdfBytes, closeSignModal, reportError } = makeCtx(ui);
+    const calls = held({ assembly: assemblePdfBytes, 'key generation': generateMock, signing: signMock }[step] as ReturnType<typeof vi.fn>);
+    const handler = new SigningHandler(ctx);
+    const run = handler.runSignFlow();
+    await settle();
+    expect(calls).toHaveLength(1);
+    handler.cancelSignFlow();
+    calls[0].resolve(value);
+    await run;
+    expect(downloads).toEqual(before);
+    expect(closeSignModal).not.toHaveBeenCalled();
+    expect(reportError.info).not.toHaveBeenCalled();
+  });
+
+  it('cancel, reopen and Sign again during a slow assembly signs once, for the second dialog (signing-10)', async () => {
+    const ui = generateUi();
+    const { ctx, assemblePdfBytes } = makeCtx(ui);
+    const calls = held(assemblePdfBytes);
+    const handler = new SigningHandler(ctx);
+    const first = handler.runSignFlow();
+    handler.cancelSignFlow();
+    ui.runSignModal.disabled = false; // openSignModal()
+    ui.signGenCN.value = 'Marie';
+    const second = handler.runSignFlow();
+    calls[0].reject(new Error('the first run may not write into the second dialog'));
+    await first;
+    expect([ui.runSignModal.disabled, ui.signProgressRow.style.display, ui.signError.style.display]).toEqual([true, '', 'none']);
+    calls[1].resolve(new Uint8Array([1]));
+    await second;
+    expect(downloads).toEqual(['Marie.p12', 'Marie.pem', 'doc-signed.pdf']);
+    expect([ui.runSignModal.disabled, ui.signProgressRow.style.display]).toEqual([false, 'none']);
+  });
+
+  it('a cancelled run leaves the passphrase typed into the reopened dialog alone', async () => {
+    const ui = makeUi();
+    Object.defineProperty(ui.signCertInput, 'files', { value: [{ arrayBuffer: () => Promise.resolve(new ArrayBuffer(2)) }] });
+    ui.signPassword.value = 'old';
+    const calls = held(signMock);
+    const handler = new SigningHandler(makeCtx(ui).ctx);
+    const run = handler.runSignFlow();
+    await settle();
+    handler.cancelSignFlow();
+    ui.signPassword.value = 'typed after reopening';
+    calls[0].reject(new SignError('WRONG_PASSPHRASE', 'x'));
+    await run;
+    expect(ui.signPassword.value).toBe('typed after reopening');
+    expect(ui.signError.style.display).toBe('none');
+  });
+
   it.each(['preflight', 'generate', 'sign'])('a failing %s gives the button back and hides the progress row', async (step) => {
     ({ preflight: preflightMock, generate: generateMock, sign: signMock })[step]?.mockRejectedValue(new SignError('SIGN_FAILED', 'x'));
     const ui = generateUi();
