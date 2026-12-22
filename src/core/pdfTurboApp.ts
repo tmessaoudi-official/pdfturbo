@@ -313,6 +313,12 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
     // close. Both open paths set it again after this reset.
     this.renderer.pdfDoc = null;
     for (const doc of dropped.heldDocuments()) _destroyDoc(doc);
+    // A Lock PDF password belongs to the document it was set for: kept, it encrypted the next one with a password nobody
+    // was told about. One set before any document was open is for the first one opened, so it stays.
+    if (dropped.pageCount && this._exportPassword) {
+      this._exportPassword = null;
+      this._errorReporter.info('toast.pdfLockRemoved');
+    }
     this._formattingService.cancelPainter();
     this.ui.formatPainterBtn.classList.remove('btn-active-fmt');
   }

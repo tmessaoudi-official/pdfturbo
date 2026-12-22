@@ -240,6 +240,51 @@ describe('DocumentLoader.restoreSession', () => {
   });
 });
 
+// A close, an open over another document and a failed restore share one list of what to forget; the outcomes on the real app
+// are in tests/browser/session-lifecycle.browser.test.ts.
+describe('DocumentLoader forgets the document it drops', () => {
+  beforeEach(() => { document.body.innerHTML = ''; makeDOM(); });
+
+  const forgotten = (ctx: IDocumentLoaderContext): void => {
+    expect(ctx.setFormValues).toHaveBeenLastCalledWith({});
+    expect(ctx.formFieldOverlay.clear).toHaveBeenCalled();
+    expect(ctx.textLayerManager.clear).toHaveBeenCalled();
+    expect(ctx.inkLayer.clearAll).toHaveBeenCalled();
+    expect(ctx.historyManager.clear).toHaveBeenCalled();
+    expect(ctx.elements).toHaveLength(0);
+  };
+
+  it('on close', () => {
+    const ctx = makeCtx();
+    new DocumentLoader(ctx).closeDocument();
+    forgotten(ctx);
+  });
+
+  it('on opening another document', async () => {
+    const ctx = makeCtx();
+    await new DocumentLoader(ctx).loadFiles([new File(['%PDF'], 'b.pdf', { type: 'application/pdf' })]);
+    expect(ctx.reportError.error).not.toHaveBeenCalled();
+    forgotten(ctx);
+  });
+
+  it('on a restore that fails after the values and ink were put back', async () => {
+    const { loadState } = await import('../../src/infra/storage');
+    const page = { id: 'p1', sourcePdfId: 'blank', sourcePageNum: 0, rotation: 0 };
+    vi.mocked(loadState).mockResolvedValueOnce({
+      pages: [page], sourcePdfs: [], elements: [], formValues: { src: { ssn: '123-45-6789' } }, inkData: { p1: [] },
+    } as unknown as Awaited<ReturnType<typeof loadState>>);
+    const ctx = makeCtx({ renderCurrentPage: vi.fn().mockRejectedValue(new Error('no canvas')) });
+    (ctx.documentModel as { currentPage: unknown }).currentPage = page;
+    const done = new DocumentLoader(ctx).restoreSession();
+    await Promise.resolve();
+    ctx.ui.restoreYesBtn.click();
+    await done;
+    expect(ctx.setFormValues).toHaveBeenCalledWith({ src: { ssn: '123-45-6789' } }); // control: they had been put back
+    expect(ctx.reportError.error).toHaveBeenCalledWith('toast.sessionRestoreFailed', expect.any(Error));
+    forgotten(ctx);
+  });
+});
+
 describe('DocumentLoader.imagesToPdf', () => {
   beforeEach(() => { document.body.innerHTML = ''; makeDOM(); });
 

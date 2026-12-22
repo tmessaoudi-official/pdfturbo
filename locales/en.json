@@ -557,6 +557,7 @@
     "storageFull": "Storage full — export your PDF to avoid losing work",
     "sessionRestored": "Session restored",
     "sessionRestoreFailed": "Previous session could not be restored — starting fresh",
+    "sessionNeedsPassword": "Session not restored without the PDF's password — reload the page to try again",
     "sessionCleared": "Session cleared",
     "blankPageInserted": "Blank page inserted",
     "pdfWillBeLocked": "PDF will be locked on next export",

@@ -1,4 +1,5 @@
 import * as pdfjsLib from 'pdfjs-dist';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { AppDOMRefs } from '../contracts/appDomRefs';
 import type { PDFElement } from '../elements/annotationElement';
 import type { DocumentModel } from '../core/documentModel';
@@ -107,6 +108,54 @@ export class DocumentLoader {
     });
   }
 
+  /**
+   * Forget everything that belongs to the document on screen. The ONE list for a close, an open over another document and a
+   * failed restore: each used to carry its own, and what one missed — typed form values, ink — stayed in the page and was
+   * written into the next saved session.
+   */
+  private _discardDocument(): void {
+    this._ctx.resetDocumentModel();
+    this._ctx.elements.splice(0);
+    this._ctx.setFormValues({});
+    this._ctx.setWarnedUnsupportedFields(false);
+    this._ctx.formFieldOverlay.clear();
+    this._ctx.textLayerManager.clear();
+    this._ctx.textSearch.clearCache();
+    this._ctx.inkLayer.clearAll();
+    this._ctx.historyManager.clear();
+    this._ctx.setSelectedElement(null);
+  }
+
+  /**
+   * Open a PDF, asking for its password as many times as it takes; null when the user cancels the question. The password
+   * is a local of this call and is stored nowhere, so restoring a protected document asks again. pdf.js takes the buffer
+   * it is given, so every try gets its own copy.
+   */
+  private async _openPdf(bytes: Uint8Array): Promise<PDFDocumentProxy | null> {
+    let password: string | undefined;
+    for (;;) {
+      try {
+        // NOTE (M3 #34): pdf.js v6 removed the `isEvalSupported` option and the
+        // eval-based font/PostScript-function compiler it gated — there is no
+        // `new Function()`/eval surface left to disable, and the app CSP omits
+        // 'unsafe-eval' regardless. So no eval flag is set here by design.
+        const loadOpts: Record<string, unknown> = { data: bytes.slice(0) };
+        if (password) loadOpts['password'] = password;
+        return await pdfjsLib.getDocument(withPdfjsAssets(loadOpts)).promise;
+      } catch (err) {
+        // pdfjs throws PasswordException (name: 'PasswordException') for encrypted PDFs
+        const isPasswordError = err instanceof Error && (
+          err.name === 'PasswordException' ||
+          err.message.toLowerCase().includes('password')
+        );
+        if (!isPasswordError) throw err;
+        const typed = await this._promptPassword(password !== undefined);
+        if (!typed) return null;
+        password = typed;
+      }
+    }
+  }
+
   async restoreSession(): Promise<void> {
     const state = await loadState();
     if (!state?.pages?.length) return;
@@ -118,10 +167,16 @@ export class DocumentLoader {
     try {
       for (const sp of state.sourcePdfs) {
         const spBytes = sp.bytes instanceof Uint8Array ? sp.bytes : new Uint8Array(sp.bytes);
-        const bytesToStore = spBytes.slice(0); // pdf.js transfers the ArrayBuffer; copy first
-        const doc = await pdfjsLib.getDocument(withPdfjsAssets({ data: spBytes })).promise;
-        const src = this._ctx.documentModel.addSourcePdf(doc, bytesToStore, sp.name);
-        prewarmViewerVerdict(bytesToStore);
+        const doc = await this._openPdf(spBytes);
+        if (!doc) {
+          // No password, no session. The saved one stays in the browser, so a reload offers it again.
+          this._discardDocument();
+          restoreProg.failed();
+          this._ctx.reportError.warn('toast.sessionNeedsPassword');
+          return;
+        }
+        const src = this._ctx.documentModel.addSourcePdf(doc, spBytes, sp.name);
+        prewarmViewerVerdict(spBytes);
         // Override auto-generated id with the saved one
         this._ctx.documentModel.sourcePdfs.delete(src.id);
         src.id = sp.id;
@@ -177,8 +232,7 @@ export class DocumentLoader {
       restoreProg.failed();
       // BUG-19: reset to clean state on partial restore failure
       this._ctx.reportError.silent(err, '_restoreSession');
-      this._ctx.resetDocumentModel();
-      this._ctx.elements.splice(0);
+      this._discardDocument();
       this._ctx.clearThumbnailPanel();
       this._ctx.reportError.error('toast.sessionRestoreFailed', err);
     } finally {
@@ -200,7 +254,8 @@ export class DocumentLoader {
       error.style.display = isRetry ? 'block' : 'none';
       modal.style.display = 'flex';
       input.focus();
-      this._ctx.setPendingPasswordResolve(resolve);
+      // The field keeps no password once the question is answered.
+      this._ctx.setPendingPasswordResolve((pw) => { input.value = ''; resolve(pw); });
     });
   }
 
@@ -212,19 +267,14 @@ export class DocumentLoader {
 
   closeDocument(): void {
     clearState().catch(() => {});
-    this._ctx.resetDocumentModel();
-    this._ctx.elements.splice(0);
-    this._ctx.setSelectedElement(null);
+    this._discardDocument();
     this._ctx.setClipboard(null);
     this._ctx.updateCopyPasteBtns();
-    this._ctx.historyManager.clear();
-    this._ctx.textSearch.clearCache();
     this._ctx.clearThumbnailPanel();
     this._ctx.closeFindBar();
     this._ctx.resetSearchOptions();
     this._ctx.setCurrentFilename(null);
 
-    this._ctx.inkLayer.clearAll();
     this._ctx.clearCanvases();
 
     this._ctx.ui.pageThumbnailContainer.style.display = 'none';
@@ -319,35 +369,8 @@ export class DocumentLoader {
     const loadProg = this._ctx.progress.begin('progress.loadingDocument');
     try {
       const rawBytes = new Uint8Array(await file.arrayBuffer());
-      const bytesToStore = rawBytes.slice(0); // pdf.js transfers the ArrayBuffer; copy first
-
-      // Handle password-protected PDFs with retry loop
-      let doc;
-      let openPassword: string | undefined;
-      let isRetry = false;
-      for (;;) {
-        try {
-          // NOTE (M3 #34): pdf.js v6 removed the `isEvalSupported` option and the
-          // eval-based font/PostScript-function compiler it gated — there is no
-          // `new Function()`/eval surface left to disable, and the app CSP omits
-          // 'unsafe-eval' regardless. So no eval flag is set here by design.
-          const loadOpts: Record<string, unknown> = { data: rawBytes.slice(0) };
-          if (openPassword) loadOpts['password'] = openPassword;
-          doc = await pdfjsLib.getDocument(withPdfjsAssets(loadOpts)).promise;
-          break;
-        } catch (err) {
-          // pdfjs throws PasswordException (name: 'PasswordException') for encrypted PDFs
-          const isPasswordError = err instanceof Error && (
-            err.name === 'PasswordException' ||
-            err.message.toLowerCase().includes('password')
-          );
-          if (!isPasswordError) throw err;
-          const pw = await this._promptPassword(isRetry);
-          if (!pw) { loadProg.failed(); this._ctx.setIsLoading(false); return; } // user cancelled
-          openPassword = pw;
-          isRetry = true;
-        }
-      }
+      const doc = await this._openPdf(rawBytes);
+      if (!doc) { loadProg.failed(); this._ctx.setIsLoading(false); return; } // the user cancelled the password question
 
       // Untrusted-input cap #2: refuse a document claiming a pathological page
       // count before allocating per-page model/thumbnail state. Release the worker.
@@ -360,24 +383,16 @@ export class DocumentLoader {
       }
 
       // Reset state for new document
-      this._ctx.resetDocumentModel();
-      this._ctx.elements.splice(0);
-      this._ctx.setFormValues({});
-      this._ctx.setWarnedUnsupportedFields(false);
-      this._ctx.formFieldOverlay.clear();
-      this._ctx.textLayerManager.clear();
-      this._ctx.textSearch.clearCache();
-      this._ctx.historyManager.clear();
-      this._ctx.setSelectedElement(null);
+      this._discardDocument();
       this._ctx.setCurrentFilename(file.name);
 
       // Re-init thumbnail panel with new model
       this._ctx.ui.pageThumbnailContainer.innerHTML = '';
       this._ctx.reinitThumbnailPanel();
 
-      const src = this._ctx.documentModel.addSourcePdf(doc, bytesToStore, file.name);
+      const src = this._ctx.documentModel.addSourcePdf(doc, rawBytes, file.name);
       // Start the WS8 viewer check now, so the first export awaits a finished verdict.
-      prewarmViewerVerdict(bytesToStore);
+      prewarmViewerVerdict(rawBytes);
       this._ctx.documentModel.addPagesFrom(src.id);
       this._ctx.renderer.pdfDoc = doc;
 
