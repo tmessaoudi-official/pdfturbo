@@ -1389,6 +1389,7 @@ export class ExportService {
     const { reportError } = this._ctx;
     const body = text.trim();
     if (!body) { reportError.warn('toast.exportNoText'); return; }
+    const name = this._exportBaseName(); // now: another document can be opened while this one's text is written
     let copied = false;
     try {
       const clip = navigator.clipboard;
@@ -1399,7 +1400,7 @@ export class ExportService {
     } catch {
       copied = false;
     }
-    this._downloadBlob(new Blob([body], { type: 'text/plain;charset=utf-8' }), this._exportBaseName() + '.txt');
+    this._downloadBlob(new Blob([body], { type: 'text/plain;charset=utf-8' }), name + '.txt');
     reportError.info(copied ? 'toast.ocrTextCopied' : 'toast.ocrTextExported');
   }
 
@@ -1413,10 +1414,11 @@ export class ExportService {
     const { reportError, progress } = this._ctx;
     const body = text.trim();
     if (!body) { reportError.warn('toast.exportNoText'); return; }
+    const name = this._exportBaseName(); // now: another document can be opened while this one's text is written
     const _prog = progress.begin('progress.generatingDocx');
     try {
       const blob = await flowDocToDocxBlob(ocrTextToFlowDoc(body));
-      this._downloadBlob(blob, this._exportBaseName() + '.docx');
+      this._downloadBlob(blob, name + '.docx');
       reportError.info('toast.docxExported');
       _prog.done();
     } catch (err) {

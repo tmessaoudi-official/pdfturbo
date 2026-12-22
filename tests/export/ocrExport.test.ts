@@ -13,6 +13,7 @@ function buildProbe(): {
   svc: ExportService;
   blobs: { blob: Blob; filename: string }[];
   toasts: Toast[];
+  ctx: IExportContext;
 } {
   const blobs: { blob: Blob; filename: string }[] = [];
   const toasts: Toast[] = [];
@@ -29,7 +30,7 @@ function buildProbe(): {
   const svc = new ExportService(ctx);
   (svc as unknown as { _downloadBlob: (b: Blob, f: string) => void })._downloadBlob =
     (blob, filename) => { blobs.push({ blob, filename }); };
-  return { svc, blobs, toasts };
+  return { svc, blobs, toasts, ctx };
 }
 
 function setClipboard(writeText: ((s: string) => Promise<void>) | undefined): void {
@@ -79,6 +80,17 @@ describe('exportOcrText', () => {
     await svc.exportOcrText('   \n\t ');
     expect(blobs).toHaveLength(0);
     expect(toasts).toContainEqual({ level: 'warn', key: 'toast.exportNoText' });
+  });
+});
+
+describe('another document opened while the recognized text is written', () => {
+  it.each(['exportOcrText', 'exportOcrDocx'] as const)('does not name the file (%s)', async path => {
+    setClipboard(() => Promise.resolve());
+    const { svc, blobs, ctx } = buildProbe();
+    const writing = svc[path]('hello');
+    ctx.currentFilename = 'other.pdf';
+    await writing;
+    expect(blobs.map(b => b.filename)).toEqual([path === 'exportOcrText' ? 'scan.txt' : 'scan.docx']);
   });
 });
 

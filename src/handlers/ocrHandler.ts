@@ -151,8 +151,8 @@ export class OcrHandler {
   /**
    * Recognize text on the current page and emit it in the requested {@link OcrOutputMode}.
    * @returns the number of words placed (0 when the page is blank/has no source,
-   *          or no usable text was found), or null when `'visible'` mode dropped the words because the page
-   *          they were read from is no longer the one on hand — the user has then been told.
+   *          or no usable text was found), or null when nothing was placed for a reason the user has already been told:
+   *          the page is no longer the one the words were read from, or the write failed.
    * @throws SearchableLayerError('ROTATED_PAGE') in `'searchable'` mode only on a
    *   NON-cardinal rotation (a `/Rotate` that is not a multiple of 90). Cardinal
    *   rotations (90/180/270) are remapped to unrotated PDF coords and supported.
@@ -196,6 +196,12 @@ export class OcrHandler {
     const recd = await this._recognize(page, src, language, onProgress);
     if (!recd) return 0;
     const { result, scale, userRot, toDisplay } = recd;
+    // Words placed for the old turn of a page land off the text they came from; the searchable layer lies in the
+    // page's own frame, which a turn does not move.
+    if (this._pageLeft(model, page) || (mode === 'visible' && (page.rotation ?? 0) !== rotation)) {
+      app.reportError.warn('toast.ocrPageChanged');
+      return null;
+    }
 
     if (mode === 'searchable') {
       // Count what will actually be placed (Arabic + WinAnsi-safe Latin); non-Latin
@@ -212,17 +218,9 @@ export class OcrHandler {
       const newBytes = await applySearchableLayerToPdf(base, page.sourcePageNum, result.words, scale);
       if (!newBytes) return 0;
       // Reuse the true-edit byte-swap: undoable (ReplaceSourcePdfBytesCmd) + persisted.
-      // If the swap was discarded (source superseded / error), report no words placed
-      // so the caller doesn't falsely claim a searchable layer was added.
-      const committed = await app._applySourcePdfEdit(src, newBytes, page.id, base);
-      return committed ? placed : 0;
-    }
-
-    // Recognition takes seconds and its dialog can be closed meanwhile. Another document opened since shares this element
-    // list, and words placed for the old turn of the page land off the text they came from. (The branch above has its own
-    // check: the commit refuses a source that moved on.)
-    if (app.documentModel !== model || !model.pages.includes(page) || (page.rotation ?? 0) !== rotation) {
-      app.reportError.warn('toast.ocrPageChanged');
+      if (await app._applySourcePdfEdit(src, newBytes, page.id, base)) return placed;
+      // Not written. A failure has said so itself; a refusal, because the page changed while the layer was built, is silent.
+      if (src.bytes !== base || this._pageLeft(model, page)) app.reportError.warn('toast.ocrPageChanged');
       return null;
     }
 
@@ -235,6 +233,14 @@ export class OcrHandler {
     app.rebuildElementLayer();
     app.autosave();
     return cmds.length;
+  }
+
+  /**
+   * Recognition takes seconds and its dialog can be closed meanwhile: whether the page it was started on is gone, deleted
+   * or with its document. What was read from it is then given to nobody — not to the document opened since.
+   */
+  private _pageLeft(model: DocumentModel, page: DocumentPage): boolean {
+    return this.app.documentModel !== model || !model.pages.includes(page);
   }
 
   /**
@@ -327,29 +333,32 @@ export class OcrHandler {
   }
 
   /**
-   * Recognize text on the current page and RETURN the result WITHOUT modifying the
+   * Recognize text on the current page and RETURN it WITHOUT modifying the
    * document — the read-only basis for the "copy text" and "export to Word"
-   * outputs. Applies the same guards + single-flight gate as {@link run}. Returns
-   * null when there is no current page / rasterizable source / canvas context.
+   * outputs. Applies the same guards + single-flight gate as {@link run}. Returns ''
+   * when there is no current page / rasterizable source / canvas context, and, like
+   * {@link run}, null when the page is gone — the user has then been told.
    */
   async recognizeCurrentPage(
     language: string,
     onProgress?: (p: OcrRunProgress) => void,
-  ): Promise<OcrResult | null> {
+  ): Promise<string | null> {
     const app = this.app;
     if (this._running) {
       app.reportError.silent(undefined, 'OcrHandler.recognizeCurrentPage: ignored — already running');
-      return null;
+      return '';
     }
-    const page = app.documentModel.currentPage;
-    if (!page) return null;
-    const src = app.documentModel.sourcePdfs.get(page.sourcePdfId);
-    if (!src?.doc || page.sourcePageNum < 1) return null;
+    const model = app.documentModel;
+    const page = model.currentPage;
+    if (!page) return '';
+    const src = model.sourcePdfs.get(page.sourcePdfId);
+    if (!src?.doc || page.sourcePageNum < 1) return '';
 
     this._running = true;
     try {
       const recd = await this._recognize(page, src, language, onProgress);
-      return recd ? recd.result : null;
+      if (this._pageLeft(model, page)) { app.reportError.warn('toast.ocrPageChanged'); return null; }
+      return recd?.result.text ?? '';
     } finally {
       this._running = false;
     }

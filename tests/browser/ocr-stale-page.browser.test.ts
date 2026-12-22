@@ -3,7 +3,7 @@
  * started on: written into another document it put the first one's text there, and on a page turned meanwhile every word
  * landed off its place. The real app and the real page render; only the engine is a stand-in, held until the test lets go.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import type { PDFTurboApp } from '../../src/core/pdfTurboApp';
 import { setTesseractLoader, type TesseractLike } from '../../src/ocr/ocrEngine';
@@ -85,6 +85,32 @@ describe('text recognition that ends after its page changed', () => {
     const message = await ocrDuring(() => { pages().deletePage(id); });
     expect(texts()).toEqual([]);
     expect(message).toContain(CHANGED);
+  });
+
+  // The other three outputs. "Searchable" told the user the NEW document has no text; "Copy text" and "Word" gave the first
+  // document's text the second one's file name.
+  for (const mode of ['searchable', 'text', 'docx']) {
+    it(`gives nothing for a document replaced meanwhile, and says so (${mode})`, async () => {
+      byId<HTMLSelectElement>('ocrModeSelect').value = mode;
+      const saved: string[] = [];
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
+      const other = pdfFile(await pdf(), 'b.pdf');
+      const message = await ocrDuring(async () => { app._closeDocument(); await app._loadDocumentFiles([other]); });
+      click.mockRestore();
+      expect(saved).toEqual([]);
+      expect(app.historyManager.canUndo()).toBe(false);
+      expect(message).toContain(CHANGED);
+    });
+  }
+
+  it('control: the text of a page turned meanwhile is still copied, under its own document\'s name', async () => {
+    byId<HTMLSelectElement>('ocrModeSelect').value = 'text';
+    const saved: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
+    const id = app.documentModel.pages[0].id;
+    await ocrDuring(() => pages().rotatePage(id, 90));
+    click.mockRestore();
+    expect(saved).toEqual(['a.txt']);
   });
 
   it('control: turning to another page keeps the words, on the page they were read from', async () => {

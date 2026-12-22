@@ -25,7 +25,7 @@ const reporter: IErrorReporter = { info: vi.fn(), warn: vi.fn(), error: vi.fn(),
 function makeCtx(currentPage: unknown, sourcePdfs = new Map<string, unknown>()): IOcrContext {
   return {
     reportError: reporter,
-    documentModel: { currentPage, sourcePdfs } as unknown as DocumentModel,
+    documentModel: { currentPage, sourcePdfs, pages: [currentPage] } as unknown as DocumentModel,
     historyManager: { execute: vi.fn() } as unknown as HistoryManager,
     elements: [],
     rebuildElementLayer: vi.fn(),
@@ -68,5 +68,28 @@ describe('the searchable layer commits only over the bytes it was built from (M2
     await h.run('eng', 'searchable');
     expect(applySearchableLayerToPdf).toHaveBeenCalledWith(v1, 1, expect.anything(), 2);
     expect(ctx._applySourcePdfEdit).toHaveBeenCalledWith(src, layered, 'p', v1);
+  });
+
+  // A layer that was not written used to be reported as "No text found on this page".
+  it.each([
+    ['refused because the page was edited meanwhile: says so', true],
+    ['failed: the commit has already said so, and nothing covers its message', false],
+  ])('a layer %s', async (_name, editedMeanwhile) => {
+    const { applySearchableLayerToPdf } = await import('../../src/ocr/searchableTextLayer');
+    (applySearchableLayerToPdf as ReturnType<typeof vi.fn>).mockResolvedValue(new Uint8Array([1, 9]));
+    const src = { id: 's', bytes: new Uint8Array([1]), doc: {} };
+    const ctx = makeCtx({ sourcePdfId: 's', sourcePageNum: 1, id: 'p' }, new Map([['s', src]]));
+    const warn = vi.fn();
+    Object.assign(ctx, {
+      reportError: { ...reporter, warn },
+      _applySourcePdfEdit: () => { if (editedMeanwhile) src.bytes = new Uint8Array([2]); return Promise.resolve(false); },
+    });
+    const h = new OcrHandler(ctx);
+    (h as unknown as { _recognize: () => Promise<unknown> })._recognize = () => Promise.resolve({
+      result: { words: [{ text: 'Hello', bbox: { x0: 0, y0: 0, x1: 10, y1: 10 }, confidence: 90 }] },
+      scale: 2, userRot: 0, toDisplay: (x: number, y: number) => [x, y],
+    });
+    expect(await h.run('eng', 'searchable')).toBeNull();
+    expect(warn.mock.calls).toEqual(editedMeanwhile ? [['toast.ocrPageChanged']] : []);
   });
 });

@@ -767,11 +767,12 @@ export class PDFTurboApp implements IExportContext, IPageContext, IAnnotationCon
       if (sel === 'text' || sel === 'docx') {
         // Read-only outputs: recognize WITHOUT modifying the document, then export
         // the recognized text (copy + .txt) or build an editable Word file.
-        const result = await this._ocrHandler.recognizeCurrentPage(lang, progressCb);
+        const text = await this._ocrHandler.recognizeCurrentPage(lang, progressCb);
         this.closeOcrModal();
-        if (!result || !result.text.trim()) { this.reportError.warn('toast.ocrNoText'); return; }
-        if (sel === 'text') await this._exportService.exportOcrText(result.text);
-        else await this._exportService.exportOcrDocx(result.text);
+        if (text === null) return; // the handler said why
+        if (!text.trim()) { this.reportError.warn('toast.ocrNoText'); return; }
+        if (sel === 'text') await this._exportService.exportOcrText(text);
+        else await this._exportService.exportOcrDocx(text);
         return;
       }
       const mode: OcrOutputMode = (sel === 'visible' || !isEnabled('searchableOcr')) ? 'visible' : 'searchable';
