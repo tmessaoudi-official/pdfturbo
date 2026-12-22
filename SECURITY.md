@@ -450,6 +450,12 @@ encrypted whether they were written as their own objects or inline in the page: 
 first moves every inline annotation into an object of its own. If a string must not be readable without the password, do not
 rely on it sitting in one of those places.
 
+**A signed file cannot be locked.** The certificate signature is made over the finished file, and PDFturbo does not
+encrypt it, so while a Lock PDF password is set it refuses to sign and says why: remove the lock, then sign.
+**[pinned]** Until 2026-12-22 it signed anyway, without a word, and the `-signed.pdf` it downloaded opens with no
+password at all. If you locked a document and then signed it in PDFturbo before that date, treat the signed file as an
+open one; the locked download of the same document is not affected.
+
 ### Signatures made before 2026-09-27 report "does not cover the entire file" in strict validators (fixed)
 
 A PDF signature's `/ByteRange` must leave out exactly the signature value — the `/Contents` string with its `<` and
