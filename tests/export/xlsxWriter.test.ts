@@ -36,6 +36,15 @@ describe('buildXlsxBytes — container', () => {
     expect(bytes[1]).toBe(0x4b);
   });
 
+  it('declares each part under its full registered content type', async () => {
+    const files = unzipSync(await buildXlsxBytes(grid([['a']])));
+    const main = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
+    expect([...strFromU8(files['[Content_Types].xml']).matchAll(/<Override PartName="([^"]+)" ContentType="([^"]+)"/g)].map(m => [m[1], m[2]])).toEqual([
+      ['/xl/workbook.xml', `${main}.sheet.main+xml`],
+      ['/xl/worksheets/sheet1.xml', `${main}.worksheet+xml`],
+    ]);
+  });
+
   it('declares the worksheet content type and relationship', async () => {
     const files = unzipSync(await buildXlsxBytes(grid([['a']])));
     expect(strFromU8(files['[Content_Types].xml'])).toContain('spreadsheetml.worksheet');
