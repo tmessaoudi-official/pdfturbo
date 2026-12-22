@@ -273,3 +273,16 @@
   position: absolute; left: 0; right: 0; height: 2px;
   background: var(--accent, #2563eb); pointer-events: none; z-index: 5;
 }
+
+/* A touch screen that keeps the desktop layout (a tablet): the dialogs and the Word editor, for fingers.
+   The phone layout has its own sizes in phone.css. */
+@media (pointer: coarse) {
+  [role="dialog"] .btn { min-height: 44px; }
+  [role="dialog"] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea) { min-height: 44px; }
+  [role="dialog"] :is([type="checkbox"], [type="radio"]) { width: 22px; height: 22px; }
+  [role="dialog"] label:has(> :is([type="checkbox"], [type="radio"])) { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+  [role="dialog"] input[type="number"] { min-width: 64px; }
+  [role="dialog"] input[type="range"] { min-height: 44px; }
+  [role="dialog"] input[type="color"], .color-swatch { width: 44px; height: 44px; }
+  .docx-tb-btn, .fr-btn, .fr-toggle { min-width: 44px; height: 44px; }
+}

@@ -777,3 +777,7 @@ eight modes; the QA sweep's phone pass repeats it while viewing and while drawin
   hides the canvas with `visibility` until a document is open, because a restored session is drawn before the shell knows.
 - A placed comment gets the focus, as a text box does; without it the first letters typed ran as tool shortcuts.
 - `input[type="file"] { display: none }` hides every file field that a button opens; `#signCertInput` has no button and is shown.
+- Closing a document scrolls `.canvas-container` to 0,0. The start screen is laid over it, so on a phone it was off the screen
+  after a scrolled document.
+- Finger sizes for a tablet, which keeps the desktop layout, are the `(pointer: coarse)` block at the end of `modals.css`; the
+  phone's are in `phone.css`.

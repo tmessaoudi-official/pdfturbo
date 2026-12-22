@@ -107,3 +107,9 @@ shipped a redacted page in clear", the round-4 paragraph.
 - null from `OcrHandler.run` or `recognizeCurrentPage` means "nothing given, and the user has already been told"; 0 or
   '' means "no text". `recognizeCurrentPage` now returns the text, not the OcrResult. All four outputs drop what was
   read when the page or its document is gone; only 'visible' also refuses a page turned meanwhile.
+
+### OCR starts from the bytes it read (2026-12-22)
+
+- `run()` and `recognizeCurrentPage()` finish a text edit first, take `src.bytes` BEFORE recognising, and give nothing when they
+  changed meanwhile (`toast.ocrPageChanged`). Taken after, text deleted while OCR ran came back in the searchable layer.
+- Wait only when `finishTextEdit()` returns a promise: an extra await let a second OCR run start.

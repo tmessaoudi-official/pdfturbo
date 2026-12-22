@@ -12,7 +12,7 @@ All notable changes to PDFturbo are documented here. This project follows
   move, save, delete) are a labelled list under each page's picture, no longer tiny buttons on top of it. Every control
   is at least 44 px, in the Word editor too, which now fills the screen and keeps its text above the keyboard. The
   desktop layout is unchanged. Large touch tablets keep the desktop layout with finger-sized
-  buttons.
+  buttons, in the dialogs and the Word editor too.
 - **Installable.** The app now has real icons, so Chrome and Edge offer to install it, and an *Install the app* entry; an
   iPhone gets the steps, since Safari has no install button.
 - **Sharp pages, and two fingers zoom the page.** On a high-density screen (every phone, most laptops) text and lines are
@@ -37,6 +37,8 @@ All notable changes to PDFturbo are documented here. This project follows
 - *Sanitize* removes the position, owner, device and editing data stored inside photos without changing the picture,
   finds scripts, program launches and links to other files wherever they are in the document, and cuts the remote
   address of media clips and external images.
+- A form field drawn with its own coordinates stays under the redaction that covers it; its value was printed beside the box.
+- Text you delete while text recognition (OCR) is reading the page no longer comes back in the file.
 - A form field the file marks as hidden, or puts on a layer that is off, stays unseen when the form is flattened into the
   page; typing in any other field used to print it.
 - Text you edit or delete no longer survives in the hidden copy kept for screen readers.
@@ -57,6 +59,10 @@ All notable changes to PDFturbo are documented here. This project follows
   paragraphs, and PNG and JPEG pictures inside pasted web content are saved (others are left out and you are told). Text
   cut and pasted inside the editor keeps its colour and its phone or file links, and cells can be pasted next to
   merged ones. The PDF made from a Word file now has its table of contents and the pictures in table cells.
+- After you edit text, the exported page keeps its pictures and fonts, also when the file stores them for all pages together.
+  Page actions wait for an edit still being written. A long note is exported whole when its box holds it.
+- In the Word editor, undo no longer removes the wrong text after an edit in a table with a short row, find and replace is
+  exact after a capital İ, and deleting a table row or column keeps fields, comments and bookmarks that go on elsewhere.
 - **Editing text on the page** keeps the word in its place, at its size and colour, and the rest of its line and its
   columns too; a click opens the line you clicked; the text is shown with its real spaces, quotes and dashes; bold, italic,
   size, font and colour work during the edit, on a phone too; and the replacement box lands on the text on cropped and

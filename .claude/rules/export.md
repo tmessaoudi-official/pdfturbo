@@ -880,3 +880,9 @@ carries an ICC profile) and the form depth limit.
   source.
 - A note cut to its box is counted per output document (`undrawn.ts` `noteCut`) and said once (`toast.notesCut`).
 - Guards: `tests/browser/form-flatten-shown.browser.test.ts`, `tests/browser/comment-box.browser.test.ts`.
+- pdf-lib draws a widget's appearance at the corner of its /Rect and ignores the appearance's own /BBox and /Matrix, so a value
+  in an appearance with its own coordinates was drawn beside the redaction over it. `annotationAppearance.ts`
+  (`appearanceTransform`, `fitAppearance`) is the one §12.5.5 mapping, for widgets and for `flattenAnnotations.ts`.
+- A widget listed in two pages' `/Annots` is shown on both by pdf.js: each page gets its own copy (with the inherited `/FT`).
+- Test trap: pdf-lib's `save()` redraws field appearances. A fixture with its own appearance needs `updateFieldAppearances: false`.
+- A note has no character cap any more: only its box cuts it, and that is said.

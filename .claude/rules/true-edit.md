@@ -341,3 +341,12 @@ content-stream tokenizer (`consumeNumberBody`) now keeps `1e-3`/`2.5E+2` as ONE 
 - The inline edit box on a phone stays between the screen edges. `.true-edit-input` is `position: fixed`, so neither the page nor the browser ever scrolls its end into view. On a phone (`isPhoneUi()`) `_openTrueEditInput` writes its width and left as CSS `min()`/`clamp()` on `100vw` and the safe-area insets, not as numbers, so they still hold after the phone is turned. Its text is at least 16 px there, because iOS zooms into smaller fields (by rule, not seen on an iPhone). The desktop keeps the plain left and min-width. Guard: tests/browser/phone-edit-box.browser.test.ts.
 - An Arabic tap opens no such box: it puts a text box ON the page, and Chromium scrolls the page to its caret. Pinned as a control in the same file.
 - Test trap: to drive the phone shell in a browser test, call `enter()` and pass `app.uiController.onChange` to `refresh()` yourself. `start()` leaves matchMedia listeners that would build a second shell over the next booted app. Without the onChange, the page canvas stays `display: none`, because `phone-has-doc` is never set.
+
+### Resources a page inherits, and page actions during an edit (2026-12-22)
+
+- `getResourcesDict` gives a page WITHOUT its own `/Resources` a copy of the one it inherits, never an empty one: an own
+  dictionary hides the inherited one whole, so the first edit lost every picture and font of the page in the export.
+- An ExtGState or a font named in a form is looked up in that form's resources (`getStreamResources`).
+- Every page action (delete, move, rotate, crop, insert, export) waits for a text edit still being written (`_afterEdit`). The
+  pages are resolved to ids BEFORE the wait and back to indices after it: an index read first can name another page by then.
+- After each wait, `textEditHandler` checks that the mode is still `editText` before it opens the next box.

@@ -527,3 +527,15 @@ Live eyes-on: `qa-shots/b-drag/{dragging,drop-indicator}.png`.
 - Two cells split from one carry the same `src`: the first takes the source element, the second is NEW and its content must be
   written even when it equals the baseline (`restructure`, `own`). Otherwise an empty one is saved without a `w:p`, which Word
   calls damaged.
+
+### Rows that end early, and what a deleted cell leaves behind (2026-12-22)
+
+- `parseTable` fills a row that covers fewer columns than the table with a `pad` cell at its END. Otherwise `tableEditing()` adds
+  the missing cells itself at the first edit, in an appended transaction: undo removes them, the plugin adds them again, and
+  every older undo step then points at the wrong text ("Hello world" lost its "orl"). It also puts them on the left of a first row.
+  A pad is never written as a `w:tc`; when such a table is restructured the row gets a `w:gridAfter`.
+- `restructure` ends with `keepLooseParts`: what the document needs of the removed cells (field parts, range ends) goes into the
+  nearest kept cell, in source order. The removed cells are judged TOGETHER, so what lies inside them goes with them.
+- `nextPicture` is read once, before the save changes anything: a picture on its way elsewhere is in no container.
+- Search folds case one character at a time (`lowerInPlace`): `'İ'.toLowerCase()` is two characters and shifted every later match.
+- Guard: tests/docx/docxEditSafety.test.ts.
