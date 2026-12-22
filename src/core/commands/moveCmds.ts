@@ -32,7 +32,7 @@ function _warnMissing<T>(cmd: string, id: number, fallback: T): T {
 export class TextEditCmd implements Command {
   constructor(
     private elements: PDFElement[],
-    private elementId: number,
+    readonly elementId: number,
     private before: string,
     private after: string,
   ) {}

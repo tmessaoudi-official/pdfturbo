@@ -33,7 +33,14 @@ export class UndoRedoController {
   private _pendingFormBefore: string | undefined | null = null;
   private _pendingFormAfter: string | null = null;
 
-  constructor(private readonly _ctx: IUndoRedoContext) {}
+  constructor(private readonly _ctx: IUndoRedoContext) {
+    _ctx.historyManager.setPendingEdits(() => {
+      if (this._textChangeTimer === null && this._formChangeTimer === null) return;
+      this._flushPendingTextEdit();
+      this._flushPendingFormEdit();
+      _ctx.autosave(); // the idle that would have saved it was just cancelled
+    });
+  }
 
   /**
    * Handle a live AcroForm field edit. Sets the value immediately (so export/autosave see it)
@@ -82,6 +89,7 @@ export class UndoRedoController {
 
   handleTextInput(element: TextElement | CommentElement, input: HTMLInputElement | HTMLTextAreaElement): void {
     if (this._pendingTextElementId !== element.id) {
+      this._flushPendingTextEdit(); // settle the previous box as its own step
       this._pendingTextBefore = element.text;
       this._pendingTextElementId = element.id;
     }

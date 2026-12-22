@@ -108,10 +108,9 @@ export class TextElement extends PDFElement {
       if (input.dir === 'rtl') input.style.paddingRight = pad;
       else input.style.paddingLeft = pad;
     }
-    input.addEventListener('input', (e) => {
-      this.text = (e.target as HTMLInputElement).value;
-      if (gutter) this._fillListGutter(gutter);
-    });
+    // `this.text` is NOT written here: the layer's input handler owns that write, because it must read the text as it
+    // was before the edit to record the undo step (UndoRedoController.handleTextInput).
+    if (gutter) input.addEventListener('input', () => this._fillListGutter(gutter, input.value));
 
     div.appendChild(input);
     if (gutter) div.appendChild(gutter);
@@ -157,16 +156,16 @@ export class TextElement extends PDFElement {
     gutter.style.fontFamily = this.fontFamily;
     gutter.style.color = this.color;
     gutter.style.lineHeight = this.lineHeight !== undefined ? String(this.lineHeight) : '';
-    this._fillListGutter(gutter);
+    this._fillListGutter(gutter, this.text);
     return gutter;
   }
 
-  /** (Re)compute the per-line markers shown in the gutter from the current text. */
-  private _fillListGutter(gutter: HTMLDivElement): void {
+  /** (Re)compute the per-line markers shown in the gutter for `text`. */
+  private _fillListGutter(gutter: HTMLDivElement, text: string): void {
     if (!this.list) { gutter.textContent = ''; return; }
     const kind = this.list;
     let ord = 0;
-    const markers = this.text.split('\n').map((line) => {
+    const markers = text.split('\n').map((line) => {
       if (line.length === 0) return '';
       ord += 1;
       return listMarker(kind, ord).trimEnd();

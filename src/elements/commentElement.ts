@@ -52,8 +52,8 @@ export class CommentElement extends PDFElement {
     });
     textarea.value = this.text;
     textarea.placeholder = t('comment.placeholder');
+    // The layer's input handler writes `this.text`: it records the undo step from the text before the edit.
     textarea.addEventListener('input', () => {
-      this.text = textarea.value;
       textarea.dispatchEvent(
         new CustomEvent('element:autosave', { bubbles: true, composed: true })
       );

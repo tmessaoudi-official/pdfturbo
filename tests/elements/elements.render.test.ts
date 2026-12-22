@@ -4,7 +4,7 @@
  * These tests are important for refactor safety: they pin the public render API.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { PDFElement } from '../../src/elements/annotationElement';
 import { TextElement } from '../../src/elements/textElement';
 import { SignatureElement } from '../../src/elements/signatureElement';
@@ -283,13 +283,16 @@ describe('CommentElement render', () => {
     expect(json['text']).toBe('hello');
   });
 
-  it('updating textarea value updates el.text via input event', () => {
+  it('typing leaves the text to the layer handler, which reads it before the edit, and asks for a save', () => {
     const el = new CommentElement(0, 0, 'p1', { text: '' });
     const wrapper = el.render(document.createElement('div'), offset, scale);
     const textarea = wrapper.querySelector('textarea') as HTMLTextAreaElement;
+    const saves = vi.fn();
+    wrapper.addEventListener('element:autosave', saves);
     textarea.value = 'new text';
     textarea.dispatchEvent(new Event('input'));
-    expect(el.text).toBe('new text');
+    expect(el.text).toBe('');
+    expect(saves).toHaveBeenCalledOnce();
   });
 });
 

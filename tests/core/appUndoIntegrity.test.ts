@@ -1,0 +1,136 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import 'fake-indexeddb/auto';
+import { bootApp, openPages, settle } from './_bootApp';
+import type { PDFTurboApp } from '../../src/core/pdfTurboApp';
+import { AddElementCmd } from '../../src/core/historyManager';
+import { TextElement } from '../../src/elements/textElement';
+import { CommentElement } from '../../src/elements/commentElement';
+import { ShapeElement } from '../../src/elements/shapeElement';
+import { clearState } from '../../src/infra/storage';
+import type { PDFElement } from '../../src/elements/annotationElement';
+
+vi.mock('pdfjs-dist', async (orig) => ({
+  ...(await orig<typeof import('pdfjs-dist')>()),
+  TextLayer: class { render() { return Promise.resolve(); } cancel() {} update() {} },
+}));
+
+const DEBOUNCE = 560; // the typing coalesce is 500 ms
+
+let app: PDFTurboApp;
+beforeEach(async () => { await clearState(); sessionStorage.clear(); app = await bootApp(); });
+afterEach(async () => {
+  app.historyManager.clear();
+  await settle();
+  // An autosave left armed would write this test's document into the next test's storage.
+  (app as unknown as { _sessionManager: { destroy(): void } })._sessionManager.destroy();
+});
+
+function place<T extends PDFElement>(el: T): T {
+  app.historyManager.execute(new AddElementCmd(app.elements, el));
+  app.selectElement(el);
+  return el;
+}
+const field = (el: PDFElement) =>
+  document.querySelector(`[data-id="${el.id}"] textarea`) as HTMLTextAreaElement;
+function type(el: PDFElement, value: string): void {
+  const f = field(el);
+  f.value = value;
+  f.dispatchEvent(new Event('input', { bubbles: true }));
+}
+const texts = () => app.elements.map(e => (e as TextElement).text);
+function textBox(pageId: string, text: string): TextElement {
+  const el = new TextElement(10, 10, pageId);
+  el.text = text;
+  return el;
+}
+
+describe('typing into a box is undone to the text it had (core-1)', () => {
+  it('a paste-over of a text box is undone to the original, not by deleting the box', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    const el = place(textBox(p, 'Original contract text'));
+    type(el, 'PASTED');
+    expect(el.text).toBe('PASTED');
+    await settle(DEBOUNCE);
+    app.undo();
+    expect(texts()).toEqual(['Original contract text']);
+    app.redo();
+    expect(texts()).toEqual(['PASTED']);
+  });
+
+  it('a burst of typing is undone to the text before the first key', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    const el = place(textBox(p, 'abc'));
+    for (const v of ['abcd', 'abcde', 'abcdef']) type(el, v);
+    app.undo(); // before the debounce: the pending edit is settled first
+    expect(texts()).toEqual(['abc']);
+  });
+
+  it('a comment edited in one input is undone to its original note', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    const el = place(new CommentElement(10, 10, p, { text: 'original note' }));
+    type(el, 'replacement');
+    expect(el.text).toBe('replacement');
+    app.undo();
+    expect(texts()).toEqual(['original note']);
+  });
+
+  it('typing in a second box within the debounce keeps the first box undoable', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    const a = place(textBox(p, 'one'));
+    const b = place(textBox(p, 'two'));
+    type(a, 'ONE');
+    type(b, 'TWO');
+    app.undo();
+    expect(texts()).toEqual(['ONE', 'two']);
+    app.undo();
+    expect(texts()).toEqual(['one', 'two']);
+  });
+
+  it('typing then deleting the box within the debounce: undo gives back the box, then its original text', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    const el = place(textBox(p, 'original'));
+    type(el, 'edited');
+    app.removeElement(el.id);
+    app.undo();
+    expect(texts()).toEqual(['edited']);
+    app.undo();
+    expect(texts()).toEqual(['original']);
+  });
+});
+
+describe('an emptied text box is removed through the history (core-2)', () => {
+  it.each([['after the debounce', DEBOUNCE], ['within the debounce', 0]])(
+    'clear, click away, undo once: the box and its text come back (%s)', async (_n, wait) => {
+      const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+      const el = place(textBox(p, 'Hello world'));
+      type(el, '');
+      await settle(wait);
+      app.selectElement(null);
+      expect(app.elements).toEqual([]);
+      app.undo();
+      expect(texts()).toEqual(['Hello world']);
+      app.redo();
+      expect(app.elements).toEqual([]);
+    });
+
+  it('a new box left empty leaves nothing to undo', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    place(new TextElement(10, 10, p));
+    app.selectElement(null);
+    expect(app.elements).toEqual([]);
+    expect(app.historyManager.canUndo()).toBe(false);
+  });
+
+  it('undoing the first typing then clicking away keeps the redo', async () => {
+    const [p] = await openPages(app, [{ w: 600, h: 800 }]);
+    const el = place(new TextElement(10, 10, p));
+    type(el, 'typed');
+    app.undo();
+    await settle();
+    const other = new ShapeElement('rect', 0, 0, 10, 10, p);
+    app.elements.push(other); // something to select, without a command
+    app.selectElement(other);
+    app.redo();
+    expect(app.elements.map(e => (e as TextElement).text)).toContain('typed');
+  });
+});

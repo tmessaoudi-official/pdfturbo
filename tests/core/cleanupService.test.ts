@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { CleanupService, type ICleanupContext } from '../../src/core/cleanupService';
 import { TextElement } from '../../src/elements/textElement';
 import { ShapeElement } from '../../src/elements/shapeElement';
+import { HistoryManager } from '../../src/core/historyManager';
 import type { PDFElement } from '../../src/elements/annotationElement';
 
 vi.mock('../../src/utils/i18n', () => ({ t: (key: string) => key }));
@@ -13,7 +14,9 @@ afterEach(() => {
 function makeCtx(elements: PDFElement[] = []): ICleanupContext & { elements: PDFElement[] } {
   const ctx = {
     elements,
+    historyManager: new HistoryManager(50, vi.fn()),
     rebuildElementLayer: vi.fn(),
+    autosave: vi.fn(),
   } satisfies ICleanupContext;
   return Object.assign(ctx, { elements });
 }

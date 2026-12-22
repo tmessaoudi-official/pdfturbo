@@ -3,7 +3,7 @@ import type { PDFElement } from '../../elements/annotationElement';
 import type { Command } from './command';
 
 export class AddElementCmd implements Command {
-  constructor(private elements: PDFElement[], private el: PDFElement) {}
+  constructor(private elements: PDFElement[], readonly el: PDFElement) {}
   execute() { this.elements.push(this.el); }
   undo() {
     // Use id-based lookup: SnapshotCmd may replace element instances while preserving ids

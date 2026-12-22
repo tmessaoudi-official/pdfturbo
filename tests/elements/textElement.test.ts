@@ -151,6 +151,15 @@ describe('TextElement direction (Slice 2 RTL)', () => {
       expect(gutter.textContent).toContain('1.');
       expect(gutter.textContent).toContain('2.');
     });
+    it('renumbers the gutter as lines are typed', () => {
+      const te = new TextElement(0, 0, 'p1', { list: 'ordered' });
+      te.text = 'a';
+      const div = te.render(document.createElement('div'), { left: 0, top: 0 }, 1);
+      const input = div.querySelector('textarea') as HTMLTextAreaElement;
+      input.value = 'a\nb\nc';
+      input.dispatchEvent(new Event('input'));
+      expect(div.querySelector('.text-list-gutter')?.textContent).toBe('1.\n2.\n3.');
+    });
     it('puts the gutter at the RIGHT, padded on the right, for RTL text (row 25 — where the export draws the marker)', () => {
       const te = new TextElement(0, 0, 'p1', { list: 'bullet' });
       te.text = 'مرحبا\nنعم';
