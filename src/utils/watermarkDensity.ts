@@ -1,27 +1,29 @@
 /**
- * Watermark tiling density → spacing factor.
+ * Where the copies of a watermark go.
  *
- * Higher density ⇒ smaller spacing factor ⇒ more watermark tiles packed onto the page.
- * The table preserves the original integer-1..5 factors EXACTLY (so existing documents export
- * byte-identically at integer densities) and extends to 10 for much denser tiling; fractional
- * densities (0.5 steps from the slider) are linearly interpolated.
- *
- * Shared by the export path (exportPipeline.drawWatermarkOnPage). The live editor/preview path
- * (watermarkPanel.drawOnCanvas) derives spacing from `count` directly, but reuses MIN/MAX here.
+ * One function for the editor, the export preview (`watermarkPanel.drawOnCanvas`) and the file
+ * (`exportPipeline.drawWatermarkOnPage`): each used to space its own copies, so the file did not
+ * show what the editor did.
  */
 export const MIN_WM_DENSITY = 1;
 export const MAX_WM_DENSITY = 10;
 
-// Index i holds the factor for density (i + 1): density 1..10.
-const FACTORS = [2.0, 1.5, 1.0, 0.7, 0.5, 0.4, 0.32, 0.26, 0.21, 0.17];
-
-export function densitySpacingFactor(density: number): number {
-  const d = Number.isFinite(density) ? density : 3;
-  const clamped = Math.max(MIN_WM_DENSITY, Math.min(MAX_WM_DENSITY, d));
-  const lo = Math.floor(clamped);
-  const hi = Math.ceil(clamped);
-  const loF = FACTORS[lo - 1];
-  if (lo === hi) return loF;
-  const hiF = FACTORS[hi - 1];
-  return loF + (hiF - loF) * (clamped - lo); // linear interpolation for half-steps
+/**
+ * The centre of each copy's baseline on a page shown `width` × `height`, y down. Density is how many
+ * copies fit along a side; copies never come closer than the text itself allows.
+ */
+export function watermarkTiles(
+  textWidth: number, fontSize: number, width: number, height: number, density = 3,
+): Array<{ x: number; y: number }> {
+  const count = Math.max(MIN_WM_DENSITY, Math.min(MAX_WM_DENSITY, density));
+  const stepX = Math.max(textWidth * 1.2, width / (count + 0.5));
+  const stepY = Math.max(fontSize * 2.5, height / (count + 0.5));
+  // The last copy sits exactly one step past the edge at a whole density; the hair of slack keeps rounding, which
+  // differs between a zoomed canvas and the page in points, from deciding whether it is there.
+  const endX = width + stepX * (1 + 1e-9), endY = height + stepY * (1 + 1e-9);
+  const tiles: Array<{ x: number; y: number }> = [];
+  for (let y = -(stepY / 2); y <= endY; y += stepY) {
+    for (let x = -(stepX / 2); x <= endX; x += stepX) tiles.push({ x, y });
+  }
+  return tiles;
 }

@@ -11,9 +11,9 @@ import { PDFArray, PDFDict, PDFName, PDFNumber, PDFString, PDFHexString } from '
 import { renderElementToPdfLib, addUriLinkAnnotation, _rotateInElementSpace, type PdfRenderCtx } from './pdfElementRenderer';
 import { copyPageFrame, renderRedactedLayers, type Quad, type RedactedLayers } from './redactionLayers';
 import { sanitizeLinkUrl } from '../utils/linkUrl';
-import { transformPoint, hexToRgbValues, contentCropToPdfCropBox, redactionRectToPageSpace, rotatedElementFootprint } from '../utils/geometry';
+import { transformPoint, hexToRgbValues, cosSinDeg, contentCropToPdfCropBox, redactionRectToPageSpace, rotatedElementFootprint } from '../utils/geometry';
 import { dataUrlToUint8Array } from '../utils/binaryUtils';
-import { densitySpacingFactor } from '../utils/watermarkDensity';
+import { watermarkTiles } from '../utils/watermarkDensity';
 import type { PDFElement } from '../elements/annotationElement';
 import type { DocumentPage, WatermarkSettings } from '../core/documentModel';
 import type { InkLayer } from '../infra/inkLayer';
@@ -326,6 +326,12 @@ export function renderInkForExport(
 
 // ── Watermark helper ─────────────────────────────────────────────────────────
 
+/**
+ * Draw the watermark the editor shows (`watermarkPanel.drawOnCanvas`): the same copies, each turned
+ * `angle` degrees CLOCKWISE about the middle of its baseline, on the page as the reader sees it. The page's
+ * /Rotate turns whatever is drawn, so the copies are placed on the turned page and mapped back, as the
+ * Bates stamp is; pdf-lib's `rotate` is counter-clockwise, hence `totalRot - angle`.
+ */
 export async function drawWatermarkOnPage(
   page: import('@cantoo/pdf-lib').PDFPage,
   W_orig: number,
@@ -334,26 +340,28 @@ export async function drawWatermarkOnPage(
   cropOriginY: number,
   watermark: WatermarkSettings,
   libs: PdfLibDrawOps,
+  totalRot = 0,
 ): Promise<void> {
   const { rgb, degrees, pdfDoc, StandardFonts } = libs;
   const col = hexToRgbValues(watermark.color);
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const textWidth = (await overlayMeasurer(pdfDoc, font, watermark.text))(watermark.text, watermark.fontSize);
-  const spacingFactor = densitySpacingFactor(watermark.density ?? 3);
-  const stepX = Math.max(textWidth + watermark.fontSize * 0.8, W_orig / 5) * spacingFactor;
-  const stepY = Math.max(watermark.fontSize * 2, H_orig / 4) * spacingFactor;
-  for (let y = cropOriginY - (stepY / 2); y < cropOriginY + H_orig + stepY; y += stepY) {
-    for (let x = cropOriginX - (stepX / 2); x < cropOriginX + W_orig + stepX; x += stepX) {
-      await drawOverlayLine(pdfDoc, page, watermark.text, {
-        x: x - textWidth / 2,
-        y,
-        size: watermark.fontSize,
-        font,
-        color: rgb(col.r, col.g, col.b),
-        opacity: watermark.opacity,
-        rotate: degrees(watermark.angle),
-      });
-    }
+  const swap = totalRot === 90 || totalRot === 270;
+  const visW = swap ? H_orig : W_orig, visH = swap ? W_orig : H_orig;
+  // From the middle of the baseline back to its start, along the turned line (y down).
+  const { c, s } = cosSinDeg(watermark.angle);
+  const backX = c * textWidth / 2, backY = s * textWidth / 2;
+  for (const tile of watermarkTiles(textWidth, watermark.fontSize, visW, visH, watermark.density)) {
+    const start = transformPoint(tile.x - backX, tile.y - backY, W_orig, H_orig, totalRot);
+    await drawOverlayLine(pdfDoc, page, watermark.text, {
+      x: cropOriginX + start.x,
+      y: cropOriginY + start.y,
+      size: watermark.fontSize,
+      font,
+      color: rgb(col.r, col.g, col.b),
+      opacity: watermark.opacity,
+      rotate: degrees(totalRot - watermark.angle),
+    });
   }
 }
 
@@ -459,7 +467,7 @@ export async function buildPageOverlays(ctx: BuildPageCtx): Promise<void> {
   }
 
   if (watermark.enabled) {
-    await drawWatermarkOnPage(page, effBox.width, effBox.height, effBox.x, effBox.y, watermark, { rgb, degrees, pdfDoc, StandardFonts });
+    await drawWatermarkOnPage(page, effBox.width, effBox.height, effBox.x, effBox.y, watermark, { rgb, degrees, pdfDoc, StandardFonts }, totalRot);
   }
 
   // WS4-A: ink is stamped after the burn, so it must be clipped to the redactions rather than

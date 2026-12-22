@@ -3,7 +3,7 @@ import type { WatermarkSettings } from '../core/documentModel';
 import type { IErrorReporter } from '../contracts/errorReporter';
 import { trapFocus } from '../utils/focusTrap';
 import { hexToRgbValues } from '../utils/geometry';
-import { MIN_WM_DENSITY, MAX_WM_DENSITY } from '../utils/watermarkDensity';
+import { watermarkTiles } from '../utils/watermarkDensity';
 
 export interface IWatermarkContext {
   readonly ui: AppDOMRefs;
@@ -108,21 +108,16 @@ export class WatermarkPanel {
     const fontSize = wm.fontSize * effectiveScale;
     ctx.font = `${fontSize}px Helvetica, Arial, sans-serif`;
     const textWidth = ctx.measureText(wm.text).width;
-    const count = Math.max(MIN_WM_DENSITY, Math.min(MAX_WM_DENSITY, wm.density ?? 3));
-    const stepX = Math.max(textWidth * 1.2, screenW / (count + 0.5));
-    const stepY = Math.max(fontSize * 2.5, screenH / (count + 0.5));
     const col = hexToRgbValues(wm.color);
     ctx.fillStyle = `rgba(${Math.round(col.r * 255)},${Math.round(col.g * 255)},${Math.round(col.b * 255)},${wm.opacity})`;
     ctx.textBaseline = 'alphabetic';
     const angleRad = wm.angle * Math.PI / 180;
-    for (let y = -(stepY / 2); y < screenH + stepY; y += stepY) {
-      for (let x = -(stepX / 2); x < screenW + stepX; x += stepX) {
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(angleRad);
-        ctx.fillText(wm.text, -textWidth / 2, 0);
-        ctx.restore();
-      }
+    for (const { x, y } of watermarkTiles(textWidth, fontSize, screenW, screenH, wm.density)) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angleRad);
+      ctx.fillText(wm.text, -textWidth / 2, 0);
+      ctx.restore();
     }
   }
 
