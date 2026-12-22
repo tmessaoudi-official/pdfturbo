@@ -25,6 +25,7 @@ import {
 } from '../../src/signing/incrementalSigner';
 import { verifyAllSignatures } from '../../src/signing/cmsVerify';
 import { SignError } from '../../src/signing/types';
+import { makeCert, packP12 } from './identities';
 import {
   findByteRangeToken,
   indexOfAscii,
@@ -94,6 +95,8 @@ describe('incrementalSigner — pure helpers', () => {
 
   it('countSignatures counts /Contents hex slots paired with a sig dict', () => {
     expect(countSignatures(ascii('%PDF\nnothing\n'))).toBe(0);
+    // A comment may carry its own text as a hex string.
+    expect(countSignatures(ascii('<< /Subtype /Text /Contents <FEFF0041> >> << /ByteRange [ 0 1 2 3 ] /Contents <30> >>'))).toBe(1);
   });
 });
 
@@ -133,6 +136,16 @@ describe('incrementalSigner — append-only second signature (POC)', () => {
     // The first origLen bytes MUST be byte-for-byte identical (revision 1 intact).
     expect(Array.from(twice.subarray(0, origLen))).toEqual(Array.from(once));
     expect(countSignatures(twice)).toBe(2);
+  });
+
+  it('a second signer whose certificate chain is over 8 KB gets the room it needs', async () => {
+    const ca = makeCert([{ name: 'commonName', value: 'Root' }], undefined, 1200);
+    const leaf = makeCert([{ name: 'commonName', value: 'Tester' }], ca, 1200);
+    const more = Array.from({ length: 7 }, (_, i) => makeCert([{ name: 'commonName', value: `CA ${i}` }], ca, 1200).cert);
+    const long = await loadP12(packP12(leaf.keys.privateKey, [leaf.cert, ca.cert, ...more]), 'pw');
+    const { bytes } = await addIncrementalSignature(await signOnce(), { page: 0, rect: rect2 }, long);
+    const ok = expect.objectContaining({ digestMatches: true, signatureValid: true });
+    expect(await verifyAllSignatures(bytes)).toEqual([ok, ok]);
   });
 
   it('BOTH /ByteRange digests validate over their respective revisions', async () => {

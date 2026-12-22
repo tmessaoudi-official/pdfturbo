@@ -30,7 +30,7 @@ import {
 } from './appearance';
 import { loadP12, scrubP12Material, type P12Material } from './p12';
 import { drawSignatureAppearance } from './appearanceDraw';
-import { buildDetachedCms, cmsSizeBound, type CmsProfile } from './cms';
+import { buildDetachedCms, signatureHexCapacity, type CmsProfile } from './cms';
 import { loadPdfDocument } from '../utils/pdfLoadGuard';
 import {
   BYTE_RANGE_SENTINEL,
@@ -40,9 +40,6 @@ import {
   findSignaturePlaceholder,
   signatureToPaddedHex,
 } from './byteRange';
-
-/** Bytes reserved for the embedded signature unless its certificate chain needs more (the hex slot is twice this). */
-const MIN_SIGNATURE_BYTES = 8192;
 
 export { appearanceImageBandHeight } from './appearance';
 
@@ -96,7 +93,7 @@ export class PdfSigner {
         lines: buildAppearanceLines({ name: signerName, reason: opts.reason, location: opts.location, date: signDate }),
         image: opts.appearanceImage,
       });
-      const hexCapacity = 2 * Math.max(MIN_SIGNATURE_BYTES, await cmsSizeBound(material));
+      const hexCapacity = await signatureHexCapacity(material);
       const sigFieldRef = this._buildSignatureDict(pdfLib, doc, page, opts, signerName, signDate, hexCapacity);
       this._registerAcroFormField(pdfLib, doc, sigFieldRef);
 
@@ -242,16 +239,15 @@ export class PdfSigner {
     const catalog = doc.catalog;
     const acroKey = PDFName.of('AcroForm');
 
-    let acroForm = catalog.get(acroKey);
+    // lookup, not get: either may be an object of its own, and a reference replaced by an empty one lost every field.
+    let acroForm = catalog.lookup(acroKey);
     if (!(acroForm instanceof PDFDict)) {
       acroForm = ctx.obj({});
-      const fields = PDFArray.withContext(ctx);
-      (acroForm as import('@cantoo/pdf-lib').PDFDict).set(PDFName.of('Fields'), fields);
-      catalog.set(acroKey, acroForm);
+      catalog.set(acroKey, acroForm as import('@cantoo/pdf-lib').PDFDict);
     }
     const af = acroForm as import('@cantoo/pdf-lib').PDFDict;
 
-    let fields = af.get(PDFName.of('Fields'));
+    let fields = af.lookup(PDFName.of('Fields'));
     if (!(fields instanceof PDFArray)) {
       fields = PDFArray.withContext(ctx);
       af.set(PDFName.of('Fields'), fields);

@@ -34,21 +34,16 @@
 import { SignError, type SignatureRect } from './types';
 import { formatPdfDate, rectToPdfArray, validatePageIndex, validateRect } from './appearance';
 import type { P12Material } from './p12';
-import { buildDetachedCms } from './cms';
+import { buildDetachedCms, signatureHexCapacity } from './cms';
 import { loadPdfDocument } from '../utils/pdfLoadGuard';
 import {
   collectSignedBytes,
   computeByteRange,
-  findByteRangeToken,
-  findContentsSlot,
+  findSignaturePlaceholder,
   indexOfAscii,
   signatureToPaddedHex,
   BYTE_RANGE_SENTINEL,
 } from './byteRange';
-
-/** Bytes reserved for the embedded signature (hex slot = 2×). Mirrors PdfSigner. */
-const SIGNATURE_CAPACITY_BYTES = 8192;
-const HEX_SLOT_CAPACITY = SIGNATURE_CAPACITY_BYTES * 2;
 
 export interface IncrementalSignOptions {
   /** Zero-based page index for the (invisible — spike) signature field. */
@@ -134,25 +129,12 @@ export function assertClassicXref(bytes: Uint8Array, startxrefOffset: number): v
 }
 
 /**
- * Count embedded signatures: each pairs a `/Contents <…>` hex slot with a sig
- * dict. We count document-order hex `/Contents` slots, which is exact for files
- * this engine produces (one hex slot per signature).
+ * Count embedded signatures: a `/ByteRange […]` directly followed by its hex `/Contents`, the way this app writes both.
+ * The pair, because an annotation may carry its own text as a hex `/Contents`.
  */
 export function countSignatures(bytes: Uint8Array): number {
-  let from = 0;
-  let count = 0;
-  for (;;) {
-    let slot;
-    try {
-      slot = findContentsSlot(bytes.subarray(from));
-    } catch {
-      break; // findContentsSlot throws (by design, byteRange.ts:92) when no more
-      // hex /Contents slots remain — that IS the loop's terminating condition.
-    }
-    count++;
-    from += slot.close + 1;
-  }
-  return count;
+  const text = new TextDecoder('latin1').decode(bytes);
+  return text.match(/\/ByteRange\s*\[[\d\s]*\]\s*\/Contents\s*</g)?.length ?? 0;
 }
 
 /** One classic xref entry: a 20-byte `nnnnnnnnnn ggggg n\r\n` line. */
@@ -236,6 +218,7 @@ export async function addIncrementalSignature(
   const page = doc.getPage(opts.page);
   const signDate = new Date();
   const signerName = (opts.name ?? '').trim() || material.commonName;
+  const hexCapacity = await signatureHexCapacity(material);
 
   // ── New objects: signature dict + merged signature field/widget ───────────
   const byteRange = PDFArray.withContext(ctx);
@@ -248,7 +231,7 @@ export async function addIncrementalSignature(
     M: PDFString.of(formatPdfDate(signDate)),
   });
   sigDict.set(PDFName.of('ByteRange'), byteRange);
-  sigDict.set(PDFName.of('Contents'), PDFHexString.of('0'.repeat(HEX_SLOT_CAPACITY)));
+  sigDict.set(PDFName.of('Contents'), PDFHexString.of('0'.repeat(hexCapacity)));
   if (opts.reason?.trim()) sigDict.set(PDFName.of('Reason'), PDFHexString.fromText(opts.reason.trim()));
   if (signerName) sigDict.set(PDFName.of('Name'), PDFHexString.fromText(signerName));
   const sigRef = ctx.register(sigDict);
@@ -350,21 +333,15 @@ export async function addIncrementalSignature(
   draft.set(blobBytes, origLen);
 
   // Search ONLY the appended region so we never hit sig-1's filled /Contents.
-  const tail = draft.subarray(origLen);
-  let slotRel: ReturnType<typeof findContentsSlot>;
-  let brRel: ReturnType<typeof findByteRangeToken>;
-  try {
-    slotRel = findContentsSlot(tail);
-    brRel = findByteRangeToken(tail);
-  } catch (cause) {
-    throw new SignError('PLACEHOLDER_NOT_FOUND', 'Sig-2 placeholders not found in appended revision.', { cause });
+  const placeholder = findSignaturePlaceholder(draft.subarray(origLen), hexCapacity);
+  if (!placeholder) {
+    throw new SignError('PLACEHOLDER_NOT_FOUND', 'Sig-2 placeholders not found in appended revision.');
   }
-  const slot = { open: slotRel.open + origLen, close: slotRel.close + origLen, hexLength: slotRel.hexLength };
-  if (slot.hexLength !== HEX_SLOT_CAPACITY) {
-    throw new SignError('PLACEHOLDER_NOT_FOUND', `Unexpected sig-2 /Contents slot size (${slot.hexLength}).`);
-  }
-  const brStart = brRel.start + origLen;
-  const brEnd = brRel.end + origLen;
+  const slot = {
+    open: placeholder.slot.open + origLen, close: placeholder.slot.close + origLen, hexLength: placeholder.slot.hexLength,
+  };
+  const brStart = placeholder.byteRange.start + origLen;
+  const brEnd = placeholder.byteRange.end + origLen;
 
   // ── Compute ByteRange, overwrite placeholder, sign, splice ────────────────
   const range = computeByteRange(slot, draft.length);
@@ -378,7 +355,7 @@ export async function addIncrementalSignature(
   const span = collectSignedBytes(draft, range);
   const signedSpanSha256 = await sha256Hex(span);
   const cms = await buildDetachedCms(span, material);
-  const hex = signatureToPaddedHex(cms, HEX_SLOT_CAPACITY);
+  const hex = signatureToPaddedHex(cms, hexCapacity);
   overwriteAscii(draft, slot.open + 1, hex);
 
   return { bytes: draft, signedSpanSha256 };

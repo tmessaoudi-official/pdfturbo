@@ -99,6 +99,27 @@ describe('the slot the signature is written into', () => {
   });
 });
 
+describe('a document whose form or annotation list is an object of its own', () => {
+  it.each([true, false])('keeps every field and every annotation beside the signature (indirect: %s)', async (indirect) => {
+    const bytes = await sign(await blank((doc) => {
+      const page = doc.getPage(0);
+      doc.getForm().createTextField('kept').addToPage(page, { x: 20, y: 300, width: 100, height: 20 });
+      const name = (n: string) => PDFName.of(n);
+      const place = (dict: PDFDict, key: string) => {
+        const value = dict.lookup(name(key));
+        dict.set(name(key), indirect ? doc.context.register(value as PDFDict) : value as PDFDict);
+      };
+      place(doc.catalog.lookup(name('AcroForm'), PDFDict), 'Fields');
+      place(doc.catalog, 'AcroForm');
+      place(page.node, 'Annots');
+    }));
+    expect(await verifyAllSignatures(bytes)).toEqual(VALID);
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+    expect(doc.catalog.lookup(PDFName.of('AcroForm'), PDFDict).lookup(PDFName.of('Fields'), PDFArray).size()).toBe(2);
+    expect(doc.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).size()).toBe(2);
+  });
+});
+
 describe('a long certificate chain', () => {
   it('9 certificates of over 1.2 KB each sign, in both profiles', async () => {
     const ca = makeCert([{ name: 'commonName', value: 'Root' }], undefined, 1200);
