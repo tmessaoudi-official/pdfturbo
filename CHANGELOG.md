@@ -50,8 +50,10 @@ All notable changes to PDFturbo are documented here. This project follows
   without edits is identical to the original. The objects that cannot be edited there are now visible. The editor asks
   before it closes on unsaved changes, keys typed in it no longer reach the PDF behind it, find and replace is exact after a
   line break, and its PDF export no longer cuts off a table row taller than a page. A table, picture or linked paragraph
-  you delete, move, copy or paste is saved that way, in table cells and lists too, and text cut and pasted inside the
-  editor keeps its colour.
+  you delete, move, copy or paste is saved that way, in table cells and lists too; pasted quotations and code are saved as
+  paragraphs, and PNG and JPEG pictures inside pasted web content are saved (others are left out and you are told). Text
+  cut and pasted inside the editor keeps its colour and its phone or file links, and cells can be pasted next to
+  merged ones. The PDF made from a Word file now has its table of contents and the pictures in table cells.
 - **Editing text on the page** keeps the word in its place, at its size and colour, and the rest of its line and its
   columns too; a click opens the line you clicked; the text is shown with its real spaces, quotes and dashes; bold, italic,
   size, font and colour work during the edit, on a phone too; and the replacement box lands on the text on cropped and

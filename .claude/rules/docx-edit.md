@@ -154,7 +154,7 @@ field. It was removed by the "Export-PDF staleness FIXED" follow-up below, which
 each `DocImageBlock.image` directly so an in-session resize or delete shows immediately; that entry
 records the removal, and this earlier paragraph was simply never updated. [Found by the WS5 audit,
 2026-09-04 — the guard the claim describes has been guarding nothing.] **Ceiling:** per-column `w:tblGrid` widths (equal columns
-only), a rowspan cell straddling a page break, images nested in table cells / inline-with-text / non-PNG-JPEG,
+only), a rowspan cell straddling a page break, images inline-with-text / non-PNG-JPEG (those in table cells are drawn since 2026-12-22),
 per-run formatting beyond b/i/u/size/color/font-family, image positional drift after heavy editing (index-based),
 non-WinAnsi scripts → `?` (true face embedding is the future path); Approach B (docx-preview raster) remains the
 documented high-fidelity future alternative.
@@ -169,7 +169,7 @@ rule), confirming selectable text, reading order, French fidelity.
 (platform `DOMParser`; strips `mso-*` style decls, `<o:p>`/`<xml>`/`<style>`/`<meta>`/office-namespaced tags,
 BOTH conditional-comment forms — downlevel-hidden `<!--[if]…<![endif]-->` removed, downlevel-revealed
 `<![if]…<![endif]>` UNWRAPPED so list bullets survive — empty `MsoNormal` spacers, `file://`/src-less images;
-keeps `data:`/`http(s):` images) wired as the EditorView `transformPastedHTML` hook (`docxProseMirror.ts`); the
+keeps PNG/JPEG `data:` images, drops the others since 2026-12-22) wired as the EditorView `transformPastedHTML` hook (`docxProseMirror.ts`); the
 default DOMParser then parses through the EXISTING schema parseDOM (b/i/u/font/size/H1–6/lists/links) — NO new
 schema, NO new dep, NO new flag (rides `VITE_FEATURE_DOCX_EDIT`). Ctrl+Shift+V arms a one-shot `_plainPasteArmed`
 flag (keydown on `view.dom`) → `handlePaste` does `tr.insertText` (NOT `view.pasteText` — pasteText builds a
@@ -260,7 +260,7 @@ it persists on save; true delete is Phase-2 C2). `parseContainerBlocks` emits `D
 read-only `extractDocImages` channel — indices align: both walk `body` children filtering `w:p`/`w:tbl` in order).
 `docxSchema` gains read-only atom nodes `docx_image` (renders the real PNG/JPEG via a `data:` URI) + `docx_link`
 (shows link text); the PM bridge maps `DocImageBlock`↔atom (`imageBlockToNode`/`emitBlockTo`). `docxToPdf` SKIPS
-image blocks in its text-flow loops (the image is drawn via its own `imagesByBlock` channel [2026-09-28: removed by `539f308` — see below] — never as a
+image (not link, since 2026-12-22) blocks in its text-flow loops (the image is drawn via its own `imagesByBlock` channel [2026-09-28: removed by `539f308` — see below] — never as a
 paragraph). **Byte-identical when no drawing/hyperlink present** (the boundary set is then just tables, as before
 — guarded by a no-regression control test). `parseDocModel`'s `paragraphs` view excludes image blocks too
 (`!isDocTable && !isDocImageBlock`). **Ceiling (Phase 1):** a paragraph mixing flowing text + an inline
@@ -411,7 +411,7 @@ vanishes from the model), the pasted copy re-mints → move-via-clipboard (old m
 C2 delete). The shared image primitives (`sniffImageMime`/`imgBytesToB64`/`imageDimsPt` + the PT consts)
 were LIFTED from `docxToolbar.ts` into `docxImagePaste.ts` (toolbar now imports them — behavior-identical,
 the 📷 Insert button unchanged). No new dep, no `SCHEMA_VERSION` bump, rides `VITE_FEATURE_DOCX_EDIT`.
-**Ceiling:** `http(s)` `<img src>` from web HTML (CORS — can't read the bytes client-side, never matched);
+**Ceiling:** `http(s)` `<img src>` from web HTML (CORS — can't read the bytes client-side; left out with a message since 2026-12-22);
 GIF/SVG/WebP (only PNG/JPEG minted, matches the slice-1 sniff); **~~orphaned-media GC after a cut
 (no part GC in v1)~~ — CLOSED 2026-09-04**, `gcOrphanMediaParts` runs on every editor save and
 collects the cut orphan along with every other unreferenced `word/media` part; mixed text+image HTML fragments (an embedded image embeds only if it is a `data:`-uri
@@ -499,5 +499,26 @@ Live eyes-on: `qa-shots/b-drag/{dragging,drop-indicator}.png`.
 - Picture identity: a body picture by anchorId, a cell picture by src. New pictures are written by the block pass (newPicture), in the body, a cell or a list. extractDocImages also walks table cells and returns src; mountDocxEditor merges by src, not by block index.
 - docx_image carries data-docx-size, because the paste cleaner drops the style; without it a pasted copy is saved with wp:extent 0 0. Coloured text carries data-docx-color. Do not use data-pm-slice to recognise our own content: other ProseMirror sites emit it.
 - A link paragraph is shown with all its words. A kept object without words is shown as a sign.
-- Limits: a picture in a cell is not drawn in the PDF export (counted in the skipped-pictures warning); deleting a picture paragraph also deletes text in that paragraph that the editor did not show.
+- Limit: deleting a picture paragraph also deletes text in that paragraph that the editor did not show.
 - Guards: tests/docx/docxSaveSeen.test.ts, tests/browser/docx-save-seen.browser.test.ts.
+- Cells pasted into a table go through `docxTablePaste.pasteCells`, never prosemirror-tables' own handler: in 1.8.5
+  `isolateHorizontal` inserts at `positionAt(...)` WITHOUT the table start, so a paste crossing a vertically merged cell
+  throws ("Not a table node", "No table found") or, when the table stands first in the document, moves a row silently.
+  Its final CellSelection also throws when the bottom-right pasted cell is merged. Guard: tests/docx/docxTablePaste.test.ts
+  (3,000 random pastes against a grid oracle). Re-check when prosemirror-tables is upgraded (pinned 1.8.5, the latest).
+- Adjacent `w:tbl` are one table to Word. `SavePass.partTables` puts a `w:p` between two tables that were not in the same
+  unbroken row of tables in the file (`tableRows`, read before anything moves; range ends between them do not count).
+- A pasted link keeps an address of another scheme (tel:, file:, sms:, custom) only when the pasted text names a source run
+  (`data-docx-run`) AND that run has exactly that address in the OPEN document (`linkedRuns`). The mark alone proves
+  nothing; a forged one can only name an address the document already holds. javascript:, data:, vbscript: never pass,
+  own content included.
+- Pictures in pasted HTML: `wordPaste._keepPicture` turns a PNG/JPEG data: URL into a docx_image (size from the img's
+  width/height, else from the file header, upright) and drops the rest, with `docxEditor.pastePicturesSkipped`. The size
+  ceiling is for foreign pictures only. The schema has no basic `image` node: showing a remote one requests it, and only
+  the page's CSP (`img-src 'self' data: blob:`) stopped that.
+- The schema must hold no block the save cannot write: `blockquote`, `code_block`, `horizontal_rule`, `image` are removed.
+- docxToPdf: pictures are embedded up front (`embedPictures`), because cells are laid out synchronously. In a table strip a
+  text line is never cut, a picture only when no height is free of one (then clipped and drawn on both pages).
+  A link paragraph is drawn as its words, unstyled, and does not break the list count.
+- Open: a paragraph holding a picture AND words (or two pictures) shows and exports only its first picture.
+- Guards: tests/docx/docxTablePaste.test.ts, tests/docx/docxSaveSeen.test.ts, tests/browser/docx-to-pdf.browser.test.ts.

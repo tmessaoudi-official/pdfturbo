@@ -162,6 +162,11 @@ under storage pressure; no claim is made here about any other browser's rule.
   export draws it last, so it crosses a picture or a filled shape there. [Verified: the same page driven through the
   built app, editor and saved PDF side by side.] Which of the two is right is the developer's decision.
 
+### Word editor: a paragraph that mixes a picture with words (2026-12-22)
+
+- The editor and its PDF export show only the first picture of a paragraph that also holds words or a second picture. The
+  saved Word file keeps the whole paragraph as long as you do not delete it. [Found while fixing the PDF export; not fixed.]
+
 ### Pages whose own content is broken
 
 - An overlay (highlight, text, watermark, typed value, flattened note) added to a page that leaves a state open, or
@@ -650,9 +655,9 @@ landed rather than a bare "todo". Full lens reports: `var/claude/ws5/` (gitignor
   (`toolbar.recentFiles`, `toast.recentFileUnavailable`) and `toolbar.sanitizeTitle` — plus the two
   UNRECONCILED marker sets (`formatting.*` Slice 2, `modal.signers.*`) were **CLOSED BY DEVELOPER
   RULING on 2026-09-13** ("consider the arabic review done"). That is a ruling, not a second native
-  read, and it is recorded as one. **200 values are pending** (counted against `ar.json` by script on 2026-12-22: 72
-  before, 128 since) — the phone layout's 108 `phone.*` keys and `toolbar.install` (2026-12), the nineteen of the
-  whole-app audit (2026-12-22: `docxEditor.confirmClose`/`image`/`keptObject`, `docxToolbar.blockType`,
+  read, and it is recorded as one. **201 values are pending** (counted against `ar.json` by script on 2026-12-22: 72
+  before, 129 since) — the phone layout's 108 `phone.*` keys and `toolbar.install` (2026-12), the twenty of the
+  whole-app audit (2026-12-22: `docxEditor.confirmClose`/`image`/`keptObject`/`pastePicturesSkipped`, `docxToolbar.blockType`,
   `findbar.keepHighlightTitle`/`replaceAllTitle`, `sign.error.LOCK_ACTIVE`/`UNSUPPORTED_KEY`, `toast.charsNotDrawn`,
   `docxExported`, `extractUnreadable`, `imageExported`, `mdExported`, `ocrPageChanged`, `redactionNotCovered`, `sessionNeedsPassword`,
   `unsupportedFields_one`/`_other`, `toolbar.exportTableTitle`), the 41 phone-signature-pad keys (`pad.*` 19, `modal.signature.*` 22 — the pad page f251f30, Sign on phone + Import image 16906ff, Scan 3cd3054, the pad's ink controls (7b, `pad.color`/`width`/`widthDown`/`widthUp`), the full-screen controls (row 11, `pad.fullscreen`/`exitFullscreen`/`rotateHint`), the flattened-image refusal (7b W22-F, `modal.signature.importError.flattened`); 2026-11-10/12, all new, session-written), then `toolbar.addTextTitle`, `toolbar.signersTitle`, `formatting.fontSizeDownTitle`, `toolbar.ocrTitle`, `toolbar.signCertTitle`, `formatting.fontSizeUpTitle`, `toolbar.editTextTitle`, `toolbar.exportDocxTitle`, `toolbar.exportMdTitle`, `formatting.superscript`, `formatting.subscript`, `formatting.bulletList` and `formatting.numberedList` (re-worded so the accessible name starts with the visible text, WCAG 2.5.3, axe-core 4.14 on 2026-11-10) and `toolbar.langAria` (new, same change), `toast.trueEditDecorationSkipped` and `toast.trueEditFontSubstitutedDecorationSkipped` (new, milestone 2), `toast.exportResourcesUnreadable` (new, SEC-1,

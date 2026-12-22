@@ -20,6 +20,7 @@ three-lens panel on a frozen commit (cap 5 rounds), and the developer's answers 
 - [2026-12-22 00:27] ASSUMED (review): The push hook takes the installed Node 26 when the shell's node is older, or refuses - basis: engines says >=26 and the suite hangs on 22. Alternatives: none that runs the gate.
 - [2026-12-22 02:39] ASSUMED (review): the watermark keeps its two stacking orders (under pictures in the editor, over them in the PDF) — because the editor order was chosen in 2026-06 and no rule or test decides it; advisor() agreed to leave both. Alternatives: draw it over everything in the editor, or under what you add in the export
 - [2026-12-22 02:53] ASSUMED (review): panel round 1 runs on ac69d90 with four opus reviewers (the correctness lens split in two, exports and editing) — because the diff is 8,000 source lines, too much for one reader, and the last Word fixes touch only src/docx and join round 2; source: the project's certification schedule and the reviewer default. Alternatives: one reviewer per lens, or waiting for the Word fixes
+- [2026-12-22 02:56] ASSUMED (review): quotations and code pasted into the Word editor are saved as plain paragraphs (flowdocx-14) — because their text was silently lost on save, and this is the smallest form that keeps it; easy to change later. Alternatives: write real Quote and Code styles, or refuse them on paste
 
 ## Formal Plan
 
@@ -61,7 +62,7 @@ three-lens panel on a frozen commit (cap 5 rounds), and the developer's answers 
 | flowdocx-11 | P1 | PDF to Word/Markdown/text renumbers numbered headings and list items to 1 | `src/utils/flowDoc.ts` | 5/5 | fixed |
 | flowdocx-12 | P1 | Tagged PDF export silently drops table captions, tables nested in cells, and tagged text directly under TOC or Div | `src/utils/flowDoc.ts` | 5/5 | fixed |
 | flowdocx-13 | P1 | XLSX export declares a wrong content type for the worksheet part | `src/export/xlsxWriter.ts` | 5/5 | fixed |
-| flowdocx-14 | P1 | Pasted quotes and code blocks appear in the DOCX editor but are dropped on save and PDF export | `src/docx/docxProseMirror.ts` | 5/5 | ask |
+| flowdocx-14 | P1 | Pasted quotes and code blocks appear in the DOCX editor but are dropped on save and PDF export | `src/docx/docxProseMirror.ts` | 5/5 | fixed (kept as plain paragraphs; review) |
 | flowdocx-5 | P1 | Inserting or deleting one paragraph in a .docx shifts alignment, styles and section breaks onto the wrong paragraphs | `src/docx/docModel.ts` | 5/5 | fixed |
 | flowdocx-6 | P1 | Adding a paragraph to a .docx writes it after the body's final w:sectPr, producing schema-invalid WordprocessingML | `src/docx/docModel.ts` | 5/5 | fixed |
 | flowdocx-7 | P1 | Saving a .docx with lists rewrites numbering: letter and roman lists become bullets, separate lists merge, sub-levels flatten, numbered headings lose their style | `src/docx/docModel.ts` | 5/5 | fixed |
