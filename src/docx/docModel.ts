@@ -6,29 +6,23 @@
  * modeled and therefore passes through verbatim on save (the #1a guarantee). The
  * editor saves via applyParagraphRuns (per-run bold/italic preserved); the older
  * text-level applyParagraphTexts is retained for callers that only carry plain text.
+ *
+ * Every block carries `src`, the identity of its source element (docInline's SourceIndex). The save
+ * compares each block with what it was at open and writes ONLY what the user changed: an untouched
+ * paragraph, row or cell is not rewritten at all, and a document with no change comes back as the very
+ * same string. A model built by hand has no `src`; it is matched to the document by position.
  */
+import {
+  W_NS, SourceIndex, InlineWriter, childEl, hyperlinkRelId, isRangeEnd, ownAtoms, readInline, sameRuns, type DocRun,
+} from './docInline';
 
-const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+export type { DocRun } from './docInline';
+
 const WP_NS = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
 const DML_NS = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const PIC_NS = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
 const REL_R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
-export interface DocRun {
-  text: string;
-  bold?: boolean;
-  italic?: boolean;
-  underline?: boolean;
-  /** Run font family (w:rFonts@w:ascii). */
-  fontFamily?: string;
-  /** Run font size in POINTS (w:sz is half-points: written as pt*2). */
-  fontSize?: number;
-  /** Run color as a #rrggbb hex string (w:color@w:val, which stores RRGGBB without '#'). */
-  color?: string;
-  /** External hyperlink target (http/https/mailto). Maps to the PM `link` mark; on save,
-   * consecutive runs sharing a linkUrl are wrapped in one `w:hyperlink` (C3). */
-  linkUrl?: string;
-}
 export interface DocParagraph {
   /** Discriminates DocBlock; optional (absent ⇒ paragraph) to keep existing literals valid. */
   kind?: 'paragraph';
@@ -37,16 +31,23 @@ export interface DocParagraph {
   heading?: 1 | 2 | 3;
   /** List membership (w:numPr): ordered=decimal vs bullet; level = w:ilvl. */
   list?: { ordered: boolean; level: number };
+  /** Identity of the source `w:p`. Two paragraphs share it after a split or a copy. */
+  src?: string;
 }
 export interface DocCell {
   blocks: DocBlock[];                                   // recursive → nested tables
+  /** Identity of the source `w:tc`. */
+  src?: string;
+  /** Not a real cell: the grid columns an indented row skips (w:gridBefore / w:gridAfter), kept in the
+   * model so every row covers the whole grid. Written back as the row property, never as a `w:tc`. */
+  pad?: boolean;
   /** Horizontal merge span (OOXML w:gridSpan ↔ PM colspan). Absent/1 = no h-merge. */
   colspan?: number;
   /** Vertical merge span (OOXML w:vMerge restart run ↔ PM rowspan). Absent/1 = no v-merge. */
   rowspan?: number;
 }
-export interface DocRow { cells: DocCell[]; }
-export interface DocTable { kind: 'table'; rows: DocRow[]; }
+export interface DocRow { cells: DocCell[]; src?: string; }
+export interface DocTable { kind: 'table'; rows: DocRow[]; src?: string; }
 /**
  * An OPAQUE anchor block (third DocBlock variant, sibling of DocTable): a top-level
  * `w:p` that contains a `w:drawing` or a `w:hyperlink`. It carries ONLY display data
@@ -60,6 +61,8 @@ export interface DocImageBlock {
   /** 0-based index among TOP-LEVEL drawing anchors (w:p with w:drawing), in document order.
    * Stamped at parse; absent for hyperlink anchors and cell-nested anchors. C2 image-edit identity. */
   anchorId?: number;
+  /** Identity of the source `w:p`. */
+  src?: string;
 }
 export type DocBlock = DocParagraph | DocTable | DocImageBlock;
 export interface DocModel {
@@ -79,7 +82,8 @@ export function isDocImageBlock(b: DocBlock): b is DocImageBlock {
   return (b as DocImageBlock).kind === 'image';
 }
 
-/** Resolved style/numbering ids for writing paragraph-level props (from opcParts). */
+/** Resolved style/numbering ids for writing paragraph-level props (from opcParts). Read only when a
+ * paragraph actually needs one, so the editor passes getters that inject a part on first use. */
 export interface DocApplyIds {
   heading: { 1: string; 2: string; 3: string };
   bulletNumId: number;
@@ -90,29 +94,11 @@ export interface DocApplyIds {
 }
 
 /** numId → list format, used to resolve a paragraph's `ordered` on read. */
-export type NumberingMap = Map<number, 'bullet' | 'decimal' | 'other'>;
+export type NumberingMap = Map<number, 'bullet' | 'decimal' | 'other' | 'none'>;
 
-/** Run-property (CT_RPr / EG_RPrBase) child order per ECMA-376 — used to keep
- * rebuilt `w:rPr` spec-valid. Unknown tags sort after all known ones (stable). */
-const RPR_ORDER = [
-  'w:rStyle', 'w:rFonts', 'w:b', 'w:bCs', 'w:i', 'w:iCs', 'w:caps', 'w:smallCaps',
-  'w:strike', 'w:dstrike', 'w:outline', 'w:shadow', 'w:emboss', 'w:imprint',
-  'w:noProof', 'w:snapToGrid', 'w:vanish', 'w:webHidden', 'w:color', 'w:spacing',
-  'w:w', 'w:kern', 'w:position', 'w:sz', 'w:szCs', 'w:highlight', 'w:u', 'w:effect',
-  'w:bdr', 'w:shd', 'w:fitText', 'w:vertAlign', 'w:rtl', 'w:cs', 'w:em', 'w:lang',
-  'w:eastAsianLayout', 'w:specVanish', 'w:oMath',
-];
-function rPrOrderIndex(tag: string): number {
-  const i = RPR_ORDER.indexOf(tag);
-  return i < 0 ? RPR_ORDER.length : i;
-}
-/** Reorder a `w:rPr`'s children into canonical CT_RPr order (stable). */
-function sortRPrChildren(rPr: Element): void {
-  const kids = Array.from(rPr.children);
-  kids
-    .map((el, idx) => ({ el, idx, ord: rPrOrderIndex(el.tagName) }))
-    .sort((a, b) => a.ord - b.ord || a.idx - b.idx)
-    .forEach(({ el }) => rPr.appendChild(el)); // appendChild moves it to the end → final order
+/** Direct children of `el` with the given tag, in order. */
+function childEls(el: Element, tag: string): Element[] {
+  return Array.from(el.children).filter(c => c.tagName === tag);
 }
 
 /** Direct-child `w:p` elements of `w:body` (NOT paragraphs nested inside tables). */
@@ -122,84 +108,26 @@ function topLevelParagraphs(dom: Document): Element[] {
   return Array.from(body.children).filter(el => el.tagName === 'w:p');
 }
 
-/** Direct child of `el` with the given tag (not a deep descendant). */
-function childEl(el: Element | undefined, tag: string): Element | undefined {
-  if (!el) return undefined;
-  for (let i = 0; i < el.children.length; i++) if (el.children[i].tagName === tag) return el.children[i];
-  return undefined;
-}
-const OFF_VALS = new Set(['false', '0', 'none', 'off']);
-/** A boolean toggle child (w:b/w:i/w:u): on unless explicitly w:val="false|0|none|off". */
-function toggleOn(rPr: Element | undefined, tag: string): boolean {
-  const el = childEl(rPr, tag);
-  if (!el) return false;
-  const v = el.getAttribute('w:val');
-  return v === null || !OFF_VALS.has(v.toLowerCase());
+/** What reading the document needs besides the element itself. */
+interface ReadCtx { ix: SourceIndex; numberingMap?: NumberingMap; linkMap?: Map<string, string> }
+
+/** The heading level (1–6) a paragraph style id names, or 0. */
+function headingOfStyle(styleId: string): number {
+  return Number(/heading\s*-?\s*([1-6])/i.exec(styleId)?.[1] ?? 0);
 }
 
-/** Parse a single `w:r` element into a DocRun (or null when it has no text), optionally
- * tagging it with an external hyperlink target. */
-function parseRunEl(r: Element, linkUrl?: string): DocRun | null {
-  const ts = r.getElementsByTagName('w:t');
-  let text = '';
-  for (let j = 0; j < ts.length; j++) text += ts[j].textContent ?? '';
-  if (!text) return null;
-  const rPr = childEl(r, 'w:rPr');
-  const fonts = childEl(rPr, 'w:rFonts');
-  const sz = childEl(rPr, 'w:sz');
-  const szVal = sz ? Number(sz.getAttribute('w:val')) : NaN;
-  const family = fonts?.getAttribute('w:ascii') ?? fonts?.getAttribute('w:hAnsi') ?? undefined;
-  const colorVal = childEl(rPr, 'w:color')?.getAttribute('w:val') ?? '';
-  const color = /^[0-9a-f]{6}$/i.test(colorVal) ? `#${colorVal.toLowerCase()}` : undefined;
-  return {
-    text,
-    bold: toggleOn(rPr, 'w:b') || undefined,
-    italic: toggleOn(rPr, 'w:i') || undefined,
-    underline: toggleOn(rPr, 'w:u') || undefined,
-    fontFamily: family || undefined,
-    fontSize: Number.isFinite(szVal) && szVal > 0 ? szVal / 2 : undefined,
-    color,
-    linkUrl: linkUrl || undefined,
-  };
-}
-
-/** The `r:id` of a `w:hyperlink` (external relationship), or null for an internal-anchor link. */
-function hyperlinkRelId(hl: Element): string | null {
-  return hl.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id')
-    ?? hl.getAttribute('r:id');
-}
-
-/** Parse one `w:p` element into a DocParagraph (runs + heading/list). Walks DIRECT children in
- * order so an external `w:hyperlink`'s runs are read ONCE and tagged with the resolved URL. */
-function parseParagraph(p: Element, numberingMap?: NumberingMap, linkMap?: Map<string, string>): DocParagraph {
-  const runs: DocRun[] = [];
-  for (const child of Array.from(p.children)) {
-    if (child.tagName === 'w:r') {
-      const run = parseRunEl(child);
-      if (run) runs.push(run);
-    } else if (child.tagName === 'w:hyperlink') {
-      const url = (() => { const id = hyperlinkRelId(child); return id ? linkMap?.get(id) : undefined; })();
-      for (const r of Array.from(child.children)) {
-        if (r.tagName !== 'w:r') continue;
-        const run = parseRunEl(r, url);
-        if (run) runs.push(run);
-      }
-    }
-  }
-  const para: DocParagraph = { runs };
+/** Parse one `w:p` element into a DocParagraph (runs + heading/list). */
+function parseParagraph(p: Element, cx: ReadCtx): DocParagraph {
+  const para: DocParagraph = { runs: readInline(cx.ix, p, cx.linkMap), src: cx.ix.idOf(p) };
   const pPr = childEl(p, 'w:pPr');
-  const styleVal = childEl(pPr, 'w:pStyle')?.getAttribute('w:val') ?? '';
-  const hMatch = /heading\s*-?\s*([1-6])/i.exec(styleVal) || /^Heading([1-6])$/.exec(styleVal);
-  if (hMatch) {
-    const lvl = Number(hMatch[1]);
-    if (lvl >= 1 && lvl <= 3) para.heading = lvl as 1 | 2 | 3;
-  }
+  const lvl = headingOfStyle(childEl(pPr, 'w:pStyle')?.getAttribute('w:val') ?? '');
+  if (lvl >= 1 && lvl <= 3) para.heading = lvl as 1 | 2 | 3;
   const numPr = childEl(pPr, 'w:numPr');
-  const numIdEl = childEl(numPr, 'w:numId');
-  if (numIdEl) {
-    const numId = Number(numIdEl.getAttribute('w:val'));
+  const numId = Number(childEl(numPr, 'w:numId')?.getAttribute('w:val') ?? '0');
+  if (numId !== 0) { // numId 0 switches the numbering of the style OFF: not a list
     const ilvl = Number(childEl(numPr, 'w:ilvl')?.getAttribute('w:val') ?? '0');
-    para.list = { ordered: numberingMap?.get(numId) === 'decimal', level: Number.isFinite(ilvl) ? ilvl : 0 };
+    const format = cx.numberingMap?.get(numId); // 'other' = letters, roman numerals, …: a numbered list too
+    para.list = { ordered: format === 'decimal' || format === 'other', level: Number.isFinite(ilvl) ? ilvl : 0 };
   }
   return para;
 }
@@ -225,8 +153,8 @@ export function isAnchorParagraphEl(p: Element): boolean {
 
 /** Build the display-only DocImageBlock for an anchor `w:p` (image bytes are merged later
  * by the caller via the extractDocImages channel; hyperlink text is read here directly). */
-function parseAnchorBlock(p: Element): DocImageBlock {
-  const block: DocImageBlock = { kind: 'image' };
+function parseAnchorBlock(p: Element, cx: ReadCtx): DocImageBlock {
+  const block: DocImageBlock = { kind: 'image', src: cx.ix.idOf(p) };
   if (p.getElementsByTagName('w:drawing').length === 0) {
     const hls = p.getElementsByTagName('w:hyperlink');
     if (hls.length > 0) {
@@ -242,17 +170,17 @@ function parseAnchorBlock(p: Element): DocImageBlock {
 /** Parse the ordered w:p / w:tbl children of a container (body or cell) into DocBlocks.
  * `stampAnchorIds` (body level only) numbers top-level drawing anchors so the C2 save pre-pass can
  * map an edited image block back to its source w:p; cell parsing leaves it false (cell images opaque). */
-function parseContainerBlocks(container: Element, numberingMap?: NumberingMap, linkMap?: Map<string, string>, stampAnchorIds = false): DocBlock[] {
+function parseContainerBlocks(container: Element, cx: ReadCtx, stampAnchorIds = false): DocBlock[] {
   const out: DocBlock[] = [];
   let drawingCount = 0;
   for (const el of Array.from(container.children)) {
     if (el.tagName === 'w:p') {
       if (isAnchorParagraphEl(el)) {
-        const blk = parseAnchorBlock(el);
+        const blk = parseAnchorBlock(el, cx);
         if (stampAnchorIds && el.getElementsByTagName('w:drawing').length > 0) blk.anchorId = drawingCount++;
         out.push(blk);
-      } else out.push(parseParagraph(el, numberingMap, linkMap));
-    } else if (el.tagName === 'w:tbl') out.push(parseTable(el, numberingMap, linkMap));
+      } else out.push(parseParagraph(el, cx));
+    } else if (el.tagName === 'w:tbl') out.push(parseTable(el, cx));
   }
   return out;
 }
@@ -268,38 +196,53 @@ function cellVMerge(tc: Element): 'restart' | 'continue' | null {
   return el.getAttribute('w:val') === 'restart' ? 'restart' : 'continue';
 }
 
+/** Grid columns a row skips before (`w:gridBefore`) or after (`w:gridAfter`) its cells. */
+function rowGridSkip(tr: Element, tag: 'w:gridBefore' | 'w:gridAfter'): number {
+  const v = Number(childEl(childEl(tr, 'w:trPr'), tag)?.getAttribute('w:val') ?? '0');
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+const padCell = (span: number): DocCell => ({ pad: true, blocks: [{ runs: [] }], ...(span > 1 ? { colspan: span } : {}) });
+
+/** One `w:tc` with the grid column it starts at. */
+interface GridCell { tc: Element; col: number; span: number; vMerge: 'restart' | 'continue' | null }
+function rowGridCells(tr: Element): GridCell[] {
+  let col = rowGridSkip(tr, 'w:gridBefore');
+  return childEls(tr, 'w:tc').map(tc => {
+    const cell = { tc, col, span: cellGridSpan(tc), vMerge: cellVMerge(tc) };
+    col += cell.span;
+    return cell;
+  });
+}
+
 /**
  * Parse a w:tbl into a DocTable in the PM shape: w:gridSpan → DocCell.colspan,
  * a w:vMerge restart+continue run → rowspan on the restart cell with the continuation
  * placeholders DROPPED (covered grid positions are simply absent, matching
- * prosemirror-tables). Cells tile the grid left-to-right; colCursor sums gridSpans so a
- * 'continue' is matched to the restart open at the same start column.
+ * prosemirror-tables). Cells tile the grid left-to-right from the row's w:gridBefore; a
+ * 'continue' is matched to the restart open at the same start column. A 'continue' that
+ * matches none stays a cell of its own.
  */
-function parseTable(tbl: Element, numberingMap?: NumberingMap, linkMap?: Map<string, string>): DocTable {
+function parseTable(tbl: Element, cx: ReadCtx): DocTable {
   const rows: DocRow[] = [];
   const openRestart = new Map<number, DocCell>(); // startCol → the restart cell to grow
-  for (const tr of Array.from(tbl.children).filter(c => c.tagName === 'w:tr')) {
+  for (const tr of childEls(tbl, 'w:tr')) {
     const cells: DocCell[] = [];
-    let colCursor = 0;
-    for (const tc of Array.from(tr.children).filter(c => c.tagName === 'w:tc')) {
-      const span = cellGridSpan(tc);
-      const vm = cellVMerge(tc);
-      const startCol = colCursor;
-      if (vm === 'continue' && openRestart.has(startCol)) {
-        const rc = openRestart.get(startCol);
-        if (rc) rc.rowspan = (rc.rowspan ?? 1) + 1; // absorb the placeholder → grow the restart
-      } else {
-        const cell: DocCell = { blocks: parseContainerBlocks(tc, numberingMap, linkMap) };
-        if (span > 1) cell.colspan = span;
-        if (vm === 'restart') { cell.rowspan = 1; openRestart.set(startCol, cell); }
-        else openRestart.delete(startCol); // a normal cell here ends any open v-merge
-        cells.push(cell);
-      }
-      colCursor += span;
+    const before = rowGridSkip(tr, 'w:gridBefore');
+    const after = rowGridSkip(tr, 'w:gridAfter');
+    if (before > 0) cells.push(padCell(before));
+    for (const { tc, col, span, vMerge } of rowGridCells(tr)) {
+      const restart = vMerge === 'continue' ? openRestart.get(col) : undefined;
+      if (restart) { restart.rowspan = (restart.rowspan ?? 1) + 1; continue; } // absorb the placeholder
+      const cell: DocCell = { blocks: parseContainerBlocks(tc, cx), src: cx.ix.idOf(tc) };
+      if (span > 1) cell.colspan = span;
+      if (vMerge === 'restart') { cell.rowspan = 1; openRestart.set(col, cell); }
+      else openRestart.delete(col); // a normal cell here ends any open v-merge
+      cells.push(cell);
     }
-    rows.push({ cells });
+    if (after > 0) cells.push(padCell(after));
+    rows.push({ cells, src: cx.ix.idOf(tr) });
   }
-  return { kind: 'table', rows };
+  return { kind: 'table', rows, src: cx.ix.idOf(tbl) };
 }
 
 /** Parse the main document XML into the editable top-level-paragraph model.
@@ -309,7 +252,8 @@ export function parseDocModel(documentXml: string, numberingMap?: NumberingMap, 
   const dom = new DOMParser().parseFromString(documentXml, 'application/xml');
   if (dom.getElementsByTagName('parsererror').length > 0) throw new Error('document.xml not well-formed');
   const body = dom.getElementsByTagName('w:body')[0];
-  const blocks: DocBlock[] = body ? parseContainerBlocks(body, numberingMap, linkMap, true) : [];
+  const cx: ReadCtx = { ix: new SourceIndex(dom, documentXml), numberingMap, linkMap };
+  const blocks: DocBlock[] = body ? parseContainerBlocks(body, cx, true) : [];
   const paragraphs = blocks.filter((b): b is DocParagraph => !isDocTable(b) && !isDocImageBlock(b));
   return { blocks, paragraphs };
 }
@@ -369,61 +313,25 @@ export function applyParagraphTexts(documentXml: string, texts: string[]): strin
   return new XMLSerializer().serializeToString(dom);
 }
 
-/** Tags managed by the model run — stripped before re-adding so we never duplicate. */
+/** Tags managed by the model run — dropped from a template so they are never applied by accident. */
 const MANAGED_RPR = new Set(['w:b', 'w:i', 'w:u', 'w:rFonts', 'w:sz', 'w:szCs', 'w:color']);
 
-/**
- * Build a `w:r` for one model run: clone the paragraph's BASE `w:rPr` (so unmodeled
- * properties — color, spacing, … — survive), strip the model-managed toggles, then
- * set bold/italic/underline/font/size per the model run, re-sorted into canonical
- * CT_RPr order. The `w:rPr` is attached only when non-empty.
- */
-function buildRun(dom: Document, baseRPr: Element | undefined, run: DocRun): Element {
-  const r = dom.createElementNS(W_NS, 'w:r');
-  const rPr = baseRPr ? (baseRPr.cloneNode(true) as Element) : dom.createElementNS(W_NS, 'w:rPr');
-  Array.from(rPr.children)
-    .filter(c => MANAGED_RPR.has(c.tagName))
-    .forEach(c => c.remove());
-  if (run.fontFamily) {
-    const f = dom.createElementNS(W_NS, 'w:rFonts');
-    f.setAttribute('w:ascii', run.fontFamily);
-    f.setAttribute('w:hAnsi', run.fontFamily);
-    f.setAttribute('w:cs', run.fontFamily);
-    rPr.appendChild(f);
-  }
-  if (run.bold) rPr.appendChild(dom.createElementNS(W_NS, 'w:b'));
-  if (run.italic) rPr.appendChild(dom.createElementNS(W_NS, 'w:i'));
-  if (run.color) {
-    const hex = /^#?([0-9a-f]{6})$/i.exec(run.color.trim());
-    if (hex) {
-      const col = dom.createElementNS(W_NS, 'w:color');
-      col.setAttribute('w:val', hex[1].toLowerCase());
-      rPr.appendChild(col);
-    }
-  }
-  if (run.underline) {
-    const u = dom.createElementNS(W_NS, 'w:u');
-    u.setAttribute('w:val', 'single');
-    rPr.appendChild(u);
-  }
-  if (run.fontSize && run.fontSize > 0) {
-    const hp = String(Math.round(run.fontSize * 2)); // points → half-points
-    const sz = dom.createElementNS(W_NS, 'w:sz');
-    sz.setAttribute('w:val', hp);
-    const szCs = dom.createElementNS(W_NS, 'w:szCs');
-    szCs.setAttribute('w:val', hp);
-    rPr.appendChild(sz);
-    rPr.appendChild(szCs);
-  }
-  if (rPr.children.length > 0) {
-    sortRPrChildren(rPr);
-    r.appendChild(rPr);
-  }
-  const t = dom.createElementNS(W_NS, 'w:t');
-  t.setAttribute('xml:space', 'preserve');
-  t.textContent = run.text;
-  r.appendChild(t);
-  return r;
+/** Paragraph-property (CT_PPr) child order per ECMA-376. */
+const PPR_ORDER = [
+  'w:pStyle', 'w:keepNext', 'w:keepLines', 'w:pageBreakBefore', 'w:framePr', 'w:widowControl', 'w:numPr',
+  'w:suppressLineNumbers', 'w:pBdr', 'w:shd', 'w:tabs', 'w:suppressAutoHyphens', 'w:kinsoku', 'w:wordWrap',
+  'w:overflowPunct', 'w:topLinePunct', 'w:autoSpaceDE', 'w:autoSpaceDN', 'w:bidi', 'w:adjustRightInd',
+  'w:snapToGrid', 'w:spacing', 'w:ind', 'w:contextualSpacing', 'w:mirrorIndents', 'w:suppressOverlap', 'w:jc',
+  'w:textDirection', 'w:textAlignment', 'w:textboxTightWrap', 'w:outlineLvl', 'w:divId', 'w:cnfStyle', 'w:rPr',
+  'w:sectPr', 'w:pPrChange',
+];
+/** Cell-property (CT_TcPr) children that come before w:gridSpan / w:vMerge. */
+const TCPR_ORDER = ['w:cnfStyle', 'w:tcW', 'w:gridSpan', 'w:hMerge', 'w:vMerge'];
+/** Insert `el` into `parent` at its place in the schema order (unknown children sort last). */
+function insertInOrder(parent: Element, el: Element, order: string[]): void {
+  const at = order.indexOf(el.tagName);
+  const next = Array.from(parent.children).find(c => { const i = order.indexOf(c.tagName); return i < 0 || i > at; });
+  parent.insertBefore(el, next ?? null);
 }
 
 /** Get the paragraph's `w:pPr`, creating it as the FIRST child of `w:p` if absent
@@ -435,93 +343,104 @@ function ensurePPr(dom: Document, p: Element): Element {
   p.insertBefore(pPr, p.firstChild);
   return pPr;
 }
+const sectPrOf = (p: Element): Element | undefined => childEl(childEl(p, 'w:pPr'), 'w:sectPr');
+const numPrOf = (p: Element | undefined): Element | undefined => childEl(childEl(p, 'w:pPr'), 'w:numPr');
 
-/** Apply the paragraph-level model props (heading pStyle + list numPr) to `w:pPr`.
- * Only the props we manage are added/removed; a foreign existing pStyle is left
- * intact when `heading` is undefined. */
-function applyParagraphProps(dom: Document, p: Element, para: DocParagraph, ids: DocApplyIds): void {
-  const needPPr = para.heading !== undefined || para.list !== undefined;
-  const pPr = childEl(p, 'w:pPr') ?? (needPPr ? ensurePPr(dom, p) : undefined);
-  if (!pPr) return;
-
-  // Heading → w:pStyle. Remove a managed HeadingN pStyle when heading is cleared;
-  // leave a foreign (non-heading) pStyle untouched.
-  const existingStyle = childEl(pPr, 'w:pStyle');
-  if (para.heading !== undefined) {
-    const styleId = ids.heading[para.heading];
-    if (existingStyle) existingStyle.setAttribute('w:val', styleId);
-    else {
-      const s = dom.createElementNS(W_NS, 'w:pStyle');
-      s.setAttribute('w:val', styleId);
-      pPr.insertBefore(s, pPr.firstChild); // pStyle is first in CT_PPr
-    }
-  } else if (existingStyle) {
-    const v = existingStyle.getAttribute('w:val') ?? '';
-    if (/heading/i.test(v) || Object.values(ids.heading).includes(v)) existingStyle.remove();
-  }
-
-  // List → w:numPr. Replace/add when listed; remove our numPr when cleared.
-  const existingNum = childEl(pPr, 'w:numPr');
-  if (para.list) {
-    if (existingNum) existingNum.remove();
-    const numPr = dom.createElementNS(W_NS, 'w:numPr');
-    const ilvl = dom.createElementNS(W_NS, 'w:ilvl');
-    ilvl.setAttribute('w:val', String(Math.max(0, para.list.level)));
-    const numId = dom.createElementNS(W_NS, 'w:numId');
-    numId.setAttribute('w:val', String(para.list.ordered ? ids.orderedNumId : ids.bulletNumId));
-    numPr.appendChild(ilvl);
-    numPr.appendChild(numId);
-    // numPr follows pStyle in CT_PPr; insert after an existing pStyle, else at start.
-    const after = childEl(pPr, 'w:pStyle');
-    if (after && after.nextSibling) pPr.insertBefore(numPr, after.nextSibling);
-    else if (after) pPr.appendChild(numPr);
-    else pPr.insertBefore(numPr, pPr.firstChild);
-  } else if (existingNum) {
-    existingNum.remove();
-  }
+/** A copy of a paragraph's properties for ANOTHER paragraph: without what belongs to one paragraph only
+ * (its section break, its page break, its place in a frame, its tracked-change marks). */
+function copyPPr(p: Element | undefined): Element | undefined {
+  const pPr = childEl(p, 'w:pPr')?.cloneNode(true) as Element | undefined;
+  for (const tag of ['w:sectPr', 'w:pageBreakBefore', 'w:framePr', 'w:pPrChange']) childEl(pPr, tag)?.remove();
+  for (const tag of ['w:ins', 'w:del', 'w:moveFrom', 'w:moveTo']) childEl(childEl(pPr, 'w:rPr'), tag)?.remove();
+  return pPr;
 }
 
-/** The first `w:r` directly under `p` OR inside a direct-child `w:hyperlink` (for the base rPr). */
-function firstRunEl(p: Element): Element | undefined {
-  for (const c of Array.from(p.children)) {
-    if (c.tagName === 'w:r') return c;
-    if (c.tagName === 'w:hyperlink') {
-      const r = Array.from(c.children).find(x => x.tagName === 'w:r');
-      if (r) return r;
+const isPara = (b: DocBlock): b is DocParagraph => !isDocTable(b) && !isDocImageBlock(b);
+const isPlainP = (el: Element | null | undefined): el is Element => el?.tagName === 'w:p' && !isAnchorParagraphEl(el);
+const sameList = (a: DocParagraph, b: DocParagraph): boolean =>
+  (a.list && a.list.level) === (b.list && b.list.level) && (a.list && a.list.ordered) === (b.list && b.list.ordered);
+const sameProps = (a: DocParagraph, b: DocParagraph): boolean => a.heading === b.heading && sameList(a, b);
+const spans = (c: DocCell): string => `${Math.max(1, c.colspan ?? 1)}x${Math.max(1, c.rowspan ?? 1)}`;
+/** A cell holding nothing but empty paragraphs. */
+const isBlankCell = (c: DocCell): boolean => c.blocks.every(b => isPara(b) && b.runs.every(r => !r.text && !r.atom));
+
+/** True when `a` still says what `b` said — same blocks, same identities, same content. */
+function sameBlocks(a: DocBlock[], b: DocBlock[]): boolean {
+  return a.length === b.length && a.every((x, i) => {
+    const y = b[i];
+    if (x.src !== y.src) return false;
+    if (isDocTable(x)) {
+      return isDocTable(y) && x.rows.length === y.rows.length && x.rows.every((r, k) =>
+        r.src === y.rows[k].src && r.cells.length === y.rows[k].cells.length && r.cells.every((c, n) => {
+          const d = y.rows[k].cells[n];
+          return c.src === d.src && c.pad === d.pad && spans(c) === spans(d) && sameBlocks(c.blocks, d.blocks);
+        }));
     }
-  }
-  return undefined;
+    if (isDocImageBlock(x)) return isDocImageBlock(y); // an anchor's content is never edited here
+    return isPara(y) && sameRuns(x.runs, y.runs) && sameProps(x, y);
+  });
 }
 
-/** Rewrite a w:p element's runs from a DocParagraph in place (rPr base reused; props via ids).
- * Removes existing direct-child `w:r` AND `w:hyperlink` (we rebuild the run sequence, re-emitting
- * external hyperlinks from run linkUrls — so a previously-linked paragraph never duplicates). */
-function setRunsOn(dom: Document, p: Element, para: DocParagraph, ids?: DocApplyIds): void {
-  const existing = Array.from(p.children).filter(c => c.tagName === 'w:r' || c.tagName === 'w:hyperlink');
-  const firstRun = firstRunEl(p);
-  const baseRPr = firstRun
-    ? (Array.from(firstRun.children).find(c => c.tagName === 'w:rPr') as Element | undefined)
-    : undefined;
-  for (const e of existing) e.remove();
-  if (ids) applyParagraphProps(dom, p, para, ids);
-  const runs = para.runs.length ? para.runs : [{ text: '' }];
-  // Re-emit, grouping maximal consecutive runs that share an external linkUrl (with a resolved
-  // rId) into one `w:hyperlink`. Runs with no linkUrl (or no resolved rId) append directly.
-  let i = 0;
-  while (i < runs.length) {
-    const url = runs[i].linkUrl;
-    const rId = url ? ids?.links?.get(url) : undefined;
-    if (url && rId) {
-      const hl = dom.createElementNS(W_NS, 'w:hyperlink');
-      hl.setAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'r:id', rId);
-      let j = i;
-      while (j < runs.length && runs[j].linkUrl === url) { hl.appendChild(buildRun(dom, baseRPr, runs[j])); j += 1; }
-      p.appendChild(hl);
-      i = j;
-    } else {
-      p.appendChild(buildRun(dom, baseRPr, runs[i]));
-      i += 1;
+/**
+ * Give a hand-built model (no `src` anywhere in the container) the identities of the document's blocks,
+ * by position: tables with tables, link anchors with link anchors, and paragraphs with the paragraphs of
+ * the same stretch between tables. A model read from the document already has them and passes unchanged,
+ * except that a table without identity (cut and pasted) takes the place of the first one left over. In a
+ * model that comes from the editor (`handBuilt` false) a paragraph without identity is simply new.
+ */
+function matchByPosition(blocks: DocBlock[], source: DocBlock[], handBuilt: boolean): DocBlock[] {
+  const byHand = handBuilt && blocks.every(b => !b.src);
+  const claimed = new Set(blocks.map(b => b.src));
+  const tables = source.filter(isDocTable).filter(t => !claimed.has(t.src));
+  const anchors = source.filter(isDocImageBlock).filter(a => a.anchorId === undefined);
+  const counted = blocks.filter(isDocTable).length === source.filter(isDocTable).length;
+  const stretches: DocParagraph[][] = [[]];
+  for (const b of source) {
+    if (isDocTable(b)) { if (counted) stretches.push([]); }
+    else if (isPara(b)) stretches[stretches.length - 1].push(b);
+  }
+  let stretch = 0;
+  return blocks.map(b => {
+    if (isDocTable(b)) {
+      if (counted) stretch += 1;
+      const from = b.src ? source.find(t => t.src === b.src) : tables.shift();
+      return from && isDocTable(from) ? matchTable(b, from, handBuilt) : b;
     }
+    if (!byHand) return b;
+    if (isDocImageBlock(b)) return b.image || b.anchorId !== undefined ? b : { ...b, src: anchors.shift()?.src };
+    return { ...b, src: stretches[stretch]?.shift()?.src };
+  });
+}
+function matchTable(table: DocTable, from: DocTable, handBuilt: boolean): DocTable {
+  const rowsByHand = table.rows.every(r => !r.src);
+  return {
+    ...table,
+    src: from.src,
+    rows: table.rows.map((row, i) => {
+      const fromRow = rowsByHand ? from.rows[i] : from.rows.find(r => row.src && r.src === row.src);
+      if (!fromRow) return row;
+      const cellsByHand = row.cells.every(c => !c.src);
+      return {
+        src: fromRow.src,
+        cells: row.cells.map((cell, k) => {
+          const fromCell = cellsByHand ? fromRow.cells[k] : fromRow.cells.find(c => cell.src && c.src === cell.src);
+          return fromCell ? { ...cell, src: fromCell.src, pad: fromCell.pad, blocks: matchByPosition(cell.blocks, fromCell.blocks, handBuilt) } : cell;
+        }),
+      };
+    }),
+  };
+}
+
+/** Reorder `container`'s children so `wanted` appear in that order, moving only what is out of place.
+ * Children not in `wanted` keep their place. `first` is where the first new child goes. */
+function placeInOrder(container: Element, wanted: Element[], first: Element | null): void {
+  const want = new Set(wanted);
+  let at: Element | null = null;
+  for (const el of wanted) {
+    let next: Element | null = at ? at.nextElementSibling : container.firstElementChild;
+    while (next && !want.has(next)) next = next.nextElementSibling;
+    if (next !== el) container.insertBefore(el, at ? at.nextSibling : first);
+    at = el;
   }
 }
 
@@ -530,258 +449,397 @@ function containerBlockEls(container: Element): Element[] {
   return Array.from(container.children).filter(c => c.tagName === 'w:p' || c.tagName === 'w:tbl');
 }
 
-/**
- * Reconcile a container's (body or w:tc) w:p/w:tbl children against a model block list.
- * Tables are immutable anchors (3a): zip them 1:1 by order and recurse into cells; the
- * paragraphs between/around tables are reconciled in place with an insertion anchor.
- * `requireParagraph` keeps ≥1 w:p in a cell (OOXML requires a cell to end with a w:p).
- */
-function reconcileContainer(dom: Document, container: Element, blocks: DocBlock[], ids: DocApplyIds | undefined, requireParagraph: boolean): void {
-  const domEls = containerBlockEls(container);
-  // Opaque boundaries = tables AND anchor paragraphs (drawing/hyperlink). They delimit the
-  // editable paragraph segments and are NEVER reconciled — tables recurse into cells; image/
-  // hyperlink anchors are left byte-exact (the preservation fix). Detection is DOM-structural.
-  const isBoundaryEl = (e: Element): boolean => e.tagName === 'w:tbl' || (e.tagName === 'w:p' && isAnchorParagraphEl(e));
-  const isBoundaryBlk = (b: DocBlock): boolean => isDocTable(b) || isDocImageBlock(b);
-  const domBoundaries = domEls.filter(isBoundaryEl);
-  const modelBoundaries = blocks.filter(isBoundaryBlk);
-  // Boundary counts must line up 1:1. If not, bail (leave every boundary verbatim, reconcile
-  // only the plain paragraph blocks against the non-anchor DOM paragraphs) to avoid corruption.
-  if (domBoundaries.length !== modelBoundaries.length) {
-    reconcileParagraphsOnly(dom, container, blocks.filter((b): b is DocParagraph => !isBoundaryBlk(b)), ids, requireParagraph);
-    return;
-  }
-  // Segment both sides by boundaries.
-  const modelSegs: DocParagraph[][] = [];
-  let seg: DocParagraph[] = [];
-  for (const b of blocks) {
-    if (isBoundaryBlk(b)) { modelSegs.push(seg); seg = []; } else seg.push(b as DocParagraph);
-  }
-  modelSegs.push(seg);
-  const domSegs: Element[][] = [];
-  let dseg: Element[] = [];
-  for (const e of domEls) {
-    if (isBoundaryEl(e)) { domSegs.push(dseg); dseg = []; } else dseg.push(e);
-  }
-  domSegs.push(dseg);
-  // Reconcile each paragraph segment with the following boundary as its insert anchor.
-  for (let k = 0; k < modelSegs.length; k++) {
-    const anchor = k < domBoundaries.length ? domBoundaries[k] : null; // null → append at container end
-    reconcileSegment(dom, container, domSegs[k], modelSegs[k], anchor, ids, requireParagraph && k === modelSegs.length - 1);
-  }
-  // Recurse into TABLE boundaries only; opaque image/hyperlink anchors are skipped (verbatim).
-  // Guard on both sides so a type divergence leaves the DOM element untouched rather than corrupt.
-  for (let t = 0; t < domBoundaries.length; t++) {
-    const e = domBoundaries[t];
-    const mb = modelBoundaries[t];
-    if (e.tagName === 'w:tbl' && isDocTable(mb)) writeTable(dom, e, mb, ids);
-  }
-}
-
-/** Reconcile one run of paragraphs (a segment) against existing w:p elements. */
-function reconcileSegment(dom: Document, container: Element, domParas: Element[], modelParas: DocParagraph[], anchor: Element | null, ids: DocApplyIds | undefined, requireParagraph: boolean): void {
-  const n = Math.min(domParas.length, modelParas.length);
-  for (let i = 0; i < n; i++) setRunsOn(dom, domParas[i], modelParas[i], ids);
-  // Append extras before the anchor (or at container end if anchor null), cloning a template.
-  const template = domParas.length ? domParas[domParas.length - 1] : null;
-  for (let i = n; i < modelParas.length; i++) {
-    const p = template ? (template.cloneNode(true) as Element) : dom.createElementNS(W_NS, 'w:p');
-    setRunsOn(dom, p, modelParas[i], ids);
-    if (anchor) container.insertBefore(p, anchor);
-    else container.appendChild(p);
-  }
-  // Remove extra DOM paragraphs (keep ≥1 if requireParagraph and the segment would empty).
-  for (let i = domParas.length - 1; i >= modelParas.length; i--) {
-    if (requireParagraph && modelParas.length === 0 && i === 0) {
-      setRunsOn(dom, domParas[0], { runs: [{ text: '' }] }, ids); // blank, keep the cell valid
-      break;
-    }
-    domParas[i].remove();
-  }
-}
-
-/** Reconcile only paragraph blocks against DOM paragraphs (fallback when boundary counts
- * diverge). Anchor paragraphs (drawing/hyperlink) are EXCLUDED so they are never reconciled —
- * the robustness invariant: an anchor `w:p` is skipped in every path, never reaching setRunsOn. */
-function reconcileParagraphsOnly(dom: Document, container: Element, paras: DocParagraph[], ids: DocApplyIds | undefined, requireParagraph: boolean): void {
-  const domParas = Array.from(container.children).filter(c => c.tagName === 'w:p' && !isAnchorParagraphEl(c));
-  reconcileSegment(dom, container, domParas, paras, null, ids, requireParagraph);
-}
-
-/** Any cell with a horizontal (colspan>1) or vertical (rowspan>1) span. */
-function hasAnyMerge(rows: DocRow[]): boolean {
-  return rows.some(r => r.cells.some(c => (c.colspan ?? 1) > 1 || (c.rowspan ?? 1) > 1));
-}
-/** Sum of colspans of a row's cells (the grid width contributed by explicit cells). */
-function sumColspans(cells: DocCell[]): number {
-  return cells.reduce((s, c) => s + Math.max(1, c.colspan ?? 1), 0);
-}
-/** A compact per-row span signature — used to detect whether a merge layout changed. */
-function gridSignature(rows: DocRow[]): string {
-  return rows.map(r => r.cells.map(c => `${c.colspan ?? 1}x${c.rowspan ?? 1}`).join(',')).join('|');
-}
-
-/** Reconcile a w:tr's w:tc children against a model row's cells. Content is always
- * reconciled for the overlap; when `allowStructural`, extra cells are cloned from the
- * row's last w:tc (preserving tcPr) and trailing cells removed. */
-function reconcileRowCells(dom: Document, tr: Element, cells: DocCell[], ids: DocApplyIds | undefined, allowStructural: boolean): void {
-  const domCells = Array.from(tr.children).filter(c => c.tagName === 'w:tc');
-  const n = Math.min(domCells.length, cells.length);
-  for (let c = 0; c < n; c++) reconcileContainer(dom, domCells[c], cells[c].blocks, ids, true);
-  if (!allowStructural) return;
-  const template = domCells.length ? domCells[domCells.length - 1] : null;
-  for (let c = n; c < cells.length; c++) {
-    const tc = template ? (template.cloneNode(true) as Element) : dom.createElementNS(W_NS, 'w:tc');
-    tr.appendChild(tc); // w:tc children follow w:trPr → append puts it after the last cell
-    reconcileContainer(dom, tc, cells[c].blocks, ids, true);
-  }
-  for (let c = domCells.length - 1; c >= cells.length; c--) domCells[c].remove();
-}
-
 /** Ensure w:tblGrid has exactly `cols` w:gridCol children (clone the last to add,
- * trim to remove). No-op when the count already matches → byte-identical for
- * non-structural edits and for tables whose grid omits gridCol. */
-function syncTableGrid(dom: Document, tbl: Element, cols: number): void {
-  const grid = Array.from(tbl.children).find(c => c.tagName === 'w:tblGrid');
+ * trim to remove). No-op when the count already matches and for tables whose grid omits gridCol. */
+function syncTableGrid(tbl: Element, cols: number): void {
+  const grid = childEl(tbl, 'w:tblGrid');
   if (!grid || cols <= 0) return;
-  const cur = Array.from(grid.children).filter(c => c.tagName === 'w:gridCol');
-  if (cur.length === cols || cur.length === 0) return; // matched, or no gridCol to template/trim
-  if (cur.length < cols) {
-    const template = cur[cur.length - 1];
-    for (let i = cur.length; i < cols; i++) grid.appendChild(template.cloneNode(true) as Element);
-  } else {
-    for (let i = cur.length - 1; i >= cols; i--) cur[i].remove();
-  }
+  const cur = childEls(grid, 'w:gridCol');
+  if (cur.length === 0) return;
+  for (let i = cur.length; i < cols; i++) grid.appendChild(cur[cur.length - 1].cloneNode(true));
+  for (let i = cur.length - 1; i >= cols; i--) cur[i].remove();
 }
 
-/** Build a fresh w:tc with the given span/merge tcPr (gridSpan before vMerge per
- * CT_TcPr) and one empty w:p (reconcileContainer fills the content). */
-function makeMergeCell(dom: Document, opts: { colspan?: number; vMerge?: 'restart' | 'continue' }): Element {
-  const tc = dom.createElementNS(W_NS, 'w:tc');
-  const tcPr = dom.createElementNS(W_NS, 'w:tcPr');
-  if (opts.colspan && opts.colspan > 1) {
+/** Give a w:tc the span/merge a model cell asks for; an unchanged cell is not touched. */
+function setCellSpan(dom: Document, tc: Element, colspan: number, vMerge: 'restart' | 'continue' | null): void {
+  const wide = cellGridSpan(tc) !== colspan;
+  if (!wide && cellVMerge(tc) === vMerge) return;
+  let tcPr = childEl(tc, 'w:tcPr');
+  if (!tcPr) { tcPr = dom.createElementNS(W_NS, 'w:tcPr'); tc.insertBefore(tcPr, tc.firstChild); }
+  for (const tag of ['w:gridSpan', 'w:vMerge']) childEl(tcPr, tag)?.remove();
+  if (wide) childEl(tcPr, 'w:tcW')?.remove(); // the width of another span
+  if (colspan > 1) {
     const gs = dom.createElementNS(W_NS, 'w:gridSpan');
-    gs.setAttribute('w:val', String(opts.colspan));
-    tcPr.appendChild(gs);
+    gs.setAttribute('w:val', String(colspan));
+    insertInOrder(tcPr, gs, TCPR_ORDER);
   }
-  if (opts.vMerge) {
+  if (vMerge) {
     const vm = dom.createElementNS(W_NS, 'w:vMerge');
-    if (opts.vMerge === 'restart') vm.setAttribute('w:val', 'restart'); // continue = no val
-    tcPr.appendChild(vm);
-  }
-  tc.appendChild(tcPr);
-  tc.appendChild(dom.createElementNS(W_NS, 'w:p'));
-  return tc;
-}
-
-/** Content-only reconcile for a merged table whose layout is UNCHANGED: rewrite each
- * non-continuation w:tc's content from the model (cells line up 1:1 because parse
- * drops continuation placeholders identically), leaving the merge structure verbatim. */
-function reconcileMergedContent(dom: Document, tbl: Element, table: DocTable, ids: DocApplyIds | undefined): void {
-  const domRows = Array.from(tbl.children).filter(c => c.tagName === 'w:tr');
-  const n = Math.min(domRows.length, table.rows.length);
-  for (let r = 0; r < n; r++) {
-    const cells = Array.from(domRows[r].children).filter(c => c.tagName === 'w:tc' && cellVMerge(c) !== 'continue');
-    const m = Math.min(cells.length, table.rows[r].cells.length);
-    for (let c = 0; c < m; c++) reconcileContainer(dom, cells[c], table.rows[r].cells[c].blocks, ids, true);
+    if (vMerge === 'restart') vm.setAttribute('w:val', 'restart'); // continue = no val
+    insertInOrder(tcPr, vm, TCPR_ORDER);
   }
 }
+/** Set (or, at 0, remove) a row's w:gridBefore / w:gridAfter. */
+function setRowGridSkip(dom: Document, tr: Element, tag: 'w:gridBefore' | 'w:gridAfter', cols: number): void {
+  if (rowGridSkip(tr, tag) === cols) return;
+  let trPr = childEl(tr, 'w:trPr');
+  if (!trPr) { trPr = dom.createElementNS(W_NS, 'w:trPr'); tr.insertBefore(trPr, childEl(tr, 'w:tc') ?? null); }
+  childEl(trPr, tag)?.remove();
+  childEl(trPr, tag === 'w:gridBefore' ? 'w:wBefore' : 'w:wAfter')?.remove();
+  if (cols <= 0) return;
+  const el = dom.createElementNS(W_NS, tag);
+  el.setAttribute('w:val', String(cols));
+  trPr.insertBefore(el, trPr.firstChild);
+}
 
-/**
- * Rebuild a table's w:tr/w:tc skeleton from a PM-shape model whose merge LAYOUT
- * changed (a merge or split happened). Walks the grid row-by-row: model cells emit a
- * w:tc with gridSpan (colspan) / vMerge restart (rowspan); columns covered by a rowspan
- * from above emit a fabricated <w:vMerge/> continuation placeholder. Cell CONTENT is
- * carried over from the model (reconcileContainer); per-cell box styling (tcPr shading/
- * width) is regenerated minimal — the documented merge/split ceiling. w:tblPr is
- * untouched; w:tblGrid is resized. Scoped in-DOM surgery, never a docx-writer rebuild.
- */
-function rebuildMergedTable(dom: Document, tbl: Element, table: DocTable, ids: DocApplyIds | undefined): void {
-  const totalCols = table.rows.length ? sumColspans(table.rows[0].cells) : 0;
-  if (totalCols <= 0) return;
-  // Match the w:tr count to the model (clone last to add, remove the tail).
-  let domRows = Array.from(tbl.children).filter(c => c.tagName === 'w:tr');
-  let lastRow = domRows.length ? domRows[domRows.length - 1] : null;
-  for (let r = domRows.length; r < table.rows.length; r++) {
-    const nr = lastRow ? (lastRow.cloneNode(true) as Element) : dom.createElementNS(W_NS, 'w:tr');
-    if (lastRow && lastRow.nextSibling) tbl.insertBefore(nr, lastRow.nextSibling);
-    else tbl.appendChild(nr);
-    lastRow = nr;
-  }
-  for (let r = domRows.length - 1; r >= table.rows.length; r--) domRows[r].remove();
-  domRows = Array.from(tbl.children).filter(c => c.tagName === 'w:tr');
-
-  const remaining = new Array<number>(totalCols).fill(0); // rows still covered from above, per col
-  const spanOf = new Array<number>(totalCols).fill(1);    // colspan of the covering cell, per col
-  for (let r = 0; r < table.rows.length; r++) {
-    const tr = domRows[r];
-    const modelCells = table.rows[r].cells;
-    const newCells: Element[] = [];
+/** Grid columns each row covers, counting cells that reach down from the rows above. */
+function rowCoverage(rows: DocRow[]): number[] {
+  const down: number[] = []; // rows still covered from above, per column
+  return rows.map(row => {
     let col = 0;
-    let ci = 0;
-    while (col < totalCols) {
-      if (remaining[col] > 0) {
-        const span = spanOf[col];
-        newCells.push(makeMergeCell(dom, { colspan: span, vMerge: 'continue' }));
-        for (let k = col; k < col + span && k < totalCols; k++) remaining[k]--;
-        col += span;
-        continue;
-      }
-      const cell = modelCells[ci++];
-      if (!cell) { newCells.push(makeMergeCell(dom, {})); col += 1; continue; } // defensive pad
-      const cs = Math.max(1, cell.colspan ?? 1);
-      const rs = Math.max(1, cell.rowspan ?? 1);
-      const tc = makeMergeCell(dom, { colspan: cs, vMerge: rs > 1 ? 'restart' : undefined });
-      reconcileContainer(dom, tc, cell.blocks, ids, true);
-      newCells.push(tc);
-      if (rs > 1) for (let k = col; k < col + cs && k < totalCols; k++) { remaining[k] = rs - 1; spanOf[k] = cs; }
-      col += cs;
+    for (const c of row.cells) {
+      while ((down[col] ?? 0) > 0) col += 1;
+      for (let k = 0; k < Math.max(1, c.colspan ?? 1); k++, col++) down[col] = Math.max(1, c.rowspan ?? 1);
     }
-    for (const old of Array.from(tr.children).filter(c => c.tagName === 'w:tc')) old.remove();
-    for (const nc of newCells) tr.appendChild(nc); // appended after w:trPr
-  }
-  syncTableGrid(dom, tbl, totalCols);
+    let covered = 0;
+    down.forEach((n, i) => { if (n > 0) { covered += 1; down[i] = n - 1; } });
+    return covered;
+  });
 }
 
-/**
- * Rewrite a table's cells from a DocTable IN PLACE. Three paths:
- *  - Simple table (no merges in model OR DOM): the 3b path — cell text reconciled and
- *    row/column COUNT changes applied (clone/trim w:tr·w:tc, w:tblGrid synced).
- *  - Merged table, layout UNCHANGED: content-only reconcile, merge structure verbatim.
- *  - Merged table, layout CHANGED (merge/split): rebuild the w:tr/w:tc skeleton from the
- *    PM-shape model (gridSpan/vMerge emitted, continuation placeholders fabricated).
- * tblPr is never touched; the cardinal in-place rule holds (no docx-writer rebuild).
- */
-function writeTable(dom: Document, tbl: Element, table: DocTable, ids: DocApplyIds | undefined): void {
-  const domTable = parseTable(tbl); // PM-shape snapshot of the current DOM
-  const merged = hasAnyMerge(table.rows) || hasAnyMerge(domTable.rows);
-  if (!merged) {
-    writeSimpleTable(dom, tbl, table, ids);
-    return;
-  }
-  if (gridSignature(domTable.rows) === gridSignature(table.rows)) reconcileMergedContent(dom, tbl, table, ids);
-  else rebuildMergedTable(dom, tbl, table, ids);
-}
+/** The state of one save: the document being written, its identities, and the model on both sides. */
+class SavePass {
+  /** Elements of the image blocks, set by the image pre-pass. */
+  placed = new Map<DocBlock, Element>();
+  private readonly inline: InlineWriter;
+  private readonly baseParas = new Map<string, DocParagraph>();
+  private readonly baseTables = new Map<string, DocTable>();
+  private readonly baseCells = new Map<string, DocCell>();
+  /** Which of the paragraphs sharing a source gets the source element itself. */
+  private readonly primary = new Map<string, DocParagraph>();
+  /** How many paragraphs sharing a source are still to be written. */
+  private readonly left = new Map<string, number>();
+  private readonly alive = new Set<Element>();
+  private readonly used = new Set<Element>();
+  /** Properties of a source shared by several paragraphs, as they were before the first was written. */
+  private readonly pristinePPr = new Map<string, Element | undefined>();
 
-/** The 3b in-place reconcile for a simple (un-merged) table: content + row/column COUNT. */
-function writeSimpleTable(dom: Document, tbl: Element, table: DocTable, ids: DocApplyIds | undefined): void {
-  const domRows = Array.from(tbl.children).filter(c => c.tagName === 'w:tr');
-  const n = Math.min(domRows.length, table.rows.length);
-  for (let r = 0; r < n; r++) reconcileRowCells(dom, domRows[r], table.rows[r].cells, ids, true);
-  // Add extra rows by cloning the last w:tr (inherits cell tcPr / column structure).
-  let lastRow = domRows.length ? domRows[domRows.length - 1] : null;
-  for (let r = n; r < table.rows.length; r++) {
-    const newRow = lastRow ? (lastRow.cloneNode(true) as Element) : dom.createElementNS(W_NS, 'w:tr');
-    if (lastRow && lastRow.nextSibling) tbl.insertBefore(newRow, lastRow.nextSibling);
-    else tbl.appendChild(newRow);
-    reconcileRowCells(dom, newRow, table.rows[r].cells, ids, true);
-    lastRow = newRow;
+  constructor(
+    private readonly dom: Document,
+    private readonly ix: SourceIndex,
+    private readonly ids: DocApplyIds | undefined,
+    body: Element,
+    model: DocBlock[],
+    baseline: DocBlock[],
+  ) {
+    const baseRuns = new Map<string, DocRun>();
+    this.readBaseline(baseline, baseRuns);
+    const best = new Map<string, number>();
+    const owners = new Map<string, DocRun>();
+    const paras: [DocParagraph, Element | undefined][] = [];
+    const visit = (blocks: DocBlock[], container: Element | undefined): void => {
+      for (const b of blocks) {
+        if (isDocTable(b)) { for (const r of b.rows) for (const c of r.cells) visit(c.blocks, this.ix.elOf(c.src, 'w:tc')); continue; }
+        if (!isPara(b)) continue;
+        const el = this.sourceP(b);
+        paras.push([b, el]);
+        if (!el || !b.src) continue;
+        this.alive.add(el);
+        this.left.set(b.src, (this.left.get(b.src) ?? 0) + 1);
+        // The source element goes to the piece that is still what it was, then to one still in its
+        // place, then to one with text.
+        const base = this.baseParas.get(b.src);
+        const score = (base && sameRuns(b.runs, base.runs) ? 4 : 0) + (el.parentNode === container ? 2 : 0) + (b.runs.length > 0 ? 1 : 0);
+        if (score > (best.get(b.src) ?? -1)) { best.set(b.src, score); this.primary.set(b.src, b); }
+      }
+    };
+    visit(model, body);
+    for (const [b, el] of paras) ownAtoms(ix, b.runs, b.src && this.primary.get(b.src) === b ? el : undefined, owners);
+    this.inline = new InlineWriter(dom, ix, baseRuns, () => ids?.links, this.alive, owners);
+    for (const [src, n] of this.left) {
+      if (n > 1) this.pristinePPr.set(src, copyPPr(this.ix.elOf(src, 'w:p')));
+      const b = this.primary.get(src);
+      const el = this.ix.elOf(src, 'w:p');
+      if (b && el && this.keepsRuns(b)) this.inline.keepAsIs(el);
+    }
   }
-  // Remove extra rows at the tail.
-  for (let r = domRows.length - 1; r >= table.rows.length; r--) domRows[r].remove();
-  // Keep the grid column count in step with the (rectangular) model.
-  const maxCols = table.rows.reduce((mx, row) => Math.max(mx, row.cells.length), 0);
-  syncTableGrid(dom, tbl, maxCols);
+
+  private readBaseline(blocks: DocBlock[], runs: Map<string, DocRun>): void {
+    for (const b of blocks) {
+      if (isDocTable(b)) {
+        if (b.src) this.baseTables.set(b.src, b);
+        for (const r of b.rows) for (const c of r.cells) {
+          if (c.src) this.baseCells.set(c.src, c);
+          this.readBaseline(c.blocks, runs);
+        }
+      } else if (isPara(b)) {
+        if (b.src) this.baseParas.set(b.src, b);
+        for (const r of b.runs) if (r.src && !runs.has(r.src)) runs.set(r.src, r);
+      }
+    }
+  }
+  /** The source `w:p` of a paragraph — never an anchor paragraph, which stays immutable. */
+  private sourceP(b: DocParagraph): Element | undefined {
+    const el = this.ix.elOf(b.src, 'w:p');
+    return isPlainP(el) && b.src && this.baseParas.has(b.src) ? el : undefined;
+  }
+  private keepsRuns(b: DocParagraph): boolean {
+    const base = b.src ? this.baseParas.get(b.src) : undefined;
+    return base !== undefined && sameRuns(b.runs, base.runs);
+  }
+
+  /** Bring a container (w:body or w:tc) to `blocks`. Tables and anchor paragraphs the user removed stay:
+   * neither can be deleted in this editor (the caller warns about tables). */
+  container(el: Element, blocks: DocBlock[]): void {
+    const before = containerBlockEls(el);
+    const wanted: Element[] = [];
+    let prev: { b: DocBlock; el: Element } | undefined;
+    blocks.forEach((b, i) => {
+      const target = isPara(b) ? this.paragraph(b, prev, blocks[i + 1]) : this.anchorOrTable(b);
+      if (!target) return;
+      this.used.add(target);
+      wanted.push(target);
+      if (prev && isPara(b) && b.src && prev.b.src === b.src) this.passSectPr(prev.el, target);
+      prev = { b, el: target };
+    });
+    placeInOrder(el, wanted, before.find(e => e.parentNode === el) ?? childEl(el, 'w:sectPr') ?? null);
+    const keep = new Set(wanted);
+    for (const old of before) {
+      if (keep.has(old) || !isPlainP(old) || old.parentNode !== el) continue;
+      if (this.alive.has(old)) old.remove(); // it moved to another container, which places it
+      else this.retire(old);
+    }
+    // A cell must end with a paragraph.
+    if (el.tagName === 'w:tc') {
+      const now = containerBlockEls(el);
+      if (now[now.length - 1]?.tagName !== 'w:p') el.appendChild(this.dom.createElementNS(W_NS, 'w:p'));
+    }
+  }
+
+  private anchorOrTable(b: DocTable | DocImageBlock): Element | undefined {
+    if (isDocTable(b)) {
+      const tbl = this.ix.elOf(b.src, 'w:tbl');
+      if (!tbl || this.used.has(tbl)) return undefined; // a table made in the editor cannot be written
+      this.table(tbl, b);
+      return tbl;
+    }
+    const el = this.placed.get(b) ?? this.ix.elOf(b.src, 'w:p');
+    return el && el.parentNode && !this.used.has(el) ? el : undefined;
+  }
+
+  /** The `w:p` for a model paragraph: its source element, written only where the user changed it, or a
+   * new one that takes its properties from its source (a split, a copy) or from the paragraph above. */
+  private paragraph(b: DocParagraph, prev: { b: DocBlock; el: Element } | undefined, next: DocBlock | undefined): Element {
+    const src = this.sourceP(b);
+    const base = b.src ? this.baseParas.get(b.src) : undefined;
+    const last = src && b.src ? this.countDown(b.src) === 0 : true;
+    if (src && base && b.src && this.primary.get(b.src) === b) {
+      if (!this.keepsRuns(b)) this.inline.write(src, b.runs, src, last, this.template(src, b));
+      this.props(src, b, base, prev, next);
+      return src;
+    }
+    const p = this.dom.createElementNS(W_NS, 'w:p');
+    let from: DocParagraph = base ?? { runs: [] };
+    let pPr = src && b.src ? this.pristinePPr.get(b.src)?.cloneNode(true) as Element | undefined : undefined;
+    if (!src && prev && isPara(prev.b) && !prev.b.heading && !prev.b.list === !b.list && isPlainP(prev.el)) {
+      pPr = copyPPr(prev.el);
+      from = prev.b;
+      const style = childEl(pPr, 'w:pStyle');
+      if (style && /heading|titre|title|caption|^toc/i.test(style.getAttribute('w:val') ?? '')) style.remove();
+    }
+    if (pPr && pPr.children.length > 0) p.appendChild(pPr);
+    this.inline.write(p, b.runs, src, last);
+    this.props(p, b, from, prev, next);
+    return p;
+  }
+  private countDown(src: string): number {
+    const n = (this.left.get(src) ?? 1) - 1;
+    this.left.set(src, n);
+    return n;
+  }
+  /** Runs built by hand carry no identity: they take the first run's unmodelled formatting. */
+  private template(p: Element, b: DocParagraph): Element | undefined {
+    if (b.runs.some(r => r.src)) return undefined;
+    const first = Array.from(p.getElementsByTagName('w:r')).find(r => r.parentNode === p || r.parentNode?.parentNode === p);
+    const rPr = childEl(first, 'w:rPr')?.cloneNode(true) as Element | undefined;
+    for (const c of Array.from(rPr?.children ?? [])) if (MANAGED_RPR.has(c.tagName)) c.remove();
+    return rPr;
+  }
+
+  /** Write the heading style and list membership of `p` — only when they differ from `base`. */
+  private props(p: Element, b: DocParagraph, base: DocParagraph, prev: { b: DocBlock; el: Element } | undefined, next: DocBlock | undefined): void {
+    const { ids, dom } = this;
+    if (!ids || sameProps(b, base)) return;
+    const pPr = ensurePPr(dom, p);
+    if (b.heading !== base.heading) {
+      childEl(pPr, 'w:pStyle')?.remove(); // was a Heading 1–3, or is about to be replaced
+      if (b.heading) {
+        const s = dom.createElementNS(W_NS, 'w:pStyle');
+        s.setAttribute('w:val', ids.heading[b.heading]);
+        insertInOrder(pPr, s, PPR_ORDER);
+      }
+    }
+    if (sameList(b, base)) return;
+    if (!b.list) { childEl(pPr, 'w:numPr')?.remove(); return; }
+    // Same kind of list → same numbering, only the level moves. Else join the list next to it, else a new one.
+    const near = (nb: DocBlock | undefined, nEl: Element | undefined): { numPr: Element; list: { level: number } } | undefined => {
+      const numPr = numPrOf(nEl);
+      return nb && isPara(nb) && nb.list && numPr && nb.list.ordered === b.list?.ordered ? { numPr, list: nb.list } : undefined;
+    };
+    const nextP = next && isPara(next) ? this.sourceP(next) : undefined;
+    const from = near({ ...base, list: base.list }, p) ?? near(prev?.b, prev?.el) ?? near(next, nextP);
+    const val = (numPr: Element | undefined, tag: string): number => Number(childEl(numPr, tag)?.getAttribute('w:val') ?? '0');
+    const level = from ? val(from.numPr, 'w:ilvl') + b.list.level - from.list.level : b.list.level;
+    const num = from ? val(from.numPr, 'w:numId') : b.list.ordered ? ids.orderedNumId : ids.bulletNumId;
+    childEl(pPr, 'w:numPr')?.remove();
+    const numPr = dom.createElementNS(W_NS, 'w:numPr');
+    for (const [tag, v] of [['w:ilvl', Math.min(8, Math.max(0, level))], ['w:numId', num]] as const) {
+      const e = dom.createElementNS(W_NS, tag);
+      e.setAttribute('w:val', String(v));
+      numPr.appendChild(e);
+    }
+    insertInOrder(pPr, numPr, PPR_ORDER);
+  }
+
+  /** A section break sits in the last paragraph of its section: move it on to `to`. */
+  private passSectPr(from: Element, to: Element): void {
+    const sectPr = sectPrOf(from);
+    if (!sectPr || sectPrOf(to)) return;
+    insertInOrder(ensurePPr(this.dom, to), sectPr, PPR_ORDER);
+    const left = childEl(from, 'w:pPr');
+    if (left?.children.length === 0) left.remove();
+  }
+
+  /**
+   * Remove a paragraph the user deleted, without removing what they could not see. Its section break
+   * goes to the paragraph before it. When there is none to take it, or when it holds one end of a field
+   * spanning paragraphs, the paragraph stays, empty. One end of a range whose other end is elsewhere (a
+   * bookmark, a comment) stays in its place.
+   */
+  retire(p: Element): void {
+    const sectPr = sectPrOf(p);
+    const before = p.previousElementSibling;
+    const takes = isPlainP(before) && !sectPrOf(before);
+    if ((sectPr && !takes) || this.inline.pending(p).some(mk => mk.field)) {
+      this.inline.write(p, [], isPlainP(p) ? p : undefined, true);
+      return;
+    }
+    if (sectPr && before) this.passSectPr(p, before);
+    const ends = Array.from(p.children).filter(c => isRangeEnd(c.tagName));
+    for (const c of ends) {
+      const other = c.tagName.endsWith('Start') ? c.tagName.replace(/Start$/, 'End') : c.tagName.replace(/End$/, 'Start');
+      const paired = ends.some(o => o.tagName === other && o.getAttribute('w:id') === c.getAttribute('w:id'));
+      if (!paired && !this.inline.written.has(c)) p.parentNode?.insertBefore(c.cloneNode(true), p);
+    }
+    p.remove();
+  }
+
+  /** Write a table. Same rows, cells and spans → only the cells whose content changed. */
+  private table(tbl: Element, table: DocTable): void {
+    const base = table.src ? this.baseTables.get(table.src) : undefined;
+    if (!base) return;
+    // A table whose rows do not all cover the grid is irregular; the editor squares it with blank cells
+    // as soon as it is edited. Those are not the user's.
+    const covered = rowCoverage(base.rows);
+    const width = Math.max(0, ...covered);
+    const short = new Set(base.rows.filter((_, i) => covered[i] < width).map(r => r.src));
+    const rows = table.rows.map(r => (short.has(r.src) ? { ...r, cells: r.cells.filter(c => c.src || c.pad || !isBlankCell(c)) } : r));
+    const shape = (rs: DocRow[]): string => JSON.stringify(rs.map(r =>
+      [r.src, r.cells.map(c => [c.src, c.pad ? isBlankCell(c) : 0, spans(c)])]));
+    if (shape(rows) !== shape(base.rows)) { this.restructure(tbl, rows, short); return; }
+    for (const r of rows) for (const c of r.cells) this.cell(this.ix.elOf(c.src, 'w:tc'), c);
+  }
+  private cell(tc: Element | undefined, c: DocCell): void {
+    const base = c.src ? this.baseCells.get(c.src) : undefined;
+    if (tc && !(base && sameBlocks(c.blocks, base.blocks))) this.container(tc, c.blocks);
+  }
+
+  /**
+   * Bring a table to a new set of rows, cells and spans IN PLACE: a row or cell that still exists keeps
+   * its element (and its shading, borders, height); a new one copies the properties of its neighbour;
+   * a column covered from above gets its `w:vMerge` placeholder. w:tblPr is never touched.
+   */
+  private restructure(tbl: Element, rows: DocRow[], short: Set<string | undefined>): void {
+    const { dom } = this;
+    const width = Math.max(0, ...rowCoverage(rows));
+    const oldRows = childEls(tbl, 'w:tr');
+    const placeholders = new Map(oldRows.map(tr => [tr, rowGridCells(tr).filter(c => c.vMerge === 'continue')]));
+    const taken = new Set<Element>();
+    const take = (el: Element | undefined): Element | undefined => { if (!el || taken.has(el)) return undefined; taken.add(el); return el; };
+    /** A new row/cell shaped like `like`: its properties, none of its content. */
+    const shaped = (tag: string, prTag: string, like: Element | undefined, without: string[]): Element => {
+      const el = dom.createElementNS(W_NS, tag);
+      const pr = childEl(like, prTag)?.cloneNode(true) as Element | undefined;
+      for (const t of without) childEl(pr, t)?.remove();
+      if (pr && pr.children.length > 0) el.appendChild(pr);
+      return el;
+    };
+    const newCell = (like: Element | undefined): Element =>
+      shaped('w:tc', 'w:tcPr', like, ['w:gridSpan', 'w:hMerge', 'w:vMerge', 'w:cellIns', 'w:cellDel', 'w:cellMerge', 'w:tcPrChange']);
+
+    const down = new Array<number>(width).fill(0);   // rows still covered from above, per column
+    const downSpan = new Array<number>(width).fill(1); // colspan of the covering cell, per column
+    const written: Element[] = [];
+    rows.forEach(row => {
+      const above = written[written.length - 1] ?? oldRows[0];
+      const tr = take(this.ix.elOf(row.src, 'w:tr'))
+        ?? shaped('w:tr', 'w:trPr', above, ['w:gridBefore', 'w:gridAfter', 'w:wBefore', 'w:wAfter', 'w:tblHeader', 'w:ins', 'w:del', 'w:trPrChange']);
+      const likeRow = above ? rowGridCells(above) : [];
+      const out: Element[] = [];
+      let skipBefore = 0;
+      let skipAfter = 0;
+      let col = 0;
+      let next = 0;
+      const put = (tc: Element, span: number, vMerge: 'restart' | 'continue' | null): void => {
+        // Columns skipped in the middle of a row are real cells again.
+        for (; skipAfter > 0; skipAfter--) { const gap = newCell(undefined); gap.appendChild(dom.createElementNS(W_NS, 'w:p')); out.push(gap); }
+        setCellSpan(dom, tc, span, vMerge);
+        out.push(tc);
+        col += span;
+      };
+      while (col < width) {
+        if (down[col] > 0) {
+          const span = downSpan[col];
+          const at = col;
+          for (let k = col; k < col + span && k < width; k++) down[k] -= 1;
+          let tc = take(placeholders.get(tr)?.find(c => c.col === at && c.span === span)?.tc);
+          if (!tc) { tc = newCell(undefined); tc.appendChild(dom.createElementNS(W_NS, 'w:p')); }
+          put(tc, span, 'continue');
+          continue;
+        }
+        const cell = row.cells[next++];
+        if (!cell) {
+          if (short.has(row.src) && !down.slice(col).some(n => n > 0)) break; // the row was never full
+          const tc = newCell(undefined);
+          tc.appendChild(dom.createElementNS(W_NS, 'w:p'));
+          put(tc, 1, null);
+          continue;
+        }
+        const span = Math.max(1, cell.colspan ?? 1);
+        const deep = Math.max(1, cell.rowspan ?? 1);
+        if (cell.pad && isBlankCell(cell)) {
+          if (out.length === 0) skipBefore += span; else skipAfter += span;
+          col += span;
+          continue;
+        }
+        const at = col;
+        const tc = take(this.ix.elOf(cell.src, 'w:tc'))
+          ?? newCell(likeRow.find(c => c.col === at && c.vMerge !== 'continue')?.tc ?? out[out.length - 1]);
+        // An unused restart (a merge of one row) in the source is left alone.
+        put(tc, span, deep > 1 ? 'restart' : cellVMerge(tc) === 'restart' && spans(this.baseCells.get(cell.src ?? '') ?? cell) === spans(cell) ? 'restart' : null);
+        this.cell(tc, cell);
+        if (deep > 1) for (let k = at; k < at + span && k < width; k++) { down[k] = deep - 1; downSpan[k] = span; }
+      }
+      for (const old of childEls(tr, 'w:tc')) old.remove();
+      for (const tc of out) tr.appendChild(tc); // after w:trPr
+      setRowGridSkip(dom, tr, 'w:gridBefore', skipBefore);
+      setRowGridSkip(dom, tr, 'w:gridAfter', skipAfter);
+      written.push(tr);
+    });
+    placeInOrder(tbl, written, oldRows[0] ?? null);
+    for (const tr of oldRows) if (!written.includes(tr)) tr.remove();
+    syncTableGrid(tbl, width);
+  }
 }
 
 /** Top-level w:p that contain a w:drawing, in document order (C2 image-edit anchors). */
@@ -901,37 +959,41 @@ export function placeImageAnchors(
   anchorEl: Map<number, Element>,
   body: Element,
   blocks: DocBlock[],
-): void {
+): Map<DocBlock, Element> {
+  const placed = new Map<DocBlock, Element>();
   const dom = body.ownerDocument;
-  if (!dom) return;
+  if (!dom) return placed;
   const existingIds = blocks
     .filter((b): b is DocImageBlock => isDocImageBlock(b) && typeof b.anchorId === 'number')
     .map(b => b.anchorId as number);
   const uniq = new Set(existingIds);
-  if (uniq.size !== existingIds.length || existingIds.some(i => !anchorEl.has(i))) return; // guard → verbatim
+  if (uniq.size !== existingIds.length || existingIds.some(i => !anchorEl.has(i))) return placed; // guard → verbatim
 
   const refs = containerBlockEls(body).filter(el => !isImageAnchorEl(el));
   let docPr = nextDocPrId(body);
   let r = 0;
   for (const b of blocks) {
     if (isDocImageBlock(b) && b.image) {
-      const ref = r < refs.length ? refs[r] : null;
+      const ref = r < refs.length ? refs[r] : childEl(body, 'w:sectPr') ?? null; // w:sectPr stays last
       if (b.anchorId === undefined) {
         if (!mintImage) continue;                       // can't mint a new image without the callback
         const rId = mintImage(b64ToBytes(b.image.dataB64), b.image.mime);
         const cx = Math.round(b.image.widthPt * EMU_PER_PT_M);
         const cy = Math.round(b.image.heightPt * EMU_PER_PT_M);
-        body.insertBefore(buildDrawingParagraph(dom, rId, cx, cy, docPr), ref);
+        const p = buildDrawingParagraph(dom, rId, cx, cy, docPr);
+        body.insertBefore(p, ref);
+        placed.set(b, p);
         docPr += 1;
       } else {
         const el = anchorEl.get(b.anchorId);
-        if (el) body.insertBefore(el, ref);             // MOVE: insertBefore re-parents in place
+        if (el) { body.insertBefore(el, ref); placed.set(b, el); } // MOVE: insertBefore re-parents in place
       }
       // image placed BETWEEN refs → do NOT advance r
     } else if (r < refs.length) {
       r += 1;                                           // text / table / hyperlink-anchor block → advance
     }
   }
+  return placed;
 }
 
 /** anchorId → its original DOM w:p, built ONCE pre-mutation (DOM is parse order, so D[i] has anchorId i).
@@ -952,7 +1014,7 @@ function buildAnchorElMap(body: Element): Map<number, Element> {
  * corrupt). The surviving set is identity-only (any block with a numeric anchorId) — this INCLUDES an
  * unsupported-format image that round-tripped as a docx_link fallback, so it is preserved not deleted.
  */
-function reconcileImageAnchors(anchorEl: Map<number, Element>, blocks: DocBlock[]): void {
+function reconcileImageAnchors(anchorEl: Map<number, Element>, blocks: DocBlock[], remove: (p: Element) => void): void {
   const m = anchorEl.size;
   if (m === 0) return;
   const drawBlocks = blocks.filter((b): b is DocImageBlock => isDocImageBlock(b) && typeof b.anchorId === 'number');
@@ -962,7 +1024,7 @@ function reconcileImageAnchors(anchorEl: Map<number, Element>, blocks: DocBlock[
   for (let i = 0; i < m; i++) {
     const el = anchorEl.get(i);
     if (!el) continue;
-    if (!S.has(i)) { el.remove(); continue; }        // user-deleted (no surviving anchor for id i)
+    if (!S.has(i)) { remove(el); continue; }         // user-deleted (no surviving anchor for id i)
     const blk = drawBlocks.find(b => b.anchorId === i);
     if (!blk || !blk.image) continue;                // unextracted image → preserve verbatim, no resize
     const cx = Math.round(blk.image.widthPt * EMU_PER_PT_M);
@@ -979,27 +1041,43 @@ function reconcileImageAnchors(anchorEl: Map<number, Element>, blocks: DocBlock[
  * applyParagraphRuns: top-level paragraphs AND tables (cells rewritten, structure verbatim).
  * `opts.editImages` (editor save only) runs the image pre-passes, which share a once-built `anchorEl`
  * identity map: reconcileImageAnchors (delete/resize) → placeImageAnchors (move existing by anchorId +
- * insert new via opts.mintImage) → reconcileContainer (unchanged). Legacy callers (applyParagraphRuns,
+ * insert new via opts.mintImage) → the block pass. Legacy callers (applyParagraphRuns,
  * paragraphs-only) omit editImages → images preserved verbatim (byte-identical).
  */
 export function applyBlocks(
   documentXml: string,
   blocks: DocBlock[],
   ids?: DocApplyIds,
-  opts?: { editImages?: boolean; mintImage?: (bytes: Uint8Array, mime: 'image/png' | 'image/jpeg') => string },
+  opts?: {
+    editImages?: boolean;
+    mintImage?: (bytes: Uint8Array, mime: 'image/png' | 'image/jpeg') => string;
+    /** The model as it was before the user touched it. The editor passes its own unedited read-back, so
+     * whatever its document structure cannot hold is not mistaken for an edit. Default: a fresh parse. */
+    baseline?: DocBlock[];
+  },
 ): string {
   const dom = new DOMParser().parseFromString(documentXml, 'application/xml');
   if (dom.getElementsByTagName('parsererror').length > 0) return documentXml;
   const body = dom.getElementsByTagName('w:body')[0];
   if (!body) return documentXml;
+  const serialize = (): string => new XMLSerializer().serializeToString(dom);
+  const untouched = serialize();
+  const ix = new SourceIndex(dom, documentXml);
+  const parsed = parseContainerBlocks(body, { ix }, true);
+  const model = matchByPosition(blocks, parsed, !opts?.baseline);
+  const save = new SavePass(dom, ix, ids, body, model, opts?.baseline ?? parsed);
   if (opts?.editImages) {
     const anchorEl = buildAnchorElMap(body);
-    reconcileImageAnchors(anchorEl, blocks);
-    placeImageAnchors(opts.mintImage, anchorEl, body, blocks);
+    reconcileImageAnchors(anchorEl, model, p => save.retire(p));
+    save.placed = placeImageAnchors(opts.mintImage, anchorEl, body, model);
   }
-  reconcileContainer(dom, body, blocks, ids, false);
-  return new XMLSerializer().serializeToString(dom);
+  save.container(body, model);
+  const saved = serialize();
+  // Nothing changed → the original string, not a re-serialization of it.
+  return saved === untouched ? documentXml : saved.replace(XML_PROLOG, () => XML_PROLOG.exec(documentXml)?.[0] ?? '');
 }
+/** Everything before the root element. A serializer may drop or rewrite the XML declaration. */
+const XML_PROLOG = /^(?:\s|<\?[\s\S]*?\?>|<!--[\s\S]*?-->)*/;
 
 /**
  * Write a full per-run model back into the ORIGINAL document XML IN PLACE — the

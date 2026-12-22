@@ -4,23 +4,55 @@
  * and strong/em/code/link marks) with:
  *   - bullet/ordered lists via prosemirror-schema-list (MIT)
  *   - an `underline` mark and `fontFamily` / `fontSize` attribute-marks
+ *   - `src` identities on paragraphs, headings, rows and cells, a `srcRun` mark on text, and the opaque
+ *     inline `docx_atom` — what the save needs to leave alone everything the user did not change
  * Everything maps cleanly to OOXML run/paragraph properties on save (docxProseMirror).
  */
 import { Schema, type DOMOutputSpec, type Mark, type Node as PMNode } from 'prosemirror-model';
 import { schema as basicSchema } from 'prosemirror-schema-basic';
 import { addListNodes } from 'prosemirror-schema-list';
 import { tableNodes } from 'prosemirror-tables';
+import { t } from '../utils/i18n';
 
 // list_item content = a paragraph followed by any block (allows nested lists).
 // schema.spec.{nodes,marks} are OrderedMaps (the prosemirror-example-setup pattern).
 let nodes = addListNodes(basicSchema.spec.nodes, 'paragraph block*', 'block');
-nodes = nodes.append(
-  tableNodes({
-    tableGroup: 'block',     // tables are top-level + nestable block content
-    cellContent: 'block+',   // cells hold paragraphs, headings, lists, nested tables
-    cellAttributes: {},      // 3a models no extra cell attrs (colspan/rowspan/colwidth are built in)
-  }),
-);
+
+/** Identity of the source element, carried through the clipboard so a cut and pasted paragraph is still
+ * itself. It holds the document's key: pasted into another document it means nothing there. */
+const SRC_ATTR = 'data-docx-src';
+const srcOf = (dom: HTMLElement): string | null => dom.getAttribute(SRC_ATTR);
+const srcAttrs = (node: PMNode): Record<string, string> => (node.attrs.src ? { [SRC_ATTR]: node.attrs.src as string } : {});
+nodes = nodes
+  .update('paragraph', {
+    ...basicSchema.spec.nodes.get('paragraph'),
+    attrs: { src: { default: null } },
+    parseDOM: [{ tag: 'p', getAttrs: (dom: HTMLElement) => ({ src: srcOf(dom) }) }],
+    toDOM: (node: PMNode): DOMOutputSpec => ['p', srcAttrs(node), 0],
+  })
+  .update('heading', {
+    ...basicSchema.spec.nodes.get('heading'),
+    attrs: { level: { default: 1, validate: 'number' }, src: { default: null } },
+    parseDOM: [1, 2, 3, 4, 5, 6].map(level => ({ tag: `h${level}`, getAttrs: (dom: HTMLElement) => ({ level, src: srcOf(dom) }) })),
+    toDOM: (node: PMNode): DOMOutputSpec => [`h${node.attrs.level as number}`, srcAttrs(node), 0],
+  });
+
+const tables = tableNodes({
+  tableGroup: 'block',     // tables are top-level + nestable block content
+  cellContent: 'block+',   // cells hold paragraphs, headings, lists, nested tables
+  cellAttributes: {
+    src: { default: null }, // identity of the source w:tc
+    pad: { // the columns an indented row skips — see DocCell.pad
+      default: false,
+      setDOMAttr: (on, attrs) => { if (on) attrs.style = `${(attrs.style as string | undefined) ?? ''}border:none`; },
+    },
+  },
+});
+nodes = nodes.append({
+  ...tables,
+  table: { ...tables.table, attrs: { src: { default: null } } },
+  table_row: { ...tables.table_row, attrs: { src: { default: null } } },
+});
 // Read-only opaque ANCHOR atoms (Sub-project C Phase 1): a docx_image renders the real
 // extracted picture; a docx_link shows a hyperlink's text. Both are leaf atoms — they round-trip
 // the underlying w:p verbatim via the docModel reconciler's anchor skip (no editing in Phase 1).
@@ -67,12 +99,41 @@ nodes = nodes.append({
     selectable: true,
     // anchorId carries the drawing identity for an UNEXTRACTED-format image that fell back to a link
     // node (so the C2 save pre-pass preserves it instead of deleting it); -1 for a real hyperlink anchor.
-    attrs: { text: { default: '' }, anchorId: { default: -1 } },
+    attrs: { text: { default: '' }, anchorId: { default: -1 }, src: { default: null } },
     toDOM(node: PMNode): DOMOutputSpec {
       return ['p', ['a', { class: 'docx-link-ro' }, node.attrs.text as string]];
     },
   },
+  // Something in a line that the reader sees and the editor cannot edit: a tab, a break, a footnote
+  // mark, a field, an equation, a tracked insertion, an embedded object. One character wide; it can be
+  // stepped over or deleted, and the save writes its source elements back (docInline).
+  docx_atom: {
+    group: 'inline',
+    inline: true,
+    atom: true,
+    attrs: { kind: {}, text: { default: '' }, src: { default: null } },
+    leafText: (node: PMNode): string => node.attrs.text as string,
+    parseDOM: [{
+      tag: 'span[data-docx-atom]',
+      priority: 60,
+      getAttrs: (dom: HTMLElement) => ({ kind: dom.getAttribute('data-docx-atom'), text: dom.getAttribute('data-docx-text') ?? '', src: srcOf(dom) }),
+    }],
+    toDOM(node: PMNode): DOMOutputSpec {
+      const kind = node.attrs.kind as string;
+      const text = node.attrs.text as string;
+      const attrs = { 'data-docx-atom': kind, 'data-docx-text': text, ...srcAttrs(node) };
+      if (kind === 'tab' || kind === 'ptab') return ['span', { ...attrs, style: 'white-space:pre' }, '\t'];
+      if (kind === 'br' || kind === 'cr') return ['span', attrs, ['br']];
+      if (kind === 'pageBreak' || kind === 'columnBreak') {
+        return ['span', { ...attrs, style: 'display:block;border-top:1px dashed #6b7280;margin:4px 0', title: t('docxEditor.keptObject') }];
+      }
+      return ['span', { ...attrs, style: 'background:#e5e7eb;border-radius:2px', title: t('docxEditor.keptObject') }, text || ATOM_GLYPH[kind] || '▣'];
+    },
+  },
 });
+
+/** What an atom with no text of its own shows in the editor. */
+const ATOM_GLYPH: Record<string, string> = { footnoteReference: '†', endnoteReference: '†', softHyphen: '¬', sym: '�' };
 
 const marks = basicSchema.spec.marks.append({
   underline: {
@@ -121,6 +182,15 @@ const marks = basicSchema.spec.marks.append({
     ],
     toDOM(mark: Mark): DOMOutputSpec {
       return ['span', { style: `color: ${mark.attrs.value as string}` }, 0];
+    },
+  },
+  // Which source run the text came from; text typed next to it inherits it. The save starts from that
+  // run's own properties, so formatting the editor does not model (strike, hidden, highlight) stays.
+  srcRun: {
+    attrs: { id: {} },
+    parseDOM: [{ tag: 'span[data-docx-run]', getAttrs: (dom: HTMLElement) => ({ id: dom.getAttribute('data-docx-run') }) }],
+    toDOM(mark: Mark): DOMOutputSpec {
+      return ['span', { 'data-docx-run': mark.attrs.id as string }, 0];
     },
   },
 });

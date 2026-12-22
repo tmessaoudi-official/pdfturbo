@@ -30,7 +30,7 @@ import { buildFindReplaceBar, type FindReplaceBar } from './findReplaceBar';
 import { cleanWordHtml } from './wordPaste';
 import { resetPastedImageAnchors, firstImageFile, insertImageBlob } from './docxImagePaste';
 import { type DocModel, type DocParagraph, type DocRun, type DocBlock, type DocTable, type DocCell, type DocRow, type DocImageBlock, isDocTable, isDocImageBlock, parseDocModel, applyBlocks, type DocApplyIds } from './docModel';
-import { openOpc, getDocumentXml, setDocumentXml, packOpc } from './opcEdit';
+import { openOpc, getDocumentXml, setDocumentXml, packOpc, type OpcPackage } from './opcEdit';
 import { extractDocImages, type DocImage } from './docxImages';
 import { ensureHeadingStyles, ensureListNumbering, buildNumberingMap, buildHyperlinkMap, ensureHyperlinkRel, ensureImagePart } from './opcParts';
 import { gcOrphanMediaParts } from './opcGc';
@@ -49,19 +49,21 @@ function inlineOf(run: DocRun): PMNode {
   if (run.fontSize) marks.push(m.fontSize.create({ size: run.fontSize }));
   if (run.color) marks.push(m.color.create({ value: run.color }));
   if (run.linkUrl) marks.push(m.link.create({ href: run.linkUrl }));
+  if (run.atom) return n.docx_atom.create({ kind: run.atom, text: run.text, src: run.src ?? null }, null, marks);
+  if (run.src) marks.push(m.srcRun.create({ id: run.src }));
   return docxSchema.text(run.text, marks);
 }
 function inlineFor(para: DocParagraph): PMNode[] {
-  return para.runs.filter(r => r.text).map(inlineOf);
+  return para.runs.filter(r => r.text || r.atom).map(inlineOf);
 }
 /** A non-list model paragraph → a `heading` or `paragraph` node. */
 function blockFor(para: DocParagraph): PMNode {
   const inline = inlineFor(para);
-  if (para.heading) return n.heading.create({ level: para.heading }, inline);
-  return n.paragraph.create(null, inline);
+  if (para.heading) return n.heading.create({ level: para.heading, src: para.src ?? null }, inline);
+  return n.paragraph.create({ src: para.src ?? null }, inline);
 }
 function listParagraph(para: DocParagraph): PMNode {
-  return n.paragraph.create(null, inlineFor(para));
+  return n.paragraph.create({ src: para.src ?? null }, inlineFor(para));
 }
 
 /** Build a (possibly nested) list node for items[pos] at `level`, consuming items of
@@ -78,9 +80,10 @@ function buildLevel(items: DocParagraph[], pos: number, level: number): { node: 
     if (lst.level > level) break; // safety: deeper without a same-level parent here
     const children: PMNode[] = [listParagraph(items[i])];
     i += 1;
-    // Absorb a deeper run as a nested list inside this item.
-    if (i < items.length && (items[i].list?.level ?? -1) > level) {
-      const sub = buildLevel(items, i, level + 1);
+    // Absorb the deeper runs that follow as nested lists inside this item — a level may be skipped
+    // (0 then 2), so each starts at its own level, not at level + 1.
+    while (i < items.length && (items[i].list?.level ?? -1) > level) {
+      const sub = buildLevel(items, i, items[i].list?.level ?? level + 1);
       children.push(sub.node);
       i = sub.next;
     }
@@ -113,7 +116,7 @@ function imageBlockToNode(b: DocImageBlock): PMNode {
       anchorId: b.anchorId ?? -1,
     });
   }
-  return n.docx_link.create({ text: b.linkText ?? '', anchorId: b.anchorId ?? -1 });
+  return n.docx_link.create({ text: b.linkText ?? '', anchorId: b.anchorId ?? -1, src: b.src ?? null });
 }
 
 /** Emit a list of DocBlocks (paragraphs + tables + image anchors) into PM block nodes. Shared by body+cells. */
@@ -136,13 +139,13 @@ function blocksToNodes(blocks: DocBlock[]): PMNode[] {
 }
 function tableToNode(table: DocTable): PMNode {
   const rows = table.rows.map(r =>
-    n.table_row.create(null, r.cells.map(cellToNode)),
+    n.table_row.create({ src: r.src ?? null }, r.cells.map(cellToNode)),
   );
-  return n.table.create(null, rows);
+  return n.table.create({ src: table.src ?? null }, rows);
 }
 function cellToNode(cell: DocCell): PMNode {
   const content = blocksToNodes(cell.blocks);
-  const attrs: { colspan?: number; rowspan?: number } = {};
+  const attrs: { colspan?: number; rowspan?: number; src: string | null; pad: boolean } = { src: cell.src ?? null, pad: cell.pad === true };
   if (cell.colspan && cell.colspan > 1) attrs.colspan = cell.colspan;
   if (cell.rowspan && cell.rowspan > 1) attrs.rowspan = cell.rowspan;
   // cellContent is block+ → guarantee at least one paragraph.
@@ -174,10 +177,25 @@ function runsOf(node: PMNode): DocRun[] {
         fontSize: typeof size === 'number' ? size : undefined,
         color: typeof color === 'string' ? color : undefined,
         linkUrl: typeof href === 'string' ? href : undefined,
+        src: attr('srcRun', 'id') as string | undefined,
       });
+    } else if (inline.type.name === 'docx_atom') {
+      const href = inline.marks.find(mk => mk.type.name === 'link')?.attrs.href as unknown;
+      runs.push({
+        text: inline.attrs.text as string,
+        atom: inline.attrs.kind as string,
+        src: srcOf(inline),
+        linkUrl: typeof href === 'string' ? href : undefined,
+      });
+    } else if (inline.type.name === 'hard_break') {
+      runs.push({ text: '\n', atom: 'br' }); // a pasted <br>
     }
   });
   return runs;
+}
+/** The source identity a node carries, if any. */
+function srcOf(node: PMNode): string | undefined {
+  return typeof node.attrs.src === 'string' ? node.attrs.src : undefined;
 }
 function clampHeading(level: unknown): 1 | 2 | 3 {
   const l = Number(level);
@@ -188,9 +206,9 @@ function clampHeading(level: unknown): 1 | 2 | 3 {
 function emitBlock(node: PMNode, depth: number, out: DocParagraph[]): void {
   const name = node.type.name;
   if (name === 'paragraph') {
-    out.push({ runs: runsOf(node) });
+    out.push({ runs: runsOf(node), src: srcOf(node) });
   } else if (name === 'heading') {
-    out.push({ runs: runsOf(node), heading: clampHeading(node.attrs.level) });
+    out.push({ runs: runsOf(node), heading: clampHeading(node.attrs.level), src: srcOf(node) });
   } else if (name === 'bullet_list' || name === 'ordered_list') {
     const ordered = name === 'ordered_list';
     node.forEach(item => {
@@ -198,7 +216,7 @@ function emitBlock(node: PMNode, depth: number, out: DocParagraph[]): void {
       let first = true;
       item.forEach(child => {
         if (child.type.name === 'paragraph' && first) {
-          out.push({ runs: runsOf(child), list: { ordered, level: depth } });
+          out.push({ runs: runsOf(child), list: { ordered, level: depth }, src: srcOf(child) });
           first = false;
         } else {
           emitBlock(child, depth + 1, out);
@@ -212,7 +230,8 @@ function emitBlock(node: PMNode, depth: number, out: DocParagraph[]): void {
 function cellOf(cellNode: PMNode): DocCell {
   const blocks: DocBlock[] = [];
   cellNode.forEach(child => emitBlockTo(child, 0, blocks));
-  const cell: DocCell = { blocks: blocks.length ? blocks : [{ runs: [] }] };
+  const cell: DocCell = { blocks: blocks.length ? blocks : [{ runs: [] }], src: srcOf(cellNode) };
+  if (cellNode.attrs.pad === true) cell.pad = true;
   const colspan = Number(cellNode.attrs.colspan);
   const rowspan = Number(cellNode.attrs.rowspan);
   if (colspan > 1) cell.colspan = colspan;
@@ -238,7 +257,7 @@ function emitBlockTo(node: PMNode, depth: number, out: DocBlock[]): void {
   }
   if (name === 'docx_link') {
     const aid = Number(node.attrs.anchorId);
-    out.push({ kind: 'image', linkText: node.attrs.text as string, ...(aid >= 0 ? { anchorId: aid } : {}) });
+    out.push({ kind: 'image', linkText: node.attrs.text as string, src: srcOf(node), ...(aid >= 0 ? { anchorId: aid } : {}) });
     return;
   }
   if (name === 'table') {
@@ -246,9 +265,9 @@ function emitBlockTo(node: PMNode, depth: number, out: DocBlock[]): void {
     node.forEach(rowNode => {
       const cells: DocCell[] = [];
       rowNode.forEach(cellNode => cells.push(cellOf(cellNode)));
-      rows.push({ cells });
+      rows.push({ cells, src: srcOf(rowNode) });
     });
-    out.push({ kind: 'table', rows });
+    out.push({ kind: 'table', rows, src: srcOf(node) });
     return;
   }
   // emitBlock only pushes paragraphs; emitBlockTo handles tables before delegating.
@@ -266,6 +285,8 @@ export function docToDocModel(doc: PMNode): DocModel {
 export interface DocxEditorHandle {
   /** Serialize the current editor content back into .docx bytes (in-place save). */
   save(): Uint8Array;
+  /** True when the document changed since it was opened or last saved. */
+  isDirty?(): boolean;
   /** The current editable model — used by PDF export. */
   getModel(): DocModel;
   /** Inline images extracted from the OPC (read-only, for PDF export — NOT in the editable model). */
@@ -288,24 +309,17 @@ function collectLinkUrls(blocks: DocBlock[], out: Set<string>): void {
   }
 }
 
-/** Recursively check whether any paragraph in a block tree satisfies `pred`. */
-function anyParagraph(blocks: DocBlock[], pred: (p: DocParagraph) => boolean): boolean {
-  return blocks.some(b =>
-    isDocTable(b)
-      ? b.rows.some(r => r.cells.some(c => anyParagraph(c.blocks, pred)))
-      : isDocImageBlock(b) ? false : pred(b),
-  );
-}
-
 /**
  * Open a .docx, render its top-level paragraphs into an editable ProseMirror view
  * mounted in `container`, and return a handle whose save() writes edits back in
- * place (tables/styles preserved; heading/list ids resolved only when used).
+ * place (whatever was not edited is not rewritten; heading/list ids resolved only when used).
  */
 export function mountDocxEditor(container: HTMLElement, bytes: Uint8Array): DocxEditorHandle {
   const opc = openOpc(bytes);
   const originalXml = getDocumentXml(opc);
-  const model = parseDocModel(originalXml, buildNumberingMap(opc), buildHyperlinkMap(opc));
+  const linkMap = buildHyperlinkMap(opc);
+  const knownLinks = new Map(Array.from(linkMap, ([rId, url]) => [url, rId]));
+  const model = parseDocModel(originalXml, buildNumberingMap(opc), linkMap);
   // Inline images are extracted once from the OPC and exposed read-only for the PDF export. They
   // are ALSO merged (by block index) into the matching image-anchor blocks so the editor can render
   // them inline read-only — the source w:p is still preserved verbatim by the reconciler's anchor
@@ -318,12 +332,18 @@ export function mountDocxEditor(container: HTMLElement, bytes: Uint8Array): Docx
     }
   }
 
+  const openedDoc = docModelToDoc(model);
+  let savedDoc = openedDoc;
+  // What the editor says about the document before anyone touches it. The save compares with THIS, not
+  // with a parse of the file, so what the editor's structure cannot hold is not taken for an edit.
+  const baseline = docToDocModel(openedDoc).blocks;
+
   // Forward-declared so the Mod-f/Mod-h keymap (built at state creation, before the
   // view+bar exist) can open the bar once it's wired up.
   let barRef: FindReplaceBar | null = null;
 
   const state = EditorState.create({
-    doc: docModelToDoc(model),
+    doc: openedDoc,
     plugins: [
       // Editor-wide undo (C2): records every transaction so resize/delete AND typing are undoable.
       // First in the list so it wraps all later keymaps' transactions. Composes with findReplacePlugin's
@@ -410,35 +430,47 @@ export function mountDocxEditor(container: HTMLElement, bytes: Uint8Array): Docx
     findReplaceBar: bar.dom,
     save(): Uint8Array {
       const edited = docToDocModel(view.state.doc);
-      const hasHeading = anyParagraph(edited.blocks, p => p.heading !== undefined);
-      const hasList = anyParagraph(edited.blocks, p => p.list !== undefined);
-      // Resolve external links → rIds (reuse-or-create rels). Invalid schemes are dropped here,
-      // so the run keeps no rId → setRunsOn emits it as plain text (no relationship created).
+      // Every save starts from the package as it was opened: what one save adds (an image, a style) or
+      // collects (a deleted picture's bytes) must not decide what the next one finds after an undo.
+      const pkg: OpcPackage = { files: { ...opc.files } };
+      // A link target the document already has keeps its relationship, whatever its scheme (tel:, file:,
+      // a relative path). Only a NEW target is sanitized; an unsafe one is written as plain text.
       const rawUrls = new Set<string>();
       collectLinkUrls(edited.blocks, rawUrls);
       const links = new Map<string, string>();
       for (const raw of rawUrls) {
-        const safe = sanitizeLinkUrl(raw);
-        if (safe) links.set(raw, ensureHyperlinkRel(opc, safe));
+        const known = knownLinks.get(raw);
+        const safe = known ? null : sanitizeLinkUrl(raw);
+        if (known) links.set(raw, known);
+        else if (safe) links.set(raw, ensureHyperlinkRel(pkg, safe));
       }
-      let ids: DocApplyIds | undefined;
-      if (hasHeading || hasList || links.size > 0) {
-        const heading = hasHeading ? ensureHeadingStyles(opc) : { 1: 'Heading1', 2: 'Heading2', 3: 'Heading3' };
-        const list = hasList ? ensureListNumbering(opc) : { bulletNumId: 0, orderedNumId: 0 };
-        ids = { heading, bulletNumId: list.bulletNumId, orderedNumId: list.orderedNumId, links: links.size ? links : undefined };
-      }
-      setDocumentXml(opc, applyBlocks(originalXml, edited.blocks, ids, {
+      // Styles and numbering are looked up (and injected when missing) only if a paragraph needs one.
+      let headings: DocApplyIds['heading'] | undefined;
+      let lists: ReturnType<typeof ensureListNumbering> | undefined;
+      const ids: DocApplyIds = {
+        get heading() { return (headings ??= ensureHeadingStyles(pkg)); },
+        get bulletNumId() { return (lists ??= ensureListNumbering(pkg)).bulletNumId; },
+        get orderedNumId() { return (lists ??= ensureListNumbering(pkg)).orderedNumId; },
+        links,
+      };
+      const xml = applyBlocks(originalXml, edited.blocks, ids, {
         editImages: true,
-        mintImage: (bytes, mime) => ensureImagePart(opc, bytes, mime).rId,
-      }));
+        mintImage: (img, mime) => ensureImagePart(pkg, img, mime).rId,
+        baseline,
+      });
+      if (xml !== originalXml) setDocumentXml(pkg, xml);
       // WS4-D — the delete pre-pass above removes an image's anchor paragraph, which strips its
       // `r:embed` from document.xml but leaves the relationship and `word/media/imageN.*` behind:
       // the picture is gone from Word and still in the file, recoverable by renaming to `.zip`.
       // Runs LAST, once every part this save is going to rewrite has been written, because it
       // decides what is reachable by reading those parts. It is a no-op on a package with no
       // orphan, so a save that deletes nothing stays byte-identical.
-      gcOrphanMediaParts(opc);
-      return packOpc(opc);
+      gcOrphanMediaParts(pkg);
+      savedDoc = view.state.doc;
+      return packOpc(pkg);
+    },
+    isDirty(): boolean {
+      return !view.state.doc.eq(savedDoc);
     },
     getModel(): DocModel {
       return docToDocModel(view.state.doc);

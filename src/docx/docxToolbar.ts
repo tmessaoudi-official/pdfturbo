@@ -18,6 +18,16 @@ import { t } from '../utils/i18n';
 const m = docxSchema.marks;
 const n = docxSchema.nodes;
 
+/** Change the block type of the selection. The paragraph stays the same paragraph of the file. */
+function setBlock(type: NodeType, attrs: Record<string, unknown> = {}): Command {
+  return (state, dispatch) => {
+    if (!setBlockType(type, attrs)(state)) return false;
+    const { from, to } = state.selection;
+    dispatch?.(state.tr.setBlockType(from, to, type, node => ({ ...attrs, src: node.attrs.src as string | null })).scrollIntoView());
+    return true;
+  };
+}
+
 const FONTS = ['Arial', 'Calibri', 'Times New Roman', 'Georgia', 'Courier New', 'Verdana'];
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 24, 28, 32, 36, 48];
 
@@ -119,6 +129,7 @@ export function buildDocxToolbar(view: EditorView): DocxToolbar {
   const headingSel = document.createElement('select');
   headingSel.className = 'docx-tb-select';
   headingSel.dataset.act = 'heading';
+  headingSel.setAttribute('aria-label', t('docxToolbar.blockType'));
   for (const [val, key] of [['0', 'headingNormal'], ['1', 'h1'], ['2', 'h2'], ['3', 'h3']] as const) {
     const o = document.createElement('option');
     o.value = val;
@@ -127,13 +138,14 @@ export function buildDocxToolbar(view: EditorView): DocxToolbar {
   }
   headingSel.addEventListener('change', () => {
     const lvl = Number(headingSel.value);
-    run(lvl === 0 ? setBlockType(n.paragraph) : setBlockType(n.heading, { level: lvl }));
+    run(lvl === 0 ? setBlock(n.paragraph) : setBlock(n.heading, { level: lvl }));
   });
 
   // Font-family select (first option = inherit/clear).
   const fontSel = document.createElement('select');
   fontSel.className = 'docx-tb-select';
   fontSel.dataset.act = 'font';
+  fontSel.setAttribute('aria-label', t('docxToolbar.font'));
   const fontDefault = document.createElement('option');
   fontDefault.value = '';
   fontDefault.textContent = t('docxToolbar.font');
@@ -152,6 +164,7 @@ export function buildDocxToolbar(view: EditorView): DocxToolbar {
   const sizeSel = document.createElement('select');
   sizeSel.className = 'docx-tb-select';
   sizeSel.dataset.act = 'size';
+  sizeSel.setAttribute('aria-label', t('docxToolbar.size'));
   const sizeDefault = document.createElement('option');
   sizeDefault.value = '';
   sizeDefault.textContent = t('docxToolbar.size');
@@ -173,6 +186,7 @@ export function buildDocxToolbar(view: EditorView): DocxToolbar {
   colorInput.className = 'docx-tb-color';
   colorInput.dataset.act = 'color';
   colorInput.title = t('docxToolbar.color');
+  colorInput.setAttribute('aria-label', t('docxToolbar.color'));
   colorInput.value = '#000000';
   colorInput.addEventListener('input', () => run(setMarkAttr(m.color, { value: colorInput.value })));
 
@@ -189,6 +203,7 @@ export function buildDocxToolbar(view: EditorView): DocxToolbar {
   linkInput.className = 'docx-tb-linkinput';
   linkInput.dataset.act = 'linkInput';
   linkInput.placeholder = t('docxToolbar.linkPrompt');
+  linkInput.setAttribute('aria-label', t('docxToolbar.linkPrompt'));
   linkInput.style.display = 'none';
   const applyLink = (): void => {
     const url = sanitizeLinkUrl(linkInput.value);
@@ -199,7 +214,7 @@ export function buildDocxToolbar(view: EditorView): DocxToolbar {
   linkInput.addEventListener('mousedown', e => e.stopPropagation());
   linkInput.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); applyLink(); }
-    else if (e.key === 'Escape') { linkInput.value = ''; linkInput.style.display = 'none'; view.focus(); }
+    else if (e.key === 'Escape') { e.stopPropagation(); linkInput.value = ''; linkInput.style.display = 'none'; view.focus(); }
   });
   const linkBtn = document.createElement('button');
   linkBtn.type = 'button';

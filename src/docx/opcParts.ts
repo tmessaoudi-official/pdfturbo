@@ -266,16 +266,17 @@ export function ensureHeadingStyles(opc: OpcPackage): { 1: string; 2: string; 3:
 /** numId → list format, read from a numbering Document (abstractNum ilvl-0 numFmt). */
 function numberingMapFromDom(dom: Document): NumberingMap {
   const map: NumberingMap = new Map();
-  const absFmt = new Map<string, 'bullet' | 'decimal' | 'other'>();
+  type Format = 'bullet' | 'decimal' | 'other' | 'none';
+  const absFmt = new Map<string, Format>();
   const abs = dom.getElementsByTagName('w:abstractNum');
   for (let i = 0; i < abs.length; i++) {
     const id = abs[i].getAttribute('w:abstractNumId') ?? '';
     const lvls = abs[i].getElementsByTagName('w:lvl');
-    let fmt: 'bullet' | 'decimal' | 'other' = 'other';
+    let fmt: Format = 'none';
     for (let j = 0; j < lvls.length; j++) {
       if ((lvls[j].getAttribute('w:ilvl') ?? '') === '0') {
         const v = lvls[j].getElementsByTagName('w:numFmt')[0]?.getAttribute('w:val') ?? '';
-        fmt = v === 'bullet' ? 'bullet' : v === 'decimal' ? 'decimal' : 'other';
+        fmt = v === 'bullet' || v === 'decimal' ? v : v === 'none' || v === '' ? 'none' : 'other';
         break;
       }
     }
@@ -285,7 +286,7 @@ function numberingMapFromDom(dom: Document): NumberingMap {
   for (let i = 0; i < nums.length; i++) {
     const numId = Number(nums[i].getAttribute('w:numId'));
     const absRef = nums[i].getElementsByTagName('w:abstractNumId')[0]?.getAttribute('w:val') ?? '';
-    if (Number.isFinite(numId)) map.set(numId, absFmt.get(absRef) ?? 'other');
+    if (Number.isFinite(numId)) map.set(numId, absFmt.get(absRef) ?? 'none');
   }
   return map;
 }

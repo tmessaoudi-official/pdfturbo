@@ -111,12 +111,15 @@
     "clearRecentFiles": "مسح الملفات الأخيرة"
   },
   "docxEditor": {
+    "image": "صورة",
     "deleteImage": "حذف الصورة",
     "moveImageUp": "تحريك الصورة لأعلى",
     "moveImageDown": "تحريك الصورة لأسفل",
+    "keptObject": "يُحفظ كما هو — يمكن حذفه ولكن لا يمكن تعديله هنا",
     "title": "تحرير مستند Word",
     "save": "حفظ .docx",
     "close": "إغلاق",
+    "confirmClose": "هل تريد إغلاق هذا المستند؟ ستفقد التغييرات التي لم تحفظها.",
     "saved": "تم حفظ المستند المعدّل",
     "openFailed": "تعذّر فتح مستند Word هذا",
     "saveFailed": "تعذّر حفظ المستند",
@@ -131,6 +134,7 @@
     "bold": "غامق",
     "italic": "مائل",
     "underline": "تسطير",
+    "blockType": "نمط الفقرة",
     "headingNormal": "عادي",
     "h1": "عنوان 1",
     "h2": "عنوان 2",

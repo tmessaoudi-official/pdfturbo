@@ -44,7 +44,7 @@ function _cleanStyle(el: Element): void {
 function _isEmptyBlock(el: Element): boolean {
   const tag = el.tagName.toLowerCase();
   if (tag !== 'p' && tag !== 'div') return false;
-  if (el.querySelector('img, br') !== null) return false;
+  if (el.querySelector('img, br, [data-docx-atom]') !== null) return false;
   return (el.textContent ?? '').replace(/ /g, ' ').trim() === '';
 }
 

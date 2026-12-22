@@ -111,12 +111,15 @@
     "clearRecentFiles": "Clear recent files"
   },
   "docxEditor": {
+    "image": "Picture",
     "deleteImage": "Delete image",
     "moveImageUp": "Move image up",
     "moveImageDown": "Move image down",
+    "keptObject": "Kept as it is — it can be deleted but not edited here",
     "title": "Edit Word document",
     "save": "Save .docx",
     "close": "Close",
+    "confirmClose": "Close this document? The changes you have not saved will be lost.",
     "saved": "Saved edited document",
     "openFailed": "Couldn't open this Word document",
     "saveFailed": "Couldn't save the document",
@@ -131,6 +134,7 @@
     "bold": "Bold",
     "italic": "Italic",
     "underline": "Underline",
+    "blockType": "Paragraph style",
     "headingNormal": "Normal",
     "h1": "Heading 1",
     "h2": "Heading 2",

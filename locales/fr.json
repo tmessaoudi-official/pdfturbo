@@ -111,12 +111,15 @@
     "clearRecentFiles": "Effacer les fichiers récents"
   },
   "docxEditor": {
+    "image": "Image",
     "deleteImage": "Supprimer l'image",
     "moveImageUp": "Monter l'image",
     "moveImageDown": "Descendre l'image",
+    "keptObject": "Conservé tel quel — peut être supprimé mais pas modifié ici",
     "title": "Éditer le document Word",
     "save": "Enregistrer .docx",
     "close": "Fermer",
+    "confirmClose": "Fermer ce document ? Les modifications non enregistrées seront perdues.",
     "saved": "Document modifié enregistré",
     "openFailed": "Impossible d'ouvrir ce document Word",
     "saveFailed": "Impossible d'enregistrer le document",
@@ -131,6 +134,7 @@
     "bold": "Gras",
     "italic": "Italique",
     "underline": "Souligné",
+    "blockType": "Style de paragraphe",
     "headingNormal": "Normal",
     "h1": "Titre 1",
     "h2": "Titre 2",
