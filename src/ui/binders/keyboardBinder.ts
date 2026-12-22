@@ -65,9 +65,9 @@ export function bindKeyboardEvents(app: PDFTurboApp): void {
       return;
     }
     if (e.defaultPrevented || isTyping(e.target)) return;
-    // The help dialog closes with the key that opens it; every other shortcut acts on the page behind a dialog.
-    if (e.key === '?' && app.ui.helpModal.classList.contains('active')) { app._toggleHelp(); return; }
-    if (isDialogOpen()) return;
+    // Shortcuts act on the page behind a dialog, but for the `?` that opened the help, which also closes it.
+    const closesHelp = e.key === '?' && app.ui.helpModal.classList.contains('active');
+    if (isDialogOpen() && !closesHelp) return;
     if (e.ctrlKey || e.metaKey) {
       switch (e.key.toLowerCase()) {
         case 'z': e.preventDefault(); if (e.shiftKey) app.redo(); else app.undo(); break;
