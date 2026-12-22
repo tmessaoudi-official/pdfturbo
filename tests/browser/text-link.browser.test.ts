@@ -46,6 +46,18 @@ describe('Feature 3 — overlay link annotation bakes into the export', () => {
     expect(link?.rect?.length).toBe(4);
   });
 
+  it.each([
+    ['https://x.example/a)b', 'https://x.example/a%29b'],
+    ['https://x.example/a(b', 'https://x.example/a%28b'],
+    ['https://x.example/a\\b', 'https://x.example/a/b'],
+    ['https://x.example/é日', 'https://x.example/%C3%A9%E6%97%A5'],
+    ['https://x.example/Foo_(bar)', 'https://x.example/Foo_(bar)'],
+  ])('a link to %s survives the file', async (linkUrl, read) => {
+    const te = new TextElement(40, 40, 'p1', { linkUrl, fontSize: 18, width: 160, height: 30 });
+    te.text = 'Click me';
+    expect((await bakeAndGetAnnots(te)).find((a) => a.subtype === 'Link')?.url).toBe(read);
+  });
+
   it('drops a javascript: URL set directly on the element (no annotation)', async () => {
     const te = new TextElement(40, 40, 'p1', { fontSize: 18, width: 160, height: 30 });
     te.text = 'evil';

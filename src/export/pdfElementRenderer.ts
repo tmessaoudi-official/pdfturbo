@@ -13,7 +13,7 @@ import { dropInvisible, noteUndrawn } from './undrawn';
 import { isArabicText } from '../shared-kernel/text/script';
 import { drawStyledTextLine, hasAdvancedText } from './styledText';
 import { arabicAlign, layoutTextLines } from './textLayout';
-import { sanitizeLinkUrl } from '../utils/linkUrl';
+import { sanitizeLinkUrl, toPdfUri } from '../utils/linkUrl';
 import { drawOrientedImage, jpegOrientation } from '../utils/jpegOrientation';
 import { PDFName, PDFArray, PDFNumber, PDFString, breakTextIntoLines } from '@cantoo/pdf-lib';
 
@@ -61,7 +61,7 @@ function fitNoteLines(lines: string[], width: number, height: number, widthOf: (
  */
 // oxlint-disable-next-line typescript/no-explicit-any -- pdf-lib PDFPage/PDFContext internals are untyped here
 export function addUriLinkAnnotation(page: any, ctx: any, rect: { x: number; y: number; w: number; h: number }, url: string): void {
-  const action = ctx.obj({ S: PDFName.of('URI'), URI: PDFString.of(url) });
+  const action = ctx.obj({ S: PDFName.of('URI'), URI: PDFString.of(toPdfUri(url)) });
   const rectArr = PDFArray.withContext(ctx);
   for (const n of [rect.x, rect.y, rect.x + rect.w, rect.y + rect.h]) rectArr.push(PDFNumber.of(n));
   const border = PDFArray.withContext(ctx);
