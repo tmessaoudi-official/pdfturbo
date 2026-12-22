@@ -276,6 +276,8 @@ export class DocumentLoader {
     this._ctx.setCurrentFilename(null);
 
     this._ctx.clearCanvases();
+    // The live watermark and the crop frame are drawn over the page, on nodes of their own.
+    document.querySelectorAll('#watermarkOverlay, #cropFrameOverlay').forEach(el => el.remove());
 
     this._ctx.ui.pageThumbnailContainer.style.display = 'none';
     this._ctx.ui.pageThumbnailContainer.innerHTML = '';
