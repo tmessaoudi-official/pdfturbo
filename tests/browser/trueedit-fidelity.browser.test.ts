@@ -8,7 +8,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import pdfjsWorkerShimUrl from '../../src/utils/pdf-worker-shim?worker&url';
 import { replaceTextAt, changeSizeAt, changeColorAt } from '../../src/utils/contentStreamEditor';
-import { makeContentPdf, loadContentPdf } from '../utils/_contentPdfFixture';
+import { makeContentPdf, loadContentPdf, type ContentPdfOptions } from '../utils/_contentPdfFixture';
 import chromeUrl from '../fixtures/corpus-public/arabic-allcases.pdf?url';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerShimUrl as string;
@@ -49,9 +49,10 @@ const REDRAW = { bold: false };
 type Edit = (d: PDFDocument) => Promise<unknown>;
 const replace = (x: number, y: number, text: string, style?: { bold?: boolean; fontSize?: number }): Edit => d => replaceTextAt(d, 0, { x, y }, text, 5, style);
 const CHROME = (t: string) => `.24 0 0 -.24 0 792 cm q BT /F1 100 Tf 1 0 0 -1 400 1000 Tm (${t}) Tj ET Q`;
+const SPOT = { ColorSpace: { CS0: ['Separation', 'Red', 'DeviceRGB', { FunctionType: 2, Domain: [0, 1], N: 1, C0: [1, 1, 1], C1: [1, 0, 0] }] } };
 
 describe('a true edit draws what a page written with the new text draws', () => {
-  it.each<[string, string, Edit, string]>([
+  it.each<[string, string, Edit, string, ContentPdfOptions['resources']?]>([
     ['trueedit-2: a page-wide cm left open', CHROME('Hello'), replace(96, 552, 'Howdy', REDRAW), CHROME('Howdy')],
     ['trueedit-6: a line drawn as three shows', 'BT /F1 24 Tf 72 700 Td (Total: ) Tj /F2 24 Tf (42 euros) Tj /F1 24 Tf ( only) Tj ET',
       replace(72, 700, 'Somme totale : ', REDRAW), 'BT /F1 24 Tf 72 700 Td (Somme totale : ) Tj /F2 24 Tf (42 euros) Tj /F1 24 Tf ( only) Tj ET'],
@@ -64,10 +65,19 @@ describe('a true edit draws what a page written with the new text draws', () => 
       'BT /F1 24 Tf 0 0 1 rg 72 700 Td (One) Tj 1 0 0 rg 0 -40 Td (Two) Tj 0 0 1 rg 0 -40 Td (Three) Tj ET 72 500 90 30 re f'],
     ['trueedit-14: black text after a grey box', 'q 0.9 g 60 680 300 50 re f Q BT /F1 24 Tf 72 700 Td (Hello world) Tj ET',
       replace(72, 700, 'Hello there', REDRAW), 'q 0.9 g 60 680 300 50 re f Q BT /F1 24 Tf 72 700 Td (Hello there) Tj ET'],
-  ])('%s', async (_name, source, edit, wanted) => {
-    const doc = await loadContentPdf(source);
+    ['trueedit-9: a column gap and a word gap in one TJ', 'BT /F1 24 Tf 72 700 Td [(Name)-6000(Price)-250(EUR)]TJ ET',
+      replace(72, 700, 'Name Cost USD'), 'BT /F1 24 Tf 72 700 Td [(Name)-6000(Cost)-250(USD)]TJ ET'],
+    ['trueedit-6: a line fixed from right to left', 'BT /F1 24 Tf 72 700 Td (Total: ) Tj /F2 24 Tf (42 euros) Tj ET',
+      async d => { await replaceTextAt(d, 0, { x: 72 + 65.4, y: 700 }, '43 euros', 5, REDRAW); return replaceTextAt(d, 0, { x: 72, y: 700 }, 'Grand total: ', 5, REDRAW); },
+      'BT /F1 24 Tf 72 700 Td (Grand total: ) Tj /F2 24 Tf (43 euros) Tj ET'],
+    ['trueedit-2: an outline in a spot colour, its space left on', '/CS0 CS 1 SCN 2 w 1 Tr BT /F1 60 Tf 72 700 Td (Hello) Tj ET',
+      replace(72, 700, 'Howdy', REDRAW), '1 0 0 RG 2 w 1 Tr BT /F1 60 Tf 72 700 Td (Howdy) Tj ET', SPOT],
+    ['trueedit-2: a clip and a transparency left on', 'BT /F1 24 Tf 72 700 Td (Hello) Tj ET /GS0 gs 300 300 50 50 re W n',
+      replace(72, 700, 'Howdy', REDRAW), 'BT /F1 24 Tf 72 700 Td (Howdy) Tj ET', { ExtGState: { GS0: { ca: 0.1 } } }],
+  ])('%s', async (_name, source, edit, wanted, resources) => {
+    const doc = await loadContentPdf(source, { resources });
     expect(await edit(doc)).toBe(true);
-    const [before, after, expected] = [await render(await makeContentPdf(source)), await render(await doc.save()), await render(await makeContentPdf(wanted))];
+    const [before, after, expected] = [await render(await makeContentPdf(source, { resources })), await render(await doc.save()), await render(await makeContentPdf(wanted))];
     expect(difference(before, expected).count).toBeGreaterThan(100); // the case does ask for a visible change
     expect(difference(after, expected).count).toBeLessThan(20);
   });

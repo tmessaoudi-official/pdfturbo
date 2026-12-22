@@ -150,6 +150,20 @@ describe('where the fallback box and the inline editor land (trueedit-7)', () =>
     for (const e of elements) expectOver(e, middle, rotation);
   });
 
+  // Arabic goes to the overlay at once, by a path of its own.
+  const ARABIC: ContentPdfOptions = { fonts: { F1: {
+    Type: 'Font', Subtype: 'Type1', BaseFont: 'ABCDEF+Naskh', FirstChar: 97, LastChar: 101, Widths: Array(5).fill(750),
+    Encoding: { Type: 'Encoding', Differences: [97, 'uni0645', 'uni0631', 'uni062D', 'uni0628', 'uni0627'] },
+    FontDescriptor: { Type: 'FontDescriptor', FontName: 'ABCDEF+Naskh', Flags: 32 },
+  } } };
+  it.each(CASES)('covers an Arabic word on %s', async (_n, o, user, middle, rotation) => {
+    const p = await open('BT /F1 12 Tf 150 700 Td (abcde) Tj ET', { ...o, ...ARABIC }, user);
+    expect(await p.click(middle.x, middle.y)).toBeNull();
+    const elements = await p.overlay();
+    expect((elements[1] as unknown as { text: string }).text).toMatch(/^[\u0600-\u06ff]{5}$/);
+    for (const e of elements) expectOver(e, middle, rotation);
+  });
+
   it('puts the inline editor over the word on a cropped page', async () => {
     const p = await open(TEXT, { cropBox: [100, 200, 512, 792] });
     const input = await p.click(72, 86);

@@ -465,6 +465,12 @@ describe('the size of a run whose matrix scales it (trueedit-12)', () => {
     }
   });
 
+  it('a negative size under a flipped matrix keeps the text upright', async () => {
+    const doc = await loadContentPdf('BT /F1 -12 Tf -1 0 0 -1 72 700 Tm (Hello) Tj ET');
+    await changeSizeAt(doc, 0, at(72, 700), 14);
+    expect(pageStream(doc)).toContain('/F1 -14 Tf (Hello) Tj');
+  });
+
   it('counts the matrix that places a form', async () => {
     for (const style of [undefined, { fontSize: 14, bold: true }]) {
       const doc = await loadContentPdf('q 2 0 0 2 0 0 cm /Fm0 Do Q', { form: { content: 'BT /F1 6 Tf 36 350 Td (Hello) Tj ET' } });
@@ -488,6 +494,19 @@ describe('restyling one run of a block that shares its font and colour (trueedit
     const doc = await loadContentPdf(BLOCK);
     expect(await changeColorAt(doc, 0, at(72, 686), { r: 1, g: 0, b: 0 })).toBe(true);
     expect(fills(doc)).toEqual(['0 0 1 rg', '1 0 0 rg', '0 0 1 rg']);
+  });
+
+  it('a text drawn twice is resized as a whole, and its shadow keeps its colour', async () => {
+    const twice = (shadow: string) => `BT ${shadow} g /F1 12 Tf 72.3 700 Td (Hello) Tj ET BT 0 g /F1 12 Tf 72 700 Td (Hello) Tj ET`;
+    const sized = await loadContentPdf(twice('0.7'));
+    await changeSizeAt(sized, 0, at(72, 700), 24);
+    expect((await shownText(sized)).map(t => t.size)).toEqual([24, 24]);
+    const coloured = await loadContentPdf(twice('0.7'));
+    await changeColorAt(coloured, 0, at(72, 700), { r: 1, g: 0, b: 0 });
+    expect(fills(coloured)).toEqual(['0.7 g', '1 0 0 rg']);
+    const bold = await loadContentPdf(twice('0')); // the second pass of a fake bold is the same text in the same colour
+    await changeColorAt(bold, 0, at(72, 700), { r: 1, g: 0, b: 0 });
+    expect(fills(bold)).toEqual(['1 0 0 rg', '1 0 0 rg']);
   });
 
   it('a colour change does not recolour a closed box, and the black after it stays black', async () => {
