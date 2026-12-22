@@ -6,8 +6,8 @@
  * They do NOT cover the remaining branches. These jsdom tests pin the per-type
  * draw calls via a recording mock page — no canvas, no font fetch — so the
  * Record<ElementType, renderFn> dispatch extraction is behavior-guarded:
- *   - shape arrow   → 3 drawLine (shaft + 2 head strokes)
- *   - shape ellipse → 1 drawEllipse with the right half-axes
+ *   - shape arrow   → 1 drawLine (shaft) + 1 filled drawSvgPath (head)
+ *   - shape ellipse → 1 drawEllipse with the right half-axes (the border inside the box)
  *   - shape freehand→ 1 drawSvgPath (M…L…), and <2 points draws nothing
  *   - comment       → drawRectangle, plus drawText only when text is present
  *   - dispatch      → EVERY ElementType routes to a renderer that draws
@@ -57,17 +57,21 @@ const el = <T extends object>(o: T): PDFElement => o as unknown as PDFElement;
 const of = (calls: DrawCall[], m: string) => calls.filter(c => c.method === m);
 
 describe('renderElementToPdfLib — branch coverage (M2 #23)', () => {
-  it('shape arrow draws three lines (shaft + two arrowhead strokes)', async () => {
+  it('shape arrow draws its shaft as a line and its head as one filled triangle', async () => {
     const { ctx, calls } = makeRecordingCtx();
     await renderElementToPdfLib(el({
       type: 'shape', shapeType: 'arrow', x: 10, y: 10, width: 80, height: 0,
       x1: 10, y1: 10, x2: 90, y2: 10, strokeColor: '#000000', strokeWidth: 2, rotation: 0,
     }), ctx);
-    expect(of(calls, 'drawLine')).toHaveLength(3);
+    expect(of(calls, 'drawLine')).toHaveLength(1);
+    const head = of(calls, 'drawSvgPath');
+    expect(head).toHaveLength(1);
+    expect(head[0].args[0]).toMatch(/^M 90 10 L .+ L .+ Z$/);
+    expect(head[0].args[1]).toMatchObject({ color: { r: 0, g: 0, b: 0 } });
     expect(of(calls, 'drawEllipse')).toHaveLength(0);
   });
 
-  it('shape ellipse draws one ellipse with width/2 and height/2 half-axes', async () => {
+  it('shape ellipse draws one ellipse whose border stays inside the box', async () => {
     const { ctx, calls } = makeRecordingCtx();
     await renderElementToPdfLib(el({
       type: 'shape', shapeType: 'ellipse', x: 10, y: 10, width: 80, height: 40,
@@ -76,8 +80,8 @@ describe('renderElementToPdfLib — branch coverage (M2 #23)', () => {
     const ell = of(calls, 'drawEllipse');
     expect(ell).toHaveLength(1);
     const opts = ell[0].args[0] as { xScale: number; yScale: number };
-    expect(opts.xScale).toBe(40);
-    expect(opts.yScale).toBe(20);
+    expect(opts.xScale).toBe(39);
+    expect(opts.yScale).toBe(19);
   });
 
   it('shape freehand draws one SVG path (M…L…) and respects fewer-than-2 points', async () => {

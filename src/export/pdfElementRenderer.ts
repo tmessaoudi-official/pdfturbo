@@ -15,7 +15,7 @@ import { drawStyledTextLine, hasAdvancedText } from './styledText';
 import { arabicAlign, layoutTextLines } from './textLayout';
 import { sanitizeLinkUrl, toPdfUri } from '../utils/linkUrl';
 import { drawOrientedImage, jpegOrientation } from '../utils/jpegOrientation';
-import { PDFName, PDFArray, PDFNumber, PDFString, breakTextIntoLines } from '@cantoo/pdf-lib';
+import { LineCapStyle, PDFName, PDFArray, PDFNumber, PDFString, breakTextIntoLines } from '@cantoo/pdf-lib';
 
 /** Hard cap on baked comment text (#QA-2026-06-23 P3 #11) — raised from 200; when the text
  *  exceeds the cap it is truncated WITH a trailing ellipsis so the loss is visible, not silent. */
@@ -396,22 +396,25 @@ function renderShape(element: PDFElement, ctx: PdfRenderCtx, hlp: RenderHelpers)
   // points HERE (before tp); rect/ellipse instead pass `rotate: pdfRotVal` to pdf-lib.
   const pivotX = element.x + element.width / 2;
   const pivotY = element.y + element.height / 2;
+  const fc = she.fillColor ? hexToRgbValues(she.fillColor) : null;
+  const fillOpts = fc ? { color: rgb(fc.r, fc.g, fc.b) } : {};
+  // A PDF border is centred on the outline, so rect and ellipse are drawn half a border smaller on every side: the
+  // border then stays inside the box, as in the editor.
+  const innerW = Math.max(1, element.width - lw), innerH = Math.max(1, element.height - lw);
+  /** An SVG path through page-space points; drawn from the origin { x: 0, y: Ho }, which flips y back. */
+  const svgPath = (pts: Array<{ x: number; y: number }>) => pts.map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${Ho - p.y}`).join(' ');
   switch (she.shapeType) {
     case 'rect': {
-      const ew = swapDims ? element.height : element.width;
-      const eh = swapDims ? element.width : element.height;
-      const corner = rectAnchor(element.x, element.y, element.width, element.height);
+      const ew = swapDims ? innerH : innerW;
+      const eh = swapDims ? innerW : innerH;
+      const corner = rectAnchor(pivotX - innerW / 2, pivotY - innerH / 2, innerW, innerH);
       const a = anchorForCenter(corner.x, corner.y, ew, eh);
-      const fillClr = she.fillColor;
-      const fillOpts = fillClr ? { color: (() => { const fc = hexToRgbValues(fillClr); return rgb(fc.r, fc.g, fc.b); })() } : {};
       page.drawRectangle({ x: a.x, y: a.y, width: ew, height: eh, ...fillOpts, borderColor: shapeColor, borderWidth: lw, ...(pdfRotVal ? { rotate: pdfRotVal } : {}) });
       break;
     }
     case 'ellipse': {
       const center = tp(element.x + element.width / 2, element.y + element.height / 2);
-      const fillClrE = she.fillColor;
-      const fillOptsE = fillClrE ? { color: (() => { const fc = hexToRgbValues(fillClrE); return rgb(fc.r, fc.g, fc.b); })() } : {};
-      page.drawEllipse({ x: center.x, y: center.y, xScale: swapDims ? element.height / 2 : element.width / 2, yScale: swapDims ? element.width / 2 : element.height / 2, ...fillOptsE, borderColor: shapeColor, borderWidth: lw, ...(pdfRotVal ? { rotate: pdfRotVal } : {}) });
+      page.drawEllipse({ x: center.x, y: center.y, xScale: (swapDims ? innerH : innerW) / 2, yScale: (swapDims ? innerW : innerH) / 2, ...fillOpts, borderColor: shapeColor, borderWidth: lw, ...(pdfRotVal ? { rotate: pdfRotVal } : {}) });
       break;
     }
     case 'arrow': {
@@ -423,11 +426,11 @@ function renderShape(element: PDFElement, ctx: PdfRenderCtx, hlp: RenderHelpers)
       const pt1 = tp(r1.x, r1.y);
       const pt2 = tp(r2.x, r2.y);
       const pa = Math.atan2(pt2.y - pt1.y, pt2.x - pt1.x);
-      const headLen = Math.max(12, lw * 5);
-      const headThick = Math.max(1, Math.min(lw, lw * 0.4));
-      page.drawLine({ start: { x: pt1.x, y: pt1.y }, end: { x: pt2.x, y: pt2.y }, thickness: lw, color: shapeColor });
-      page.drawLine({ start: { x: pt2.x, y: pt2.y }, end: { x: pt2.x + headLen * Math.cos(pa + Math.PI * 0.75), y: pt2.y + headLen * Math.sin(pa + Math.PI * 0.75) }, thickness: headThick, color: shapeColor });
-      page.drawLine({ start: { x: pt2.x, y: pt2.y }, end: { x: pt2.x + headLen * Math.cos(pa - Math.PI * 0.75), y: pt2.y + headLen * Math.sin(pa - Math.PI * 0.75) }, thickness: headThick, color: shapeColor });
+      // The editor's head: a filled triangle whose tip is the end point (shapeElement.ts _renderArrow).
+      const headLen = Math.max(8, lw * 4);
+      const wing = (side: number) => ({ x: pt2.x + headLen * Math.cos(pa + side), y: pt2.y + headLen * Math.sin(pa + side) });
+      page.drawLine({ start: { x: pt1.x, y: pt1.y }, end: { x: pt2.x, y: pt2.y }, thickness: lw, color: shapeColor, lineCap: LineCapStyle.Round });
+      page.drawSvgPath(`${svgPath([pt2, wing(Math.PI * 0.8), wing(-Math.PI * 0.8)])} Z`, { x: 0, y: Ho, color: shapeColor, scale: 1 });
       break;
     }
     case 'freehand': {
@@ -437,12 +440,9 @@ function renderShape(element: PDFElement, ctx: PdfRenderCtx, hlp: RenderHelpers)
       // Element rotation is baked in element space BEFORE tp (so the y-flip below is unaffected).
       const tpts = she.points.map(p => {
         const rp = _rotateInElementSpace(p.x, p.y, pivotX, pivotY, elemRot);
-        const r = tp(rp.x, rp.y);
-        return { x: r.x, y: Ho - r.y };
+        return tp(rp.x, rp.y);
       });
-      let d = `M ${tpts[0].x} ${tpts[0].y}`;
-      for (let i = 1; i < tpts.length; i++) d += ` L ${tpts[i].x} ${tpts[i].y}`;
-      page.drawSvgPath(d, { x: 0, y: Ho, borderColor: shapeColor, borderWidth: lw, scale: 1 });
+      page.drawSvgPath(svgPath(tpts), { x: 0, y: Ho, ...fillOpts, borderColor: shapeColor, borderWidth: lw, borderLineCap: LineCapStyle.Round, scale: 1 });
       break;
     }
   }
