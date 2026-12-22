@@ -3,9 +3,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { CanvasClickRouter, type ICanvasClickRouterContext } from '../../src/core/canvasClickRouter';
 import { HistoryManager } from '../../src/core/historyManager';
-import { InkLayer } from '../../src/infra/inkLayer';
+import { InkLayer, type InkStroke } from '../../src/infra/inkLayer';
 import { ShapeElement } from '../../src/elements/shapeElement';
-import type { InkStroke } from '../../src/infra/inkLayer';
 
 const click = (x: number, y: number): MouseEvent => new MouseEvent('click', { clientX: x, clientY: y });
 

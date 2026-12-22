@@ -163,7 +163,7 @@ describe('what reads the page', () => {
       const r = await renderPage(n);
       const h = Object.create(TextEditHandler.prototype) as { _buildOverlayContext: (a: unknown, o: unknown) => { bgColor: string } };
       const got = h._buildOverlayContext({ ui: { canvas: r.canvas }, zoomScale: 1.5 }, {
-        annX: 45, annY: 65, w: 30, h: 30, pageId: 'p', fontName: 'f', pdfjsFontFamily: 'sans-serif', fontSize: 12, text: 'x',
+        annX: 45, annY: 65, w: 30, h: 30, pageId: 'p', fontName: 'f', pdfjsFontFamily: 'sans-serif', fontSize: 12, text: 'x', rotation: 0,
       });
       colours.push(got.bgColor);
     }
