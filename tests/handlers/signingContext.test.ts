@@ -90,6 +90,7 @@ function makeCtx(ui: SignUi) {
   const ctx: ISigningContext = {
     currentFilename: 'doc.pdf',
     currentSignature: null,
+    exportPassword: null,
     ui: ui as unknown as AppDOMRefs,
     reportError,
     assemblePdfBytes,
@@ -197,6 +198,81 @@ describe('SigningHandler.runSignFlow — orchestration moved out of the god-clas
     expect(closeSignModal).toHaveBeenCalled();
     expect(reportError.info).toHaveBeenCalledWith('toast.signed', { name: 'CN=Acme' });
     expect(ui.runSignModal.disabled).toBe(false); // finally re-enables
+  });
+});
+
+describe('SigningHandler.runSignFlow — busy, unreadable and locked', () => {
+  let downloads: string[];
+  beforeEach(() => {
+    vi.clearAllMocks();
+    preflightMock.mockResolvedValue(undefined);
+    signMock.mockResolvedValue({ bytes: new Uint8Array([9]), signerCommonName: 'CN=Acme' });
+    generateMock.mockImplementation(() => Promise.resolve({ p12: new Uint8Array([5, 5]), pem: 'PEM' }));
+    globalThis.URL.createObjectURL = vi.fn().mockReturnValue('blob:x');
+    globalThis.URL.revokeObjectURL = vi.fn();
+    downloads = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download); });
+  });
+
+  function generateUi(cn = 'Jean'): SignUi {
+    const ui = makeUi();
+    ui.signSourceGenerate.checked = true;
+    ui.signGenCN.value = cn;
+    ui.signGenPassword.value = 'pw';
+    ui.signProgressRow.style.display = 'none';
+    return ui;
+  }
+
+  it('the button and the progress row answer the first click at once, and a second click signs nothing (signing-10)', async () => {
+    const ui = generateUi();
+    const { ctx, assemblePdfBytes } = makeCtx(ui);
+    let assembled: (b: Uint8Array) => void = () => {};
+    assemblePdfBytes.mockImplementation(() => new Promise((r) => { assembled = r; }));
+    const handler = new SigningHandler(ctx);
+    ui.runSignModal.addEventListener('click', () => void handler.runSignFlow());
+    const first = handler.runSignFlow();
+    expect([ui.runSignModal.disabled, ui.signProgressRow.style.display]).toEqual([true, '']);
+    ui.runSignModal.click();
+    assembled(new Uint8Array([1]));
+    await first;
+    expect(assemblePdfBytes).toHaveBeenCalledOnce();
+    expect(downloads).toEqual(['Jean.p12', 'Jean.pem', 'doc-signed.pdf']);
+    expect([ui.runSignModal.disabled, ui.signProgressRow.style.display]).toEqual([false, 'none']);
+  });
+
+  it.each(['preflight', 'generate', 'sign'])('a failing %s gives the button back and hides the progress row', async (step) => {
+    ({ preflight: preflightMock, generate: generateMock, sign: signMock })[step]?.mockRejectedValue(new SignError('SIGN_FAILED', 'x'));
+    const ui = generateUi();
+    await new SigningHandler(makeCtx(ui).ctx).runSignFlow();
+    expect(ui.signError.textContent).toBe('sign.error.SIGN_FAILED');
+    expect([ui.runSignModal.disabled, ui.signProgressRow.style.display]).toEqual([false, 'none']);
+  });
+
+  it('a certificate file that can no longer be read says so and gives the button back (signing-12)', async () => {
+    const ui = makeUi();
+    const file = { arrayBuffer: () => Promise.reject(new DOMException('gone', 'NotReadableError')) };
+    Object.defineProperty(ui.signCertInput, 'files', { value: [file] });
+    await new SigningHandler(makeCtx(ui).ctx).runSignFlow();
+    expect(ui.signError.textContent).toBe('sign.error.INVALID_P12');
+    expect([ui.runSignModal.disabled, ui.signProgressRow.style.display]).toEqual([false, 'none']);
+    expect(signMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses while a Lock PDF password is set: the signed file would open without it (privacy-6)', async () => {
+    const ui = generateUi();
+    const { ctx, assemblePdfBytes } = makeCtx(ui);
+    await new SigningHandler({ ...ctx, exportPassword: { user: 'secret', owner: 'o' } }).runSignFlow();
+    expect(ui.signError.textContent).toBe('sign.error.LOCK_ACTIVE');
+    expect(ui.signError.style.display).toBe('');
+    expect(assemblePdfBytes).not.toHaveBeenCalled();
+    expect(downloads).toEqual([]);
+    expect(ui.signGenPassword.value).toBe('pw');
+  });
+
+  it('names the generated files after a name in any alphabet (signing-1)', async () => {
+    const ui = generateUi('محمد علي');
+    await new SigningHandler(makeCtx(ui).ctx).runSignFlow();
+    expect(downloads).toEqual(['محمد_علي.p12', 'محمد_علي.pem', 'doc-signed.pdf']);
   });
 });
 

@@ -720,6 +720,7 @@
       "INVALID_RECT": "The signature box is off the page or has no size.",
       "PDF_PARSE_FAILED": "Could not read the PDF for signing.",
       "PLACEHOLDER_NOT_FOUND": "Signing failed (internal placeholder error).",
+      "LOCK_ACTIVE": "This document has a Lock PDF password, and a signed file cannot carry it: it would open without a password. Remove the lock (Lock PDF → Remove Lock), then sign.",
       "ALREADY_SIGNED": "This PDF is already signed. Export an unsigned copy before signing again.",
       "UNSUPPORTED_XREF": "This PDF's internal structure isn't supported for this operation. Re-save it first.",
       "SIGN_FAILED": "Signing failed. Please try again."

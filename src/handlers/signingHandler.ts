@@ -41,6 +41,8 @@ export interface ISigningContext {
   readonly currentFilename: string | null;
   /** Drawn-signature data URL (✍ tool), or null — embedded into the appearance (F-C). */
   readonly currentSignature: string | null;
+  /** The active Lock PDF password, or null. A signed file cannot carry it, so signing is refused while it is set. */
+  readonly exportPassword: { user: string; owner: string } | null;
   /** Read-only DOM handles (sign-modal fields live here). */
   readonly ui: AppDOMRefs;
   /** Structured error reporter (toasts). */
@@ -128,6 +130,9 @@ export class SigningHandler {
     ui.signError.style.display = 'none';
     const generate = ui.signSourceGenerate.checked;
 
+    // The signed bytes are never encrypted, so a locked document would come out open (privacy-6).
+    if (this.app.exportPassword) { this._showSignError('sign.error.LOCK_ACTIVE'); return; }
+
     // Cheap source-specific required-field checks first (no work to undo).
     const cn = ui.signGenCN.value.trim();
     const genPw = ui.signGenPassword.value;
@@ -140,6 +145,20 @@ export class SigningHandler {
       return;
     }
 
+    // Busy from the first click: assembling a large document takes seconds, and a second click signed it twice.
+    ui.runSignModal.disabled = true;
+    ui.signProgressRow.style.display = '';
+    try {
+      await this._assembleAndSign(generate ? { cn, genPw } : { certFile: certFile as File });
+    } finally {
+      ui.runSignModal.disabled = false;
+      ui.signProgressRow.style.display = 'none';
+    }
+  }
+
+  /** The part of {@link runSignFlow} that does work; every failure is shown in the modal, none is thrown. */
+  private async _assembleAndSign(source: { cn: string; genPw: string } | { certFile: File }): Promise<void> {
+    const ui = this.app.ui;
     // Parse placement ONCE; reused for both the preflight and the signer form.
     const page1 = parseInt(ui.signPage.value, 10) || 1;
     const rect = {
@@ -165,10 +184,9 @@ export class SigningHandler {
     let p12: Uint8Array;
     let passphrase: string;
     let genName: string | undefined;
-    ui.runSignModal.disabled = true;
-    ui.signProgressRow.style.display = '';
 
-    if (generate) {
+    if ('genPw' in source) {
+      const { cn, genPw } = source;
       try {
         const gen = await generateSelfSignedP12({
           commonName: cn,
@@ -178,25 +196,23 @@ export class SigningHandler {
           validityYears: parseInt(ui.signGenValidity.value, 10) || 1,
         }, genPw);
         // Download the .p12 (key + cert) and .pem (public cert) for reuse / sharing.
-        const base = cn.replace(/[^\w.-]+/g, '_') || 'certificate';
+        const base = cn.replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '_');
         this._downloadBytes(gen.p12, `${base}.p12`, 'application/x-pkcs12');
         this._downloadBytes(new TextEncoder().encode(gen.pem), `${base}.pem`, 'application/x-pem-file');
         p12 = gen.p12; passphrase = genPw; genName = cn;
       } catch (err) {
         this._showSignError(signErrorKey(err));
-        ui.runSignModal.disabled = false;
-        ui.signProgressRow.style.display = 'none';
         return;
       }
-    } else if (certFile) {
-      p12 = new Uint8Array(await certFile.arrayBuffer());
-      passphrase = ui.signPassword.value;
     } else {
-      // Unreachable: a missing file already returned in the early guard above.
-      ui.runSignModal.disabled = false;
-      ui.signProgressRow.style.display = 'none';
-      this._showSignError('sign.error.INVALID_P12');
-      return;
+      try {
+        p12 = new Uint8Array(await source.certFile.arrayBuffer());
+      } catch {
+        // The file was moved, or its drive went away, since it was chosen.
+        this._showSignError('sign.error.INVALID_P12');
+        return;
+      }
+      passphrase = ui.signPassword.value;
     }
 
     try {
@@ -219,11 +235,9 @@ export class SigningHandler {
     } catch (err) {
       this._showSignError(signErrorKey(err));
     } finally {
-      ui.runSignModal.disabled = false;
-      ui.signProgressRow.style.display = 'none';
       // Clear only the uploaded-cert passphrase here. The generate-mode password is
       // NOT wiped on a failed attempt (S-FLOW): wiping it made a naive retry bail at
-      // the `if (!genPw)` guard above while the stale error stayed on screen. It is
+      // the `if (!genPw)` guard in runSignFlow while the stale error stayed on screen. It is
       // scrubbed in closeSignModal() on success / modal close instead.
       ui.signPassword.value = '';
     }

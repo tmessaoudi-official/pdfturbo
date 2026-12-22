@@ -720,6 +720,7 @@
       "INVALID_RECT": "Le cadre de signature est hors de la page ou sans dimension.",
       "PDF_PARSE_FAILED": "Impossible de lire le PDF à signer.",
       "PLACEHOLDER_NOT_FOUND": "Échec de la signature (erreur interne de placeholder).",
+      "LOCK_ACTIVE": "Un mot de passe est défini pour ce document (Verrouiller le PDF), et un fichier signé ne peut pas le porter : il s'ouvrirait sans mot de passe. Supprimez le verrou (Verrouiller le PDF → Supprimer le verrou), puis signez.",
       "ALREADY_SIGNED": "Ce PDF est déjà signé. Exportez une copie non signée avant de signer à nouveau.",
       "UNSUPPORTED_XREF": "La structure interne de ce PDF n'est pas prise en charge pour cette opération. Réenregistrez-le d'abord.",
       "SIGN_FAILED": "Échec de la signature. Veuillez réessayer."
