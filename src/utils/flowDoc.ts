@@ -1042,7 +1042,7 @@ export function foldLatinLigatures(s: string): string {
 }
 
 /** Geometry kept alongside each built paragraph for the continuation-merge pass. */
-interface ParaGeom { x0: number; lines: number; size: number }
+interface ParaGeom { x0: number; x1: number; lines: number; size: number }
 
 /** Indent tolerance for a given font size: half a font size, but ≥ 2pt. */
 function indentTolerance(size: number): number {
@@ -1560,14 +1560,14 @@ function buildParagraph(
 
   // List detection: check first run for a leading bullet or ordered marker.
   if (runs.length > 0 && takeListPrefix(para)) {
-    // Nesting depth from the item's left indent relative to the column edge,
-    // in whole font-size units (Gap 4). A top-level item sits at colLeft →
+    // Nesting depth from the item's indent relative to the column edge it is read from (the right one
+    // for a right-to-left item), in whole font-size units (Gap 4). A top-level item sits at that edge →
     // depth 0; each ~1 font-size of extra indent advances one level. Clamped
     // to a sane max so a stray far-right item can't invent depth 50.
-    para.listDepth = Math.max(0, Math.min(8, Math.round((group[0].x0 - colLeft) / Math.max(domSize, 1))));
+    para.listDepth = Math.max(0, Math.min(8, Math.round((para.rtl ? colRight - group[0].x1 : group[0].x0 - colLeft) / Math.max(domSize, 1))));
   }
 
-  return { para, geom: { x0: group[0].x0, lines: group.length, size: domSize } };
+  return { para, geom: { x0: group[0].x0, x1: group[0].x1, lines: group.length, size: domSize } };
 }
 
 /**
@@ -1575,7 +1575,7 @@ function buildParagraph(
  * item whose wrap exceeds the paragraph gap/size band into a separate, marker-
  * less paragraph. Left as-is, that orphan resets the writer's numbering instance
  * (the next item restarts at 1). Re-absorb a continuation — a single-line, body-
- * sized, hanging-INDENTED (starts right of the marker), non-marker paragraph
+ * sized, hanging-INDENTED (starts past the marker, in reading direction), non-marker paragraph
  * directly after a list item — back into that item. The hanging-indent guard
  * keeps genuine following body paragraphs (which start at the column-left edge)
  * and real list items (which carry a marker) separate.
@@ -1591,8 +1591,8 @@ function mergeListContinuations(paras: FlowParagraph[], paraGeom: ParaGeom[]): F
     const isContinuation =
       !!prev && !!prev.listType && !p.listType && p.heading === 0 &&
       g.lines === 1 && Math.abs(g.size - prevG.size) < 1 &&
-      g.x0 > prevG.x0 + indentTolerance(prevG.size) &&
-      p.alignment !== 'center' && p.alignment !== 'right';
+      (prev.rtl ? prevG.x1 - g.x1 : g.x0 - prevG.x0) > indentTolerance(prevG.size) &&
+      p.alignment !== 'center' && (p.alignment !== 'right' || !!prev.rtl); // right is where an RTL line starts
     if (isContinuation && prev) {
       const lastRun = prev.runs[prev.runs.length - 1];
       const firstRun = p.runs[0];

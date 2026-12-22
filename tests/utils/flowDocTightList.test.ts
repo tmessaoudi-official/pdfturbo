@@ -94,6 +94,33 @@ describe('items of a tightly leaded list are separate paragraphs', () => {
     expect(p.map(q => q.listOrdinal)).toEqual([1, 2, 3]);
   });
 
+  describe('right-to-left, measured from the right edge', () => {
+    const rtl = (str: string, y: number, inset = 0) => at(str, 540 - inset - str.length * CHAR, y, 'rtl');
+    const body = 'هذه فقرة طويلة تملأ عرض العمود كله من الحافة اليمنى إلى الحافة اليسرى في الصفحة كلها';
+
+    it('a top-level item has no depth, a nested one has', () => {
+      const p = page([rtl(body, 760), rtl('1. الأول', 700), rtl('أ) فرعي', 685.6, 24), rtl('ب) فرعي', 671.2, 24), rtl('2. الثاني', 656.8)]).paragraphs;
+      const items = p.filter(q => q.listType);
+      expect(items.length).toBeGreaterThanOrEqual(2);
+      expect(items.filter(q => /^\d/.test(q.listMarker ?? '')).map(q => q.listDepth ?? 0)).toEqual([0, 0]);
+    });
+
+    it('nested bullets keep their level', () => {
+      const p = page([rtl(body, 760), rtl('- الأول', 700), rtl('- فرعي', 670, 24), rtl('- الثاني', 640)]).paragraphs;
+      expect(p.filter(q => q.listType).map(q => q.listDepth ?? 0)).toEqual([0, 2, 0]);
+    });
+
+    it('a short paragraph after an item is not part of it', () => {
+      const p = page([rtl(body, 760), rtl('1. العنصر الأول في هذه القائمة', 700), rtl('خاتمة', 670)]).paragraphs;
+      expect(p).toHaveLength(3);
+    });
+
+    it('CONTROL: the indented second line of an item is part of it', () => {
+      const p = page([rtl(body, 760), rtl('1. العنصر الأول في هذه القائمة الطويلة', 700), rtl('بقية العنصر', 675, 20)]).paragraphs;
+      expect(p).toHaveLength(2);
+    });
+  });
+
   it('text tagged straight on a container, which is split by the same grouping', () => {
     const tree: StructTreeNodeLike = { role: 'Root', children: [{ role: 'Div', children: [
       { role: 'H1', children: [{ type: 'content', id: 'h' }] }, { type: 'content', id: 'm' },
