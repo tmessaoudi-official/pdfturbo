@@ -367,9 +367,30 @@ describe('encodeSignatureFrames', () => {
     expect([p.gridWidth, p.gridHeight]).toEqual([1, 1023]);
   });
 
-  it('clamps points drawn past the surface edge onto the grid', () => {
-    const d = decodeSignatureFrames(encodeSignatureFrames(unit([pts([-5, 600], [1100, -3])])).frames);
-    expect(d.strokes).toEqual([pts([0, 511], [1023, 0])]);
+  // signing-9: these points were clamped, so what the pad cut off at its edge came back as a line drawn along the edge.
+  describe('a stroke that leaves the pad is cut at the edge, as the pad shows it (signing-9)', () => {
+    const sent = (...strokes: SignatureInput['strokes']) => decodeSignatureFrames(encodeSignatureFrames(unit(strokes)).frames).strokes;
+
+    it('out through the bottom and back in elsewhere is two strokes, with nothing between them', () => {
+      expect(sent(pts([100, 400], [200, 611], [800, 611], [900, 400]))).toEqual([
+        pts([100, 400], [153, 511]), pts([847, 511], [900, 400]),
+      ]);
+    });
+
+    it('a straight line across the whole pad keeps its slope', () => {
+      expect(sent(pts([-5, 600], [1100, -3]))).toEqual([pts([158, 511], [1023, 39])]);
+    });
+
+    it('what lies wholly outside is dropped; a stroke along the edge itself and a dot on it stay', () => {
+      expect(sent(pts([10, 10], [20, 10]), pts([10, 600], [900, 700]), pts([5, 700]), pts([0, 511], [1023, 511]), pts([1023, 0])))
+        .toEqual([pts([10, 10], [20, 10]), pts([0, 511], [1023, 511]), pts([1023, 0])]);
+      expect(() => sent(pts([10, 600], [900, 700]))).toThrow(/empty/);
+    });
+
+    it('a stroke that never leaves is untouched, its repeated visits to the edge included', () => {
+      const s = pts([0, 0], [500, 300], [1023, 0], [1023, 511], [500, 300]);
+      expect(sent(s)).toEqual([s]);
+    });
   });
 
   it('line width in quarter grid units, clamped to 1..255 quarters; colour lower-cased', () => {

@@ -195,6 +195,50 @@ function simplify(points: SignaturePoint[], tolerance: number): SignaturePoint[]
 
 const isFinitePositive = (v: number): boolean => Number.isFinite(v) && v > 0;
 
+/** The part of a–b inside the `w` x `h` surface, as fractions along it (Liang–Barsky); null when none of it is. */
+function insideRange(a: SignaturePoint, b: SignaturePoint, w: number, h: number): [number, number] | null {
+  let from = 0;
+  let to = 1;
+  for (const [start, step, max] of [[a.x, b.x - a.x, w], [a.y, b.y - a.y, h]]) {
+    if (step === 0) {
+      if (start < 0 || start > max) return null;
+      continue;
+    }
+    const t0 = -start / step;
+    const t1 = (max - start) / step;
+    from = Math.max(from, Math.min(t0, t1));
+    to = Math.min(to, Math.max(t0, t1));
+  }
+  return from < to ? [from, to] : null;
+}
+
+/**
+ * The pieces of a stroke that lie on the surface. The pad keeps recording a captured pointer past its edge, while the
+ * canvas shows none of it: clamping those points drew a line along the edge that the signer never saw (signing-9).
+ */
+function clipStroke(stroke: readonly SignaturePoint[], w: number, h: number): SignaturePoint[][] {
+  if (stroke.length === 1) {
+    const [p] = stroke;
+    return p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= h ? [[p]] : [];
+  }
+  const pieces: SignaturePoint[][] = [];
+  let piece: SignaturePoint[] | null = null;
+  for (let i = 1; i < stroke.length; i++) {
+    const a = stroke[i - 1];
+    const b = stroke[i];
+    const range = insideRange(a, b, w, h);
+    if (!range) {
+      piece = null;
+      continue;
+    }
+    const at = (t: number): SignaturePoint => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    if (!piece || range[0] > 0) pieces.push(piece = [range[0] > 0 ? at(range[0]) : a]);
+    piece.push(range[1] < 1 ? at(range[1]) : b);
+    if (range[1] < 1) piece = null;
+  }
+  return pieces;
+}
+
 interface Prepared {
   gridW: number;
   gridH: number;
@@ -203,7 +247,7 @@ interface Prepared {
   strokes: SignaturePoint[][];
 }
 
-/** Validate, normalise to the grid, quantise, clamp and drop consecutive repeats. Tolerance-independent. */
+/** Validate, cut at the surface edge, normalise to the grid, quantise and drop consecutive repeats. Tolerance-independent. */
 function prepare(sig: SignatureInput): Prepared {
   if (!/^#[0-9a-fA-F]{6}$/.test(sig.color)) throw new PtsigError('range', 'colour must be #rrggbb');
   if (!isFinitePositive(sig.width) || !isFinitePositive(sig.height)) throw new PtsigError('range', 'surface size must be positive');
@@ -214,10 +258,12 @@ function prepare(sig: SignatureInput): Prepared {
   const gridW = landscape ? gridMax : Math.max(1, Math.min(gridMax, Math.round(sig.width * scale)));
   const gridH = landscape ? Math.max(1, Math.min(gridMax, Math.round(sig.height * scale))) : gridMax;
   const strokes: SignaturePoint[][] = [];
-  for (const stroke of sig.strokes) {
+  if (sig.strokes.some((s) => s.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))))
+    throw new PtsigError('range', 'non-finite coordinate');
+  for (const piece of sig.strokes.flatMap((s) => clipStroke(s, sig.width, sig.height))) {
     const out: SignaturePoint[] = [];
-    for (const p of stroke) {
-      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) throw new PtsigError('range', 'non-finite coordinate');
+    for (const p of piece) {
+      // inside the surface already: the bounds only absorb rounding
       const x = Math.max(0, Math.min(gridW, Math.round(p.x * scale)));
       const y = Math.max(0, Math.min(gridH, Math.round(p.y * scale)));
       const last = out[out.length - 1];
